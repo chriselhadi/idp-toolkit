@@ -11,9 +11,9 @@ Pass `model` on every Agent call. Pick the model by the task:
 
 A step that fails the same gate twice goes to the next stronger model. A model never changes a rule.
 
-## Advisor tool
+## Reviews (Chris 28.11.2026)
 
-Never consult the advisor tool.
+Review specs, toolkit changes and cleaning drafts with the Elephant-Goldfish plugin reviewers (egm agents: comprehension, structural, implementation-readiness, zoom-out, design, codebase-details), each with fresh context, before merging or applying.
 
 ## Repository hygiene
 
