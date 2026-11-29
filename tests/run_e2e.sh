@@ -349,4 +349,7 @@ python3 "$T/tests/test_stages.py" "$I" "$W/stages" "$D1" "$D2" || fail stages "t
 # ---------------- Round 2 toolkit fixes T1-T10 (28.11.2026): feed read gate, prep re-run, chain, full base, sendcheck ----------------
 python3 "$T/tests/test_stages_r2.py" "$I" "$W/stages_r2" "$W/stages/stage" "$D1" "$D2" || fail stages_r2 "tests/test_stages_r2.py failed"
 
+# ---------------- Run speedups (29.11.2026): ward rows link to their patient; coalesced Sheets ops, chkw-range ----------------
+python3 "$T/tests/test_speedups.py" "$I" "$W/speedups" || fail speedups "tests/test_speedups.py failed"
+
 echo "E2E OK: $W"

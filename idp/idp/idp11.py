@@ -774,7 +774,7 @@ def cmd_reviewreply(a):
 
 def cmd_op(a):
     ops = json.load(open(a.ops))
-    print(json.dumps(ops[a.n - 1], ensure_ascii=True))
+    print(json.dumps({k: v for k, v in ops[a.n - 1].items() if k != "parts"}, ensure_ascii=True))  # parts: run.py coalesce bookkeeping
     return 0
 
 
