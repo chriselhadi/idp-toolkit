@@ -185,64 +185,6 @@ def name_sim(a, b):
     return hits / (len(A) + len(B) - hits)
 
 
-def name_order(name):
-    """Name tokens in written order (hyphens split, particles and initials dropped): first is the given name,
-    last the surname. 'GIVEN MIDDLE-MIDDLE SURNAME' -> ['given', 'middle', 'middle', 'surname']."""
-    s = unicodedata.normalize("NFKD", name or "")
-    s = "".join(ch for ch in s if not unicodedata.combining(ch))
-    toks = [t for t in re.sub(r"[^A-Za-z ]+", " ", s).lower().split() if len(t) > 1]
-    return [t for t in toks if t not in STOP_TOKENS] or toks
-
-
-def given_close(x, y):
-    """Two given names read as the same name: equal, one transliteration key (Hassan/Hasan, Rania/Rana), an
-    abbreviation of 3 letters or less (Moh/Mohamad), or a near spelling of a long name (George/Georges).
-    Stricter than name_sim on purpose: siblings share a surname, so Samir/Samira and Rami/Ramzi stay apart."""
-    import difflib
-    if not x or not y:
-        return False
-    if x == y or (len(x) >= 4 and len(y) >= 4 and translit_key(x) == translit_key(y)):
-        return True
-    short, long_ = sorted((x, y), key=len)
-    if len(short) <= 3 and long_.startswith(short):
-        return True
-    return len(short) >= 6 and difflib.SequenceMatcher(None, x, y).ratio() >= 0.8
-
-
-def surname_same(x, y):
-    return bool(x and y) and (x == y or (len(x) >= 4 and len(y) >= 4 and translit_key(x) == translit_key(y)))
-
-
-def siblings(a, b):
-    """True when two names share a surname but carry different given names (neither given name appears anywhere in
-    the other name): two patients of one family, never one patient written two ways."""
-    A, B = name_order(a), name_order(b)
-    if len(A) < 2 or len(B) < 2 or not surname_same(A[-1], B[-1]):
-        return False
-    if given_close(A[0], B[0]):
-        return False
-    return not any(given_close(A[0], t) for t in B) and not any(given_close(B[0], t) for t in A)
-
-
-def surname_given_match(a, b):
-    """Same surname and a close given name, whatever the middle names: the long registry form
-    'GIVEN MIDDLE-MIDDLE SURNAME' against a ward row's 'Given Surname'."""
-    A, B = name_order(a), name_order(b)
-    return len(A) >= 2 and len(B) >= 2 and surname_same(A[-1], B[-1]) and given_close(A[0], B[0])
-
-
-def mrn_same(a, b):
-    """Two MRNs name one patient: equal digits, or one is the other with one trailing check digit (the AMS
-    sheet writes 1234560 for list MRN 123456). At least 6 digits on the shorter side."""
-    a, b = re.sub(r"\D", "", str(a or "")).lstrip("0"), re.sub(r"\D", "", str(b or "")).lstrip("0")
-    if not a or not b:
-        return False
-    if a == b:
-        return True
-    short, long_ = sorted((a, b), key=len)
-    return len(short) >= 6 and len(long_) == len(short) + 1 and long_.startswith(short)
-
-
 # Three-way date separation (Gemini/Chris 02.11.2026): today, this admission's DOA, and earlier stays (< DOA).
 _ADM_RE = re.compile(r"\badm(?:itted)?(?:\s+here)?\s+(\d{1,2})/(\d{1,2})(?![/\d])(?!\s*-\s*\d)", re.I)
 _PAST_ADM = re.compile(r"(prior|previous|last|earlier|old)\b[\w\s]{0,12}$", re.I)

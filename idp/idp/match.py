@@ -15,8 +15,7 @@ keeps as_missing_days for the next delta.
 """
 import sys, os, re, json, argparse, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
-from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump,
-                    name_order, surname_same, surname_given_match, siblings, mrn_same)
+from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump)
 
 
 def load_opt(p):
@@ -158,99 +157,29 @@ def row_name(name):
     return re.sub(r"\s+(?:uc|cs|c/s|under care|consult|dr\.?)\b.*$", "", (name or "").strip(), flags=re.I) or (name or "")
 
 
-def rooms_agree(a, b):
-    """Two room labels name one bed: equal after parse_bed, or a bare room number against the same number with a
-    bed letter (ward row '422', list '422B'). Unparsed rooms, '?' and ER never agree."""
-    if not a or not b:
-        return False
-    ra, ga, wa = parse_bed(str(a)); rb, gb, wb = parse_bed(str(b))
-    if "unparsed bed" in wa or "unparsed bed" in wb or "?" in (ra, rb) or "ER" in (ra, rb):
-        return False
-    if ra == rb:
-        return True
-    short, long_ = sorted((ra, rb), key=len)
-    return short.isdigit() and len(long_) == len(short) + 1 and long_.startswith(short) and long_[-1].isalpha()
-
-
-# Link strength of a ward row to a patient: MRN > room plus surname > same surname with a close given name,
-# or the fuzzy name match (name_sim >= 0.5). A room alone never links (rooms change and are shared).
-TIER_MRN, TIER_ROOM, TIER_NAME = 3, 2, 1
-
-
-def ward_link(name, row, room=None, mrn=None, age=None):
-    """(tier, score) when the ward row belongs to this patient, else None. A different MRN on the row, a stated age
-    more than 1 year off, or a sibling's name (same surname, different given name) rules the row out."""
-    if mrn and row.get("mrn"):
-        return (TIER_MRN, 1.0) if mrn_same(mrn, row["mrn"]) else None
-    rn = row_name(row.get("name", ""))
-    if age:
-        ra = text_age(row.get("text"))
-        if ra is not None and abs(ra - age) > 1:
-            return None
-    if siblings(name, rn):
-        return None
-    j = name_sim(name, rn)
-    A, B = name_order(name), name_order(rn)
-    if A and B and surname_same(A[-1], B[-1]) and room and rooms_agree(room, row.get("room")):
-        return (TIER_ROOM, max(j, 0.8))
-    if surname_given_match(name, rn):
-        return (TIER_NAME, max(j, 0.8))
-    if j >= 0.5:
-        return (TIER_NAME, j)
-    return None
-
-
-def ward_candidates(wards, name, room=None, mrn=None, age=None):
-    """[(tier, score, index, row)] for every ward row that links to this patient, owning doc (floors/ICU) first."""
+def ward_lookup(wards, name, room=None, age=None):
+    """Find ward rows for a patient by phonetic name, never by room (Gemini/Chris 02.11.2026: rooms change and
+    are shared; a room never identifies a patient). A row whose stated age differs from the patient's by more
+    than 1 year is another patient with a similar name. `room` is accepted for old callers and ignored.
+    Owning doc wins over cardio/neuro duplicates."""
     if not wards:
         return []
     hits = []
-    for i, row in enumerate(wards):
-        lk = ward_link(name, row, room=room, mrn=mrn, age=age)
-        if lk:
-            hits.append((lk[0], lk[1], i, row))
+    for row in wards:
+        j = name_sim(name, row_name(row.get("name", "")))
+        if j >= 0.5:
+            hits.append((j, row))
+    if age:
+        hits = [h for h in hits if text_age(h[1].get("text")) is None or abs(text_age(h[1].get("text")) - age) <= 1]
     # A second-doc row (cardio/neuro) with a different admission date from the owning floors/ICU row is another
     # patient with a similar name (27.09.2026: a cardiology bigeminy row, DOA 26/09, attached to a patient
-    # admitted 24/09). Near-exact names (>= 0.8), room and MRN links are kept.
-    own_doa = {h[3]["doa"] for h in hits if h[3].get("doc") in ("floors", "icu") and h[3].get("doa")}
+    # admitted 24/09). Near-exact names (>= 0.8) are kept.
+    own_doa = {h[1]["doa"] for h in hits if h[1].get("doc") in ("floors", "icu") and h[1].get("doa")}
     if own_doa:
-        hits = [h for h in hits if h[3].get("doc") in ("floors", "icu") or h[1] >= 0.8 or h[0] > TIER_NAME
-                or not h[3].get("doa") or h[3]["doa"] in own_doa]
-    hits.sort(key=lambda h: (-(h[3].get("doc") in ("floors", "icu")), -h[0], -h[1], h[2]))
-    return hits
-
-
-def ward_lookup(wards, name, room=None, age=None, mrn=None):
-    """Ward rows for one patient: by MRN, by room plus surname, by the same surname with a close given name, or by
-    the fuzzy name match. A room alone never identifies a patient (Gemini/Chris 02.11.2026: rooms change and are
-    shared). A row whose stated age differs from the patient's by more than 1 year is another patient with a
-    similar name; a sibling's row (same surname, different given name) is never linked. Owning doc wins over
-    cardio/neuro duplicates. One patient at a time: assign_ward_rows keeps each row to one patient."""
-    return [h[3] for h in ward_candidates(wards, name, room=room, mrn=mrn, age=age)]
-
-
-def assign_ward_rows(wards, patients):
-    """One to one: each ward row serves at most one patient. patients: [(pid, name, room, mrn, age)].
-    A row claimed by several patients goes to the strongest link (tier, then score); an exact tie goes to nobody
-    and is reported. Returns ({pid: [rows]}, [flag lines])."""
-    cands = {pid: ward_candidates(wards, nm, room=rm, mrn=mr, age=ag) for pid, nm, rm, mr, ag in patients}
-    best = {}
-    for pid, hits in cands.items():
-        for tier, score, i, _row in hits:
-            key = (tier, score)
-            cur = best.get(i)
-            if cur is None or key > cur[0]:
-                best[i] = (key, [pid])
-            elif key == cur[0]:
-                cur[1].append(pid)
-    flags = []
-    for i, (key, pids) in sorted(best.items()):
-        if len(pids) > 1:
-            r = wards[i]
-            flags.append("ward row %s %s room %s matches %s equally; linked to none, check by hand"
-                         % (r.get("doc"), row_name(r.get("name", "")), r.get("room") or "?", ", ".join(pids)))
-    out = {pid: [h[3] for h in hits if best[h[2]][1] == [pid]] for pid, hits in cands.items()}
-    return out, flags
+        hits = [h for h in hits if h[1].get("doc") in ("floors", "icu") or h[0] >= 0.8
+                or not h[1].get("doa") or h[1]["doa"] in own_doa]
+    hits.sort(key=lambda h: (-(h[1].get("doc") in ("floors", "icu")), -h[0]))
+    return [h[1] for h in hits]
 
 
 def ams_lookup(ams, name, mrn, today):
@@ -681,8 +610,7 @@ def main():
             continue
         rr = parse_bed(row["room"])[0] if row.get("room") and row["room"] != "?" else None
         hit = next((c for c in census.values()
-                    if ward_lookup([row], c["name"], room=c.get("room"), mrn=c.get("mrn"),
-                                   age=patient_age(c) or patient_age(reg.p.get(c["pid"])))), None)
+                    if ward_lookup([row], c["name"], age=patient_age(c) or patient_age(reg.p.get(c["pid"])))), None)
         if hit:
             if rr and hit.get("room") not in (None, "?", rr):  # the room is reported, never used to identify
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, hit.get("room"), hit["pid"]))
@@ -729,12 +657,8 @@ def main():
         flags.append("ID consult in the %s handoff, not on the ID list: listed off-list only (%s)" % (row.get("doc"), pid))
 
     # 3. Ward rows enrich; AMS enriches and audits.
-    assigned, wflags = assign_ward_rows(wards, [(pid, rec["name"], rec.get("room"), rec.get("mrn"),
-                                                 patient_age(rec) or patient_age(reg.p.get(rec["pid"])))
-                                                for pid, rec in census.items()])
-    flags.extend(wflags)
     for pid, rec in census.items():
-        rows = assigned.get(pid, [])
+        rows = ward_lookup(wards, rec["name"], age=patient_age(rec) or patient_age(reg.p.get(rec["pid"])))
         rec["ward_rows"] = rows
         if rows[:1] and rows[0].get("uc_id") and "uc" not in rec["tags"]:
             rec["tags"].append("uc")
@@ -876,7 +800,7 @@ def main():
         if pid in census or rec.get("active") or not (rec.get("archived") or rec.get("archive_note_sent")):
             continue
         if (rec.get("mrn") and str(rec["mrn"]) in as_mrns) or _in_mail(rec) \
-                or ward_lookup(fresh_rows, rec.get("name") or "", mrn=rec.get("mrn"), age=patient_age(rec)):
+                or ward_lookup(fresh_rows, rec.get("name") or "", age=patient_age(rec)):
             rec["in_hospital_seen"] = today
     state["next_pid"] = reg.next
     state["_census_pids"] = [r["pid"] for r in ordered]
