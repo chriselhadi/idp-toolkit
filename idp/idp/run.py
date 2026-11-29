@@ -6,9 +6,12 @@ roster_out.txt, replies); run.py only runs the local steps, in order, and stops 
 
   run.py prep  --date YYYY-MM-DD [--as-missing] [--allow-orphans] [--skip-base] [--accept-chain]
   run.py build --date YYYY-MM-DD --long-date "28 November 2026" [--coverage-warn]
-  run.py post  --date YYYY-MM-DD
+  run.py post  --date YYYY-MM-DD [--op-gap N]
   run.py op    <ops.json> <n>                       print op n (from 1) of an ops file for update_values
   run.py chkw  <ops.json> <n> <readback.json>       compare op n with a get_values read-back: CHKW MATCH / MISMATCH
+  run.py chkw-range <ops.json> <k1> <k2> <readback.json>   one read-back covering ops k1..k2: CHKW MATCH / MISMATCH per
+                                                    op, then CHKW RANGE MATCH / MISMATCH
+  run.py coalesce <ops.json> <out.json> [--max-chars N] [--max-gap N]   merge adjacent ranges of one tab (post does it)
   run.py sendcheck <sent_message.json> <field=file>...   a sent email (Gmail get_message) against its files, per field
                                                     EXACT / EQ_mod_trailing_ws / DIFF; SENDCHECK OK
   run.py chaincheck <chain.txt> --date YYYY-MM-DD [--state in/state.json] [--accept-chain]
@@ -803,6 +806,8 @@ def write_post_ops(a, S):
     def add(what, target, ops, verify, kind="sheet"):
         if not ops:
             return
+        if kind == "sheet":
+            ops = coalesce_ops(ops, max_gap=getattr(a, "op_gap", OP_MAX_GAP))
         nn = "%02d" % (len(entries) + 1)
         f = "%s_%s.json" % (nn, what)
         json.dump(ops, open(os.path.join(d, f), "w", encoding="utf-8"), ensure_ascii=True)
@@ -846,10 +851,18 @@ def write_post_ops(a, S):
         "true, textContent = the file verbatim); returned fileSize must equal bytes; download_file_content it and run "
         "drive_state.py verify <saved> <path>: drive part MATCH", kind="drive")
     L = ["POST OPS %s: perform in this order, after every send. Sheets ops: one update_values call per op, range and values "
-         "verbatim (print op k with: python3 $T/run.py op out/post_ops/<file> <k>). Drive files: one create_file per entry." % D,
+         "verbatim (print op k with: python3 $T/run.py op out/post_ops/<file> <k>; it prints range and values only). Ops are "
+         "coalesced: adjacent ranges of one tab are merged into one op (under %d characters); rows of null between them "
+         "are skipped by update_values: pass every null as JSON null, never as \"\" and never omitted (verified live on "
+         "29.11.2026: a null cell is left untouched, a \"\" cell is blanked). Drive files: one create_file per entry."
+         % (D, OP_MAX_CHARS),
          "Targets: " + "; ".join("%s = %s %s" % (k, name[k], tid(k)) for k in ("feed", "register", "state")),
-         "chkw = after op k of file NN_x.json: get_values on the op's range, save it as in/readback/NN_k.json, then "
-         "python3 $T/run.py chkw out/post_ops/NN_x.json k in/readback/NN_k.json must print CHKW MATCH (mismatch: rewrite once).",
+         "chkw = read back per tab block, not per op: write all ops of the file first, then for each READS line below "
+         "(ops k1..k2 of NN_x.json) ONE get_values on its range, save it as in/readback/NN_k1-k2.json, then python3 $T/run.py "
+         "chkw-range out/post_ops/NN_x.json k1 k2 in/readback/NN_k1-k2.json must end CHKW RANGE MATCH (a READS line with "
+         "chkw instead: that op is not a plain range, read it and check it alone). A CHKW MISMATCH op: rewrite it once and "
+         "read its block back again, but only if no later op of the file names the same cells (see OVERLAPS: the later op "
+         "wins there and must not be overwritten). chkw per op still works: run.py chkw <file> <k> <readback>.",
          "Input mode: update_values with valueInputOption USER_ENTERED: a value written with a leading apostrophe ('05/09/26, "
          "'100001) is stored as text without it; chkw expects it so (a read-back that still shows the apostrophe is a MISMATCH).",
          "State: " + (("FULL BASE IDP State %s, because: %s" % (D, "; ".join(reasons))) if reasons else
@@ -861,12 +874,148 @@ def write_post_ops(a, S):
         L.append("%s | %s | %s %s | %d %s | %s" % (nn, f, name[target], tid(target), len(ops), "file(s)" if kind == "drive" else "call(s)", verify))
     if not entries:
         L.append("(nothing to write)")
+    reads, ovl = [], []
+    for nn, f, target, ops, verify, kind in entries:
+        if kind != "sheet":
+            continue
+        for k1, k2, rng, plain in read_blocks(ops):
+            if plain:
+                reads.append("%s | %s | ops %d..%d | get_values %s | chkw-range out/post_ops/%s %d %d in/readback/%s_%d-%d.json"
+                             % (nn, f, k1, k2, rng, f, k1, k2, nn, k1, k2))
+            else:
+                reads.append("%s | %s | ops %d..%d | get_values %s | chkw out/post_ops/%s %d in/readback/%s_%d.json"
+                             % (nn, f, k1, k2, rng, f, k1, nn, k1))
+        for j, k in overlaps(ops):
+            ovl.append("%s | %s | op %d names cells op %d also names: op %d is written last; a mismatch of op %d in those "
+                       "cells is expected, do not rewrite it" % (nn, f, k, j, k, j))
+    if reads:
+        L += ["", "READS (%d get_values for %d op(s)): NN | file | ops | read | check" % (
+            len(reads), sum(len(e[3]) for e in entries if e[5] == "sheet"))] + reads
+    if ovl:
+        L += ["", "OVERLAPS (%d): NN | file | ops" % len(ovl)] + ovl
     L += ["", "A failed write: retry once; a second failure is a FAIL for the closing note. Never write a cell no op names."]
     open(os.path.join(d, "INDEX.txt"), "w", encoding="utf-8").write("\n".join(L) + "\n")
     return len(entries), calls
 
 
-# ------------------------------------------------------------------ op / chkw
+# ------------------------------------------------------------------ coalesce / op / chkw / chkw-range
+OP_MAX_CHARS = 35000   # JSON characters of one coalesced op (range and values), ensure_ascii as the op files are written
+OP_MAX_GAP = 25        # rows of a gap a coalesced op may bridge with null rows (nulls are skipped, never written)
+RANGE_RE = re.compile(r"^(?:'((?:[^']|'')+)'|([^!']+))!([A-Z]{1,3})(\d+)(?::([A-Z]{1,3})(\d+))?$")
+
+
+def col_num(c):
+    n = 0
+    for ch in c:
+        n = n * 26 + ord(ch) - 64
+    return n
+
+
+def col_name(n):
+    s = ""
+    while n:
+        n, r = divmod(n - 1, 26)
+        s = chr(65 + r) + s
+    return s
+
+
+def parse_range(rng):
+    """'Tab'!A5:G9 -> (tab, row1, col1, row2, col2), columns from 1; None when not a plain A1 box."""
+    m = RANGE_RE.match((rng or "").strip())
+    if not m:
+        return None
+    tab = (m.group(1) or "").replace("''", "'") if m.group(1) is not None else m.group(2)
+    r1, c1 = int(m.group(4)), col_num(m.group(3))
+    r2, c2 = (int(m.group(6)), col_num(m.group(5))) if m.group(5) else (r1, c1)
+    return tab, min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
+
+
+def fmt_range(tab, r1, c1, r2, c2):
+    return "'%s'!%s%d:%s%d" % (tab.replace("'", "''"), col_name(c1), r1, col_name(c2), r2)
+
+
+def op_chars(op):
+    return len(json.dumps(op, ensure_ascii=True))
+
+
+def coalesce_ops(ops, max_chars=OP_MAX_CHARS, max_gap=OP_MAX_GAP):
+    """Fewer update_values calls for the same writes. Consecutive ops (the order is kept) on the same tab and the same
+    columns merge when the next starts right below the previous one, or after a gap of at most max_gap rows, which is
+    filled with null rows: update_values skips null cells, so no cell is written that no original op named. Never
+    across tabs, never past max_chars of JSON. An op that is not a plain box, or whose values do not fill its rows,
+    is kept as it is. Each merged op carries "parts": the original ranges it holds, in order."""
+    out, cur, curbox = [], None, None
+    for op in ops:
+        box = parse_range(op.get("range"))
+        vals = op.get("values")
+        plain = box is not None and isinstance(vals, list) and len(vals) == box[3] - box[1] + 1 \
+            and all(isinstance(r, list) and len(r) <= box[4] - box[2] + 1 for r in vals) and set(op) <= {"range", "values"}
+        if cur is not None and plain and box[0] == curbox[0] and box[2] == curbox[2] and box[4] == curbox[4] \
+                and 0 <= box[1] - curbox[3] - 1 <= max_gap:
+            gap = box[1] - curbox[3] - 1
+            width = box[4] - box[2] + 1
+            cand = {"range": fmt_range(box[0], curbox[1], box[2], box[3], box[4]),
+                    "values": cur["values"] + [[None] * width for _ in range(gap)] + vals,
+                    "parts": cur["parts"] + [op["range"]]}
+            if op_chars({"range": cand["range"], "values": cand["values"]}) <= max_chars:
+                cur, curbox = cand, (box[0], curbox[1], box[2], box[3], box[4])
+                continue
+        if cur is not None:
+            out.append(cur)
+        if plain:
+            cur, curbox = {"range": op["range"], "values": vals, "parts": [op["range"]]}, box
+        else:
+            out.append(op); cur = curbox = None
+    if cur is not None:
+        out.append(cur)
+    return [o if len(o.get("parts") or []) > 1 else {k: v for k, v in o.items() if k != "parts"} for o in out]
+
+
+def boxes_meet(a, b):
+    """Two parsed boxes share at least one cell."""
+    return a[0] == b[0] and a[1] <= b[3] and b[1] <= a[3] and a[2] <= b[4] and b[2] <= a[4]
+
+
+def overlaps(ops):
+    """[(j, k)]: op k (later) names cells op j (earlier) also names, in one ops file; k from 1."""
+    boxes = [parse_range(o.get("range")) for o in ops]
+    return [(j + 1, k + 1) for k in range(len(boxes)) for j in range(k)
+            if boxes[j] and boxes[k] and boxes_meet(boxes[j], boxes[k])]
+
+
+def read_blocks(ops, max_rows=400, max_chars=OP_MAX_CHARS):
+    """Groups of consecutive ops on one tab: one get_values per group, checked with chkw-range. The read-back also
+    holds the rows between the ops, so a group grows only while its union box, at the ops' average characters per
+    written row, stays within max_chars (about the size of one write) and within max_rows rows. An op that names a
+    cell an earlier op of the file also names always starts a new group (M2: a block must never set the later write
+    against the earlier op). An op that is not a plain A1 range is its own group, checked with chkw.
+    [(first k, last k, range, plain)]."""
+    def rowsize(o):
+        v = [r for r in (o.get("values") or []) if any(c is not None for c in r)]
+        return len(json.dumps(v, ensure_ascii=True)), len(v)
+    later = {k for _, k in overlaps(ops)}
+    blocks, cur, size, nrows = [], None, 0, 0
+    for k, op in enumerate(ops, 1):
+        box = parse_range(op.get("range"))
+        n, r = rowsize(op)
+        if cur and box and box[0] == cur[2][0] and k not in later:
+            span = max(cur[2][3], box[3]) - min(cur[2][1], box[1]) + 1
+            if span <= max_rows and span * (size + n) / max(1, nrows + r) <= max_chars:
+                b = cur[2]
+                cur = (cur[0], k, (b[0], min(b[1], box[1]), min(b[2], box[2]), max(b[3], box[3]), max(b[4], box[4])))
+                size += n; nrows += r
+                continue
+        size, nrows = n, r
+        if cur:
+            blocks.append(cur)
+        cur = (k, k, box) if box else None
+        if not box:
+            blocks.append((k, k, None))
+    if cur:
+        blocks.append(cur)
+    return [(a, b, fmt_range(*box), True) if box else (a, b, ops[a - 1].get("range"), False) for a, b, box in blocks]
+
+
 def norm_cell(v):
     """A desired cell as USER_ENTERED stores it: one leading apostrophe makes the cell text and is not stored."""
     v = "" if v is None else str(v)
@@ -889,9 +1038,10 @@ def trim(rows, f=norm_cell):
 
 
 def cmd_op(argv):
+    """The op as update_values takes it: range and values only ("parts" is bookkeeping for chkw-range)."""
     ops = jload(argv[0], [])
     n = int(argv[1])
-    print(json.dumps(ops[n - 1], ensure_ascii=False))
+    print(json.dumps({k: v for k, v in ops[n - 1].items() if k != "parts"}, ensure_ascii=False))
     return 0
 
 
@@ -903,13 +1053,83 @@ def cmd_chkw(argv):
     got = trim(tab_values(argv[2]), read_cell)
     if len(got) < len(want):
         got += [[] for _ in range(len(want) - len(got))]
+    raw = op.get("values") or []
     for i, (w, g) in enumerate(zip(want, got)):
         g = g + [""] * (len(w) - len(g))
         for j, (x, y) in enumerate(zip(w, g)):
+            if j < len(raw[i]) and raw[i][j] is None:
+                continue  # a null cell is skipped by update_values: nothing written, nothing to compare
             if x != y and not (x == "" and y == ""):
                 print("CHKW MISMATCH %s op %d: row %d col %d: wrote %r, read %r" % (os.path.basename(argv[0]), n, i + 1, j + 1, x[:80], y[:80]))
                 return 1
     print("CHKW MATCH %s op %d: %d row(s) %s" % (os.path.basename(argv[0]), n, len(want), op.get("range")))
+    return 0
+
+
+def cmd_coalesce(argv):
+    """run.py coalesce <ops.json> <out.json> [--max-chars N] [--max-gap N]: an ops file with adjacent ranges merged
+    (post does this for every Sheets op file it writes; this command is for an ops file made by hand)."""
+    ap = argparse.ArgumentParser(prog="run.py coalesce")
+    ap.add_argument("ops"); ap.add_argument("out")
+    ap.add_argument("--max-chars", type=int, default=OP_MAX_CHARS); ap.add_argument("--max-gap", type=int, default=OP_MAX_GAP)
+    a = ap.parse_args(argv)
+    ops = jload(a.ops, []) or []
+    co = coalesce_ops(ops, a.max_chars, a.max_gap)
+    json.dump(co, open(a.out, "w", encoding="utf-8"), ensure_ascii=True)
+    print("COALESCE OK: %d op(s) -> %d op(s), largest %d chars" % (len(ops), len(co), max([op_chars(o) for o in co] or [0])))
+    return 0
+
+
+def cmd_chkw_range(argv):
+    """run.py chkw-range <ops.json> <first k> <last k> <readback.json>: ONE get_values read-back of a range that covers
+    ops first..last (one coalesced op, or a tab block from INDEX.txt) compared with each op on its own slice. The
+    read-back's "range" places it; without one it is taken to start at the top left of the ops' union box. Null cells
+    are not compared (nothing was written there). One CHKW MATCH / MISMATCH line per op, then CHKW RANGE MATCH /
+    MISMATCH. Exit 1 on any mismatch."""
+    if len(argv) != 4:
+        print("usage: run.py chkw-range <ops.json> <first k> <last k> <readback.json>"); return 2
+    ops = jload(argv[0], [])
+    k1, k2 = int(argv[1]), int(argv[2])
+    fn = os.path.basename(argv[0])
+    if not (1 <= k1 <= k2 <= len(ops)):
+        print("CHKW RANGE MISMATCH %s: ops %d..%d outside 1..%d" % (fn, k1, k2, len(ops))); return 1
+    boxes = [parse_range(ops[k - 1].get("range")) for k in range(k1, k2 + 1)]
+    if any(b is None for b in boxes) or len({b[0] for b in boxes}) > 1:
+        print("CHKW RANGE MISMATCH %s: ops %d..%d are not plain ranges of one tab (use chkw per op)" % (fn, k1, k2)); return 1
+    rb = jload(argv[3])
+    rbox = parse_range(rb.get("range")) if isinstance(rb, dict) else None
+    if rbox and rbox[0] != boxes[0][0]:
+        print("CHKW RANGE MISMATCH %s: read-back is tab %r, ops are tab %r" % (fn, rbox[0], boxes[0][0])); return 1
+    top, left = (rbox[1], rbox[2]) if rbox else (min(b[1] for b in boxes), min(b[2] for b in boxes))
+    got = tab_values(argv[3])
+    bad, rows = 0, 0
+    for k, b in zip(range(k1, k2 + 1), boxes):
+        op = ops[k - 1]
+        why = None
+        if rbox and (b[1] < rbox[1] or b[3] > rbox[3] or b[2] < rbox[2] or b[4] > rbox[4]):
+            why = "range %s not inside the read-back %s" % (op.get("range"), rb.get("range"))
+        for i, wrow in enumerate(op.get("values") or []):
+            if why:
+                break
+            grow = got[b[1] - top + i] if 0 <= b[1] - top + i < len(got) else []
+            for j, x in enumerate(wrow):
+                if x is None:
+                    continue
+                gi = b[2] - left + j
+                y = read_cell(grow[gi]) if 0 <= gi < len(grow) else ""
+                if norm_cell(x) != y:
+                    why = "row %d col %d: wrote %r, read %r" % (i + 1, j + 1, norm_cell(x)[:80], y[:80]); break
+        n = len(op.get("values") or [])
+        rows += n
+        if why:
+            bad += 1
+            print("CHKW MISMATCH %s op %d: %s" % (fn, k, why))
+        else:
+            print("CHKW MATCH %s op %d: %d row(s) %s" % (fn, k, n, op.get("range")))
+    nops = k2 - k1 + 1
+    if bad:
+        print("CHKW RANGE MISMATCH %s ops %d..%d: %d of %d op(s) differ (rewrite those ops once)" % (fn, k1, k2, bad, nops)); return 1
+    print("CHKW RANGE MATCH %s ops %d..%d: %d op(s), %d row(s)" % (fn, k1, k2, nops, rows))
     return 0
 
 
@@ -1002,8 +1222,10 @@ def cmd_chaincheck(argv):
 
 
 def main():
-    if len(sys.argv) > 1 and sys.argv[1] in ("op", "chkw", "sendcheck", "chaincheck"):
-        return {"op": cmd_op, "chkw": cmd_chkw, "sendcheck": cmd_sendcheck, "chaincheck": cmd_chaincheck}[sys.argv[1]](sys.argv[2:])
+    cmds = {"op": cmd_op, "chkw": cmd_chkw, "chkw-range": cmd_chkw_range, "coalesce": cmd_coalesce,
+            "sendcheck": cmd_sendcheck, "chaincheck": cmd_chaincheck}
+    if len(sys.argv) > 1 and sys.argv[1] in cmds:
+        return cmds[sys.argv[1]](sys.argv[2:])
     ap = argparse.ArgumentParser(description="IDP daily run stages")
     ap.add_argument("stage", choices=("prep", "build", "post"))
     ap.add_argument("--date", required=True); ap.add_argument("--long-date"); ap.add_argument("--work", default=".")
@@ -1011,6 +1233,8 @@ def main():
     ap.add_argument("--coverage-warn", action="store_true", help="coverage gate reports misses without stopping the build")
     ap.add_argument("--skip-base", action="store_true", help="prep: do not run idp10 base (synth_base.py written by hand)")
     ap.add_argument("--accept-chain", action="store_true", help="prep: continue past 'sha mismatch'/'not applied' chain lines (WARN + run item)")
+    ap.add_argument("--op-gap", type=int, default=OP_MAX_GAP,
+                    help="post: rows of gap a coalesced Sheets op may bridge with null rows (0 = only ranges that touch)")
     a = ap.parse_args()
     dt.date.fromisoformat(a.date)
     if a.stage == "build" and not a.long_date:

@@ -5,7 +5,7 @@ Usage: parse_wards.py <floors.json|MISSING> <icu.json|MISSING> <cardio.json|MISS
 Each input is the read_file_content result: JSON with 'fileContent', a Markdown export of the doc. The docs are
 6-column pipe tables: Patient | History | Active points | Medication | Pendings | Synthesis by receiver, under
 floor headings ('# 7th floor', '# New ICU', ...). Cell 0 carries the bold name, the room, DOA, UC and consults.
-Output: list of rows {doc, section, room, group, name, doa, uc, consults, cells{HDR,ACTIVE,MEDS,ABX,PENDINGS,SYNTHESIS}, text, dated_lines}.
+Output: list of rows {doc, section, room, group, name, doa, mrn (when cell 0 states one), uc, consults, cells{HDR,ACTIVE,MEDS,ABX,PENDINGS,SYNTHESIS}, text, dated_lines}.
 --probe prints shape statistics only (no patient text). Prints counts only.
 """
 import sys, os, re, json
@@ -133,6 +133,38 @@ def is_noise(cells):
     return False
 
 
+def split_row(line):
+    """Split a Markdown table line on its cell separators only. An escaped pipe ('\\|') is cell text: Google Docs
+    exports a small table pasted inside a cell as escaped pipes, and splitting on those shifted the cells so the
+    row read as noise and the patient was left with no ward row (29.11.2026). A doubled backslash before a pipe is
+    an escaped backslash, so that pipe still separates cells."""
+    cells, cur, i = [], [], 0
+    while i < len(line):
+        ch = line[i]
+        if ch == "\\" and i + 1 < len(line):
+            cur.append(line[i:i + 2]); i += 2; continue
+        if ch == "|":
+            cells.append("".join(cur)); cur = []
+        else:
+            cur.append(ch)
+        i += 1
+    cells.append("".join(cur))
+    return cells
+
+
+NESTED_RULE = re.compile(r"(?<!\S)(?::-+:?|:?-+:|-{3,})(?!\S)")
+
+
+def flatten_cell(c):
+    """A table nested in a cell: its escaped pipes become spaces and its ':-:' rule lines go."""
+    if "\\|" not in c:
+        return c
+    return NESTED_RULE.sub(" ", c.replace("\\|", " "))
+
+
+MRN_RE = re.compile(r"\bMRN\s*(?:no\.?|number|#)?\s*[:#]?\s*(\d{5,9})\b", re.I)
+
+
 def parse_rows(text, doc):
     rows, cur_sec = [], ""
     for line in text.split("\n"):
@@ -143,7 +175,7 @@ def parse_rows(text, doc):
             continue
         if not line.startswith("|"):
             continue
-        raw = line.split("|")[1:-1]
+        raw = [flatten_cell(c) for c in split_row(line)[1:-1]]
         if len(raw) < 6:
             continue
         cells = [unescape(c) for c in raw[:6]]
@@ -174,7 +206,9 @@ def parse_rows(text, doc):
         for seg in re.split(r"\n| / |(?<=[.;])\s+", (head + "\n" + text_all)):
             if DATE_RE.search(seg) and len(seg.strip()) > 8:
                 dated.append(seg.strip()[:300])
+        mm = MRN_RE.search(head)
         rows.append({"doc": doc, "section": cur_sec, "room": room, "group": grp, "name": name, "doa": doa,
+                     "mrn": mm.group(1) if mm else None,
                      "uc": uc.group(1).strip() if uc else "", "consults": consults[:6], "id_consult": id_consulted(head, consults), "uc_id": uc_is_id(uc.group(1) if uc else "", head),
                      "cells": c, "text": text_all[:8000], "dated_lines": dated[-15:]})
     return rows
