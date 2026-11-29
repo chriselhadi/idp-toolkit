@@ -181,8 +181,9 @@ def status_ward(c, s):
     return " | ".join(keep) if keep else s
 
 
-def block(c, e, today, dropped, missing=None):
-    """Compact block, 14.09.2026 onwards. missing: cards.load_missing(out/missing_cultures.txt)."""
+def block(c, e, today, dropped, flag_lines=None):
+    """Compact block, 14.09.2026 onwards. flag_lines: the card's "!!" lines from cards.card_set (29.11.2026);
+    None prints the clinical ones only."""
     L = []
     head = "%s %s" % (c["room"], c["name"])
     if "re-cs" in c.get("tags", []):  # OVERLAY_6 4l
@@ -219,7 +220,7 @@ def block(c, e, today, dropped, missing=None):
     if e["pendings"]:
         L.append("Pending: " + "; ".join(pend_short(p) for p in e["pendings"]))
     L.append(idp9.plan_line(e))  # OVERLAY_9 AD3
-    L += cards.flags(c, e, today, missing)  # 29.11.2026: not applied, conflicts, cultures not on file or not updated
+    L += cards.clinical_flags(e) if flag_lines is None else flag_lines  # 29.11.2026: not applied, conflicts, cultures
     for v in e["vitals"][1:] + e["micro"]:
         dropped.append("%s %s: [handout only] %s" % (c["room"], c["name"], v))
     return L
@@ -282,7 +283,11 @@ def main():
                 prev[pid] = rec["synth"]
 
     dropped, diffs, out_lines = [], [], []
-    missing = cards.load_missing(os.path.join(out, "missing_cultures.txt"))
+    # 29.11.2026: the "!!" lines of every card, computed once; tools/wa_handout.py reuses out/cards_rendered.json
+    pooled = {c["pid"]: idp9.pooled_entry(S[c["pid"]], prev.get(c["pid"]), today) for c in census["patients"]}
+    cs = cards.card_set(census["patients"], pooled.get, today, os.path.join(out, "missing_cultures.txt"))
+    cs["date"] = today
+    jdump(cs, os.path.join(out, "cards_rendered.json"))
     stamp = "%s.%s.%s" % (today[8:10], today[5:7], today[:4])
     out_lines.append("ID handoff %s" % stamp)
     out_lines.append("")
@@ -292,8 +297,9 @@ def main():
             continue
         out_lines.append("*%s*" % g)
         for c in grp:
-            e = idp9.pooled_entry(S[c["pid"]], prev.get(c["pid"]), today)  # OVERLAY_9 AD2
-            new = block(c, e, today, dropped, missing)
+            e = pooled[c["pid"]]  # OVERLAY_9 AD2
+            fl = cs["cards"][c["pid"]]["flags"]
+            new = block(c, e, today, dropped, fl)
             out_lines.extend(new); out_lines.append("")
             pe = prev.get(c["pid"])
             if pe and not all(k in pe for k in ("one_liner", "issues", "abx_other", "vitals", "pendings")):  # OVERLAY_6 4v
@@ -301,7 +307,7 @@ def main():
                 diffs.append("")
                 continue
             if pe:
-                old = block(c, pe, today, [], missing)
+                old = block(c, pe, today, [], fl)
                 d = [l for l in difflib.unified_diff(old, new, lineterm="", n=0)
                      if l and l[0] in "+-" and not l.startswith(("+++", "---"))]
                 if d:
@@ -319,10 +325,11 @@ def main():
         for o in off:
             out_lines.append("%s %s: %s" % (o["room"], o["name"], SO.get(o["pid"], "")))
         out_lines.append("")
-    un = cards.unmatched(census["patients"], missing)
+    un = ["%s  [not on a card: %s]" % (l, why) for l, why in cs["unmatched"]] + \
+         ["%s  [not on a card: neither form]" % l for l in cs["unparsed"]]
     open(os.path.join(out, "cards_unmatched.txt"), "w", encoding="utf-8").write("\n".join(un) + ("\n" if un else ""))
     if un:
-        print("WARN %d line(s) of out/missing_cultures.txt match no card (out/cards_unmatched.txt; recon logs them)" % len(un))
+        print("WARN %d line(s) of out/missing_cultures.txt on no card (out/cards_unmatched.txt; recon puts them under NEEDS YOU)" % len(un))
     txt = "\n".join(out_lines).rstrip() + "\n"
     assert "—" not in txt and "–" not in txt, "dash in whatsapp text"
     open(os.path.join(out, "whatsapp.txt"), "w", encoding="utf-8").write(txt)

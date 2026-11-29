@@ -13,12 +13,15 @@ starts with its route tag (Chris 29.11.2026):
 
 - `[membership]` (or `[decision]`): a membership or process decision only Chris can take: is an off-list patient
   followed, remove a discharged or deceased patient from the list, an ambiguous same-stay merge, a re-entry by a
-  Cs ID row alone, a patient new by standing therapy with no ID consult. The only tag that reaches NEEDS YOU.
+  Cs ID row alone, a patient new by standing therapy with no ID consult, a state chain problem (a lost patch can lose
+  membership changes), anything about Chris's answers or rules. The only tag that reaches NEEDS YOU; a line with a
+  membership word, a chain item or an answer item reaches it whatever its tag.
 - `[clinical]`: a conflict, a plan not applied, a dispute between specialties or between ID and another team. It
-  must also be in the synthesis (`conflicts` or `not_applied`, §6.6): the cards carry it as a "!!" line; the email
-  never does.
+  must also be in the synthesis (`conflicts` or `not_applied`, §6.6) and name the patient: the cards carry it as a
+  "!!" line; if the named patient's card has no such line, the item stays under NEEDS YOU.
 - `[culture]`: a culture not on file or not updated ("no record after 5 d", §6.5). The culture itself goes in
-  `out/missing_cultures.txt` or stays a pending; the cards carry it as a "!!" line; the email never does.
+  `out/missing_cultures.txt` or stays a pending; the cards carry it as a "!!" line; if a named patient's card has
+  none, the item stays under NEEDS YOU.
 - `[gemini]`: anything about Gemini filling the register or the AMS sheet (register coverage, register blocks
   missing items, Gemini review rows and our replies, Verification findings). Left with Gemini.
 - `[note]`: a technical run note that needs no decision (toolkit behaviour, handoff reads and exports, display
@@ -29,7 +32,9 @@ NEEDS YOU, so tag every line. Settled items (removals with source, re-entries, a
 `out/fixed.txt` (membership and room facts only, no clinical statements). Possible missing cultures go to
 `out/missing_cultures.txt`, one culture per line, preferably as
 `<room> <name> | <specimen> | <collection dd/mm> | <where reported>[ | <result>]` (the free form
-`<room> <name>: <text>` is still read); nothing goes there that no source reported. Items after the reconciliation
+`<room> <name>: <text>` is still read), written before build (step 20); nothing goes there that no source reported.
+A line build cannot put on exactly one card (room and name disagree, two patients match, a room only head for a
+shared room, neither form) is on no card and goes under NEEDS YOU; so does a line added after build. Items after the reconciliation
 is sent (filing, writes, pruning) go to `out/run_items_late.txt`; at step 30, if not empty, `create_file`
 `IDP Run Items <YYYY-MM-DD>` (IDP_State, text/plain, disableConversionToGoogleType true, size check) for tomorrow's
 reconciliation (step 7). A write failure is also a FAIL line.
@@ -46,17 +51,20 @@ What goes where:
 
 | Item | Where it appears | Never in |
 |---|---|---|
-| Membership or process decision for Chris (off-list patient followed or not; remove a discharged or deceased patient; ambiguous same-stay merge; AMS app import gaps; a culture digest without its Daily Cultures file) | NEEDS YOU, one line with its key `[kXXXXXXXX]` | |
+| Membership or process decision for Chris (off-list patient followed or not; remove a discharged or deceased patient; ambiguous same-stay merge; state chain trouble; Chris's answers or rules; AMS app import gaps; a culture digest without its Daily Cultures file) | NEEDS YOU, one line with its key `[kXXXXXXXX]` | |
+| Any item meant for a card that is not on it (a culture line on no card, a clinical or culture run item whose patient's card lacks the line) | NEEDS YOU | |
 | Clinical, not technical: conflicts, plans not applied, disputes between specialties or between ID and another team | "!!" lines of the Recap and WhatsApp Handout cards only (`!! Conflict: ...`, `!! ID rec not applied, <drug>: ...`) | the email |
-| Cultures not on file or not updated (`out/missing_cultures.txt`, "no record after 5 d") | "!!" lines of both cards only: `!! Culture not on file: <specimen> <dd/mm> (reported in <source>)` per line of `out/missing_cultures.txt`, and `!! Culture not updated, no record after 5 d: <item> (<dd/mm>, d<n>); ...` from the culture pendings open 5 days or more | the email |
+| Cultures not on file or not updated (`out/missing_cultures.txt`, "no record after 5 d") | "!!" lines of both cards only: `!! Culture not on file: <specimen> <dd/mm> (reported in <source>)` per line of `out/missing_cultures.txt`; `!! Culture not updated, no record after 5 d: <item> (<dd/mm>, d<n>); ...` from culture and rectal, nasal or MDRO screen pendings open 5 days or more, and `!! Test not updated, ...` for PCR, antigen, serology and rapid tests; at most 3 items a line, then `+N more (run log)` | the email |
 | Gemini and the register or AMS sheet: register block counts, register blocks missing items the feed holds, Gemini queue and log, Gemini review rows and our replies, Verification findings | left with Gemini; in NEEDS YOU only when unsolved after several rounds (below) | the email before that |
 | Technical run notes (toolkit, handoff reads, display quirks, orphans needing no decision) | `out/run_log.txt` and the state | the email |
 
 Unsolved after several rounds: an item left with Gemini reaches NEEDS YOU, as "Unsolved with Gemini for N runs:
-...", when the same item (its hold id: the item kind for counts that change daily, otherwise the text before the
-first colon or bracket, such as "Gemini review row 9") was raised in each of the last 3 runs, that is its review row
-or Verification finding is still open on the third run. A run without it counts as solved and starts the count again.
-The counts live in the state's top-level "recon" block ("runs", "held"); a same-day re-run does not count twice.
+...", when the same item (its hold id, specific to that item: the review row's date, pid and point; the Verification
+row id; the log's orders and tab; for the one daily register coverage, block gap or queue count, its kind) was raised
+on each of the last 3 days its source was read, that is its review row or Verification finding is still open on the
+third run. Absent on a day its source was read, it is solved and its count starts again; a day its source was not
+read leaves the count alone. The surfaced line carries the hold id as its key, so Chris's answer suppresses it on
+later days. The counts live in the state's top-level "recon" block; a same-day re-run does not count twice.
 
 Nothing routed out is dropped: every item keeps its key and is listed by route in `out/run_log.txt` (and in the
 state's "recon" block, "log", for audit), with the culture lines that match no card. The "!!" lines are rendered by

@@ -1,20 +1,27 @@
 #!/usr/bin/env python3
 """WhatsApp Handout: wa_handout.py <id_list_email.txt> <census.json> <synth.py> <out wa_handout.txt> <dd.mm.yyyy>
-[<missing_cultures.txt>]. Under each patient the synth's WA lines (4 to 6), then the card's "!!" lines from cards.py
-(29.11.2026: not applied, conflicts, cultures not on file or not updated; the same lines as the Recap card).
-Without the 6th argument, out/missing_cultures.txt next to the output is read when present."""
+[<missing_cultures.txt>]. Under each patient the synth's WA lines (4 to 6), then the card's "!!" lines (29.11.2026:
+not applied, conflicts, cultures and tests not on file or not updated). They are taken from out/cards_rendered.json,
+written by render_wa.py for the Recap the same day, so both cards carry the same lines for the same patient whatever
+census file each reads; without it (or for a patient it lacks) cards.card_set computes them here from the
+missing_cultures file (6th argument, else out/missing_cultures.txt next to the output)."""
 import sys, json, re, runpy, os
 import datetime as _dt
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "idp", "idp"))
 import cards
 idl, cen, syn, outp, d = sys.argv[1:6]
-MISSING = cards.load_missing(sys.argv[6] if len(sys.argv) > 6 else os.path.join(os.path.dirname(os.path.abspath(outp)), "missing_cultures.txt"))
+MISSING_P = sys.argv[6] if len(sys.argv) > 6 else os.path.join(os.path.dirname(os.path.abspath(outp)), "missing_cultures.txt")
 TODAY = _dt.date(int(d[6:10]), int(d[3:5]), int(d[0:2])).isoformat()
 P = json.load(open(cen))["patients"]
 _mod = runpy.run_path(syn)
 WA = _mod.get("WA", {})
 SYNTH = _mod.get("SYNTH", {})
-BYPID = {p["pid"]: p for p in P}
+_rp = os.path.join(os.path.dirname(os.path.abspath(outp)), "cards_rendered.json")
+_rec = json.load(open(_rp, encoding="utf-8")) if os.path.exists(_rp) else {}
+_own = cards.card_set(P, lambda pid: SYNTH.get(pid) or {}, TODAY, MISSING_P)
+FLAGS = {pid: c["flags"] for pid, c in _own["cards"].items()}
+if _rec.get("date") == TODAY:
+    FLAGS.update({pid: c["flags"] for pid, c in (_rec.get("cards") or {}).items()})
 byroom = {}
 for p in P:
     byroom.setdefault(p["room"].upper(), []).append(p)
@@ -73,7 +80,7 @@ for i, s in enumerate(LINES):
     for b in body:
         for rx, what in BAD:
             if re.search(rx, b, re.I): err.append("%s: %s in: %s" % (pid, what, b))
-    fl = cards.flags(BYPID[pid], SYNTH.get(pid) or {}, TODAY, MISSING) if pid in BYPID else []
+    fl = FLAGS.get(pid, [])
     for b in fl:   # "!!" lines name both sources by design: dash, dose and markup rules only
         for rx, what in BAD[:4]:
             if re.search(rx, b, re.I): err.append("%s: %s in: %s" % (pid, what, b))

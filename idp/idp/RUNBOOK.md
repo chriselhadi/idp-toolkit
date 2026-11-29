@@ -409,24 +409,34 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
 
 ## Reconciliation routing (Chris, 29.11.2026)
 - NEEDS YOU holds only membership or process decisions that need Chris (an off-list patient followed or not, a
-  discharged or deceased patient to remove, an ambiguous same-stay merge, the AMS app import, a digest without its
-  file). SETTLED BY THE RUN, CHECKED, IN AGREEMENT and RULES LEARNED are unchanged. Keys are unchanged.
+  discharged or deceased patient to remove, an ambiguous same-stay merge, state chain trouble, items about Chris's
+  answers, the AMS app import, a digest without its file), plus anything routed to a card that is not on it.
+  SETTLED BY THE RUN, CHECKED, IN AGREEMENT and RULES LEARNED are unchanged. Keys are unchanged.
 - Everything else keeps its key and goes one of four routes, each listed in `out/run_log.txt` and in the state's
   top-level "recon" block ("log"), never dropped:
   1. clinical (conflicts, plans not applied, disputes between teams): only the "!!" lines of the Recap and the
      WhatsApp Handout cards (`cards.py`, from synth conflicts and not_applied);
   2. cultures not on file or not updated (out/missing_cultures.txt, "no record after 5 d"): only the "!!" lines of
      both cards: `!! Culture not on file: ...` per out/missing_cultures.txt line (structured form
-     `<room> <name> | <specimen> | <dd/mm> | <where reported>[ | <result>]` or `<room> <name>: <text>`), and one
-     `!! Culture not updated, no record after 5 d: ...` line from the culture pendings open 5 or more days; a line
-     matching no card goes to out/cards_unmatched.txt and the run log; checks_R text and wa_handout check them;
+     `<room> <name> | <specimen> | <dd/mm> | <where reported>[ | <result>]` or `<room> <name>: <text>`), and
+     `!! Culture not updated, no record after 5 d: ...` (cultures, rectal, nasal and MDRO screens) and
+     `!! Test not updated, ...` (PCR, antigen, serology, rapid tests) from pendings open 5 days or more, at most 3
+     items a line, then `+N more (run log)`;
   3. Gemini and the register (coverage, block gaps, queue, log, review rows, Verification findings): held with
-     Gemini; in NEEDS YOU as "Unsolved with Gemini for N runs: ..." only when raised in each of the last 3 runs
-     (the "recon" block counts runs per hold id; a run without it resets the count);
+     Gemini; in NEEDS YOU as "Unsolved with Gemini for N runs: ..." only when raised on each of the last 3 days its
+     source was read (an absent item on a day its source was read is solved; a day the source was not read leaves
+     the count alone); the surfaced line carries the item's hold id as its key, so an answer sticks;
   4. technical run notes (toolkit behaviour, handoff reads, display quirks, orphans needing no decision): run log only.
+- Card matching (`cards.assign`): a line goes on exactly one card. Its room (ICU4 = ICU4B) must hold the patient its
+  name picks; a room only head needs a room with one patient; with no room, or a room holding nobody (a room change),
+  the name alone must pick exactly one patient. Anything else, and a line in neither form, is on no card:
+  render_wa writes it to out/cards_unmatched.txt and recon puts it under NEEDS YOU. render_wa writes
+  out/cards_rendered.json (the lines of every card, the lines rendered, the sha of out/missing_cultures.txt);
+  wa_handout reuses it so both cards carry the same lines, and recon routes to the cards only what it shows (a
+  missing_cultures file changed after build gives a WARN and its new lines go under NEEDS YOU).
 - Run items may start with a route tag: `[membership]`, `[decision]`, `[clinical]`, `[culture]`, `[gemini]`,
-  `[note]`; untagged lines are classified by `recon.run_item_route()`, and a line no rule recognises stays under
-  NEEDS YOU.
+  `[note]`. Membership words, chain items and answer items stay under NEEDS YOU whatever the tag; untagged lines are
+  classified by `recon.run_item_route()`; a line no rule recognises stays under NEEDS YOU.
 
 ## Chris answers the ID Reconciliation email (28.11.2026)
 - Every NEEDS YOU line ends with a stable key `[k<8 hex>]` (sha1 of scope | kind | text without dates and times);
