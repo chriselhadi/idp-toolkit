@@ -15,7 +15,10 @@ Usage:
            [--evolution out/evolution.json]      idp10 evolve: counts of NEW / AMENDED / RETRACTED, unexplained (CHECKED)
            [--review in/feed_now/review.json]    Gemini Review tab: Escalated rows and rejected points (NEEDS YOU)
            [--items <file>]      run items, one per line (e.g. "possibly gone: P0123 ...", "ROOM UNRESOLVED ...",
-                                 "merge P0001 into P0002"); each non-empty line is a NEEDS YOU item with its own key
+                                 "merge P0001 into P0002"); each non-empty line is an item with its own key, routed
+                                 by its tag or by run_item_route() (see Routing)
+           [--run-log <file>]    the run log (default run_log.txt next to --out)
+           [--keep-state]        write the "recon" block (hold counters and today's log) into the --state file
            [--resolved <json>]   items Chris answered: a list of {key, until} or the 'Answered Items' tab get_values
                                  (Key | Date answered | Item | Chris answer | Applied as | Until); listed keys are skipped
                                  while until is empty or >= today, and counted under CHECKED
@@ -23,6 +26,29 @@ Usage:
                                  file of "dd/mm/yyyy | rule text | from item key or RULE"; rules dated yesterday or today
                                  (active or proposed) go under RULES LEARNED FROM YOUR ANSWERS as L<No>; a proposed
                                  rule (drawn from a plain answer, 28.11.2026) says "binds tomorrow unless you reply undo"
+
+Routing (Chris, 29.11.2026): the email carries under NEEDS YOU only membership or process decisions that need Chris
+(an off-list patient followed or not, a discharged or deceased patient to remove, an ambiguous same-stay merge, the AMS
+app import, a culture digest without its file). Every other item gets its key and goes one of four routes, never dropped:
+  cards_clinical  conflicts, plans not applied, disputes between teams: only the "!!" lines of the Recap and WhatsApp
+                  Handout cards (cards.py renders them from the synthesis at build)
+  cards_culture   cultures not on file or not updated (out/missing_cultures.txt, "no record after 5 d" run items): only
+                  the "!!" lines of the cards (cards.py, from out/missing_cultures.txt and the culture pendings)
+  gemini          register coverage and block gaps, Gemini queue and log, Gemini review rows, Verification findings, run
+                  items about them: left with Gemini; one reaches NEEDS YOU, as "Unsolved with Gemini for N runs: ...",
+                  only when its hold id was raised in each of the last HOLD_RUNS (3) runs (see hold counter below)
+  note            technical run notes (toolkit behaviour, handoff reads, display quirks, orphans that need no decision)
+All four go to the run log (--run-log, default run_log.txt next to --out) and, with --keep-state, into the state.
+Run items (--items) carry an optional route tag in front: [membership] or [decision] (NEEDS YOU), [clinical],
+[culture], [gemini], [note] (or [tech]); the tag is dropped before keying. An untagged line is classified by
+run_item_route(); a line no rule recognises stays under NEEDS YOU.
+Hold counter (--keep-state): the state's top-level "recon" block keeps "runs" (the dates of the last 10 runs) and
+"held" ({hold id: {"dates": [...], "key", "text"}}) for the gemini items raised today. A hold id is the item key of the
+item's stable part (the kind alone for counts that change daily, e.g. register coverage; the text before the first
+colon or bracket for review rows, Verification rows and run items). N = how many of the latest runs in a row raised it; an item not
+raised in a run drops out of "held" (solved), so its count starts again. Same-day re-runs do not count twice.
+"recon" also keeps "log", today's routed items, for audit; post runs recon before the state patch so the block travels
+with tomorrow's state.
 
 Every NEEDS YOU line ends with a stable key, e.g. "3. ... [k3f9a21c0]": "k" + the first 8 hex of
 sha1(scope | kind | text without dates and times). The body ends with the HOW TO ANSWER footer; recon_reply.py
@@ -63,7 +89,7 @@ def sheet_rows(o):
 
 DATE_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?\b|\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b|\b\d{1,2}:\d{2}Z?\b")
 FOOTER = ("HOW TO ANSWER: reply to this email. Under any item, or anywhere, write its number and your answer, "
-          "e.g. \"10: 10 days, the GI plan wins\". Start a line with RULE: to teach a general rule, e.g. "
+          "e.g. \"3: discharged, take her off the list\". Start a line with RULE: to teach a general rule, e.g. "
           "\"RULE: BioFire Staph in 1 of several sets is a contaminant unless repeated\". Write \"undo\" after a "
           "learned rule's number to drop it. The next morning run applies every answer and lists what it learned.")
 
@@ -73,6 +99,48 @@ def item_key(scope, kind, text):
     sticks. Dates and times in the text are dropped before hashing; counts and names are kept."""
     norm = re.sub(r"\s+", " ", DATE_RE.sub("", text)).strip().lower()
     return "k" + hashlib.sha1(("%s|%s|%s" % ((scope or "").strip().lower(), kind, norm)).encode("utf-8")).hexdigest()[:8]
+
+
+HOLD_RUNS = 3
+ROUTE_OF_KIND = {"conflict": "cards_clinical", "not_applied": "cards_clinical", "missing_culture": "cards_culture",
+                 "coverage": "gemini", "register_gap": "gemini", "queue_held": "gemini", "glog_backup": "gemini",
+                 "glog_frozen": "gemini", "verification": "gemini", "review": "gemini"}
+HOLD_BY_KIND = {"coverage", "register_gap", "queue_held", "glog_backup", "glog_frozen"}   # counts change daily
+TAGS = {"membership": "need", "decision": "need", "clinical": "cards_clinical", "culture": "cards_culture",
+        "gemini": "gemini", "note": "note", "tech": "note"}
+R_CULTURE = re.compile(r"^(no record after \d+ ?d|possible missing culture|cultures? not (on file|updated))", re.I)
+R_GEMINI = re.compile(r"^(gemini|verification|register (block|blocks|coverage)|register:)", re.I)
+R_TECH = re.compile(r"\b(toolkit|tool|container|restarted|build note|export|truncated|markdown|read by hand|matcher|"
+                    r"display|headers?|falls under the group|coverage gate|state chain|sendcheck|stage log|off.schedule|"
+                    r"found by surname|ward.doc row|no current \w+ row)\b", re.I)
+R_MEMBER = re.compile(r"(possibly gone|discharged|passed away|deceased|\bdied\b|re.?entered|re.?entry|\bmerge\b|same stay|"
+                      r"new by standing|off the census|off.list|left the AS list|no ID consult|still listed|room unresolved|"
+                      r"\bfollowed\b|remove)", re.I)
+R_ORPHAN = re.compile(r"\borphan\b", re.I)
+R_CLINICAL = re.compile(r"(conflict|\bvs\.?\b|not applied|refused|disagree|dispute|to verify|we don't agree)", re.I)
+ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout)"),
+                ("cards_culture", "ON THE ROUND CARDS ONLY, CULTURES NOT ON FILE OR NOT UPDATED (\"!!\" lines)"),
+                ("gemini", "HELD WITH GEMINI (in the email only once unsolved for %d runs)" % HOLD_RUNS),
+                ("note", "RUN NOTES (technical, no decision needed)")]
+
+
+def run_item_route(t):
+    """(route, text) of one run item line: a leading [tag] wins, else the first rule that matches, in this order:
+    culture, Gemini, technical, membership, orphan (technical), clinical; else NEEDS YOU."""
+    m = re.match(r"^\[(\w+)\]\s*", t)
+    if m and m.group(1).lower() in TAGS:
+        return TAGS[m.group(1).lower()], t[m.end():].strip()
+    for rx, route in ((R_CULTURE, "cards_culture"), (R_GEMINI, "gemini"), (R_TECH, "note"), (R_MEMBER, "need"),
+                      (R_ORPHAN, "note"), (R_CLINICAL, "cards_clinical")):
+        if rx.search(t):
+            return route, t
+    return "need", t
+
+
+def hold_id(scope, kind, text):
+    """The stable part of a Gemini item, keyed like an item (see Routing)."""
+    part = "" if kind in HOLD_BY_KIND else re.split(r"[:(]", text, maxsplit=1)[0].strip()
+    return item_key(scope, kind + "@hold", part)
 
 
 def parse_day(v):
@@ -180,16 +248,19 @@ def roster_names(text):
 def main():
     ap = argparse.ArgumentParser()
     for k in ("date", "out", "svc", "roster_yday", "recaps", "state", "census", "coverage", "vqueue", "queue", "glog",
-              "digest", "cultures", "missing", "fixed", "reg_sheet", "feed_dir", "evolution", "review", "resolved", "learned", "items"):
+              "digest", "cultures", "missing", "fixed", "reg_sheet", "feed_dir", "evolution", "review", "resolved", "learned", "items",
+              "run_log"):
         ap.add_argument("--" + k.replace("_", "-"), dest=k, required=k in ("date", "out"))
+    ap.add_argument("--keep-state", dest="keep_state", action="store_true")
     a = ap.parse_args()
     today = a.date
     yday = (dt.date.fromisoformat(today) - dt.timedelta(days=1)).isoformat()
     need, ok, fixed, notchk = [], [], [], []
     resolved = load_resolved(a.resolved, today) if a.resolved else set()
     seen, skipped = set(), [0]
+    routed, gem = [], []
 
-    def add(kind, scope, text):
+    def add(kind, scope, text, route=None, hold=None):
         k = item_key(scope, kind, text)
         while k in seen:  # two identical items on one day: the second gets its own key
             k = item_key(scope, kind + "#", text + k)
@@ -197,7 +268,13 @@ def main():
         if k in resolved:
             skipped[0] += 1
             return
-        need.append({"n": len(need) + 1, "key": k, "text": text})
+        route = route or ROUTE_OF_KIND.get(kind, "need")
+        if route == "need":
+            need.append({"n": len(need) + 1, "key": k, "text": text})
+        elif route == "gemini":
+            gem.append({"key": k, "text": text, "hold": hold_id(scope, kind, hold if hold is not None else text)})
+        else:
+            routed.append({"route": route, "key": k, "text": text})
 
     # 1. AMS app took yesterday's list and yesterday's recap
     svc, ry = load(a.svc), load(a.roster_yday)
@@ -411,11 +488,31 @@ def main():
                 t = re.sub(r"^\s*[-*\u2022]\s*", "", l).strip()
                 if t:
                     nit += 1
-                    add("run_item", "Run", "Run: " + t)
+                    route, t = run_item_route(t)
+                    add("run_item", "Run", "Run: " + t, route=route, hold=t)
             if not nit:
                 ok.append("Run: no item raised for Chris")
         else:
             notchk.append("run items (%s missing)" % os.path.basename(a.items))
+    # Gemini items: the hold counter (see Routing); the state's "recon" block as the morning's chain carried it
+    blk = (stt.get("recon") if isinstance(stt, dict) else None) or {}
+    runs = sorted(set([r for r in blk.get("runs") or [] if r < today] + [today]))[-10:]
+    prev_held = blk.get("held") or {}
+    new_held = {}
+    for h in gem:
+        dates = sorted(set([x for x in (prev_held.get(h["hold"]) or {}).get("dates") or [] if x < today] + [today]))[-10:]
+        n = 0
+        for r in reversed(runs):
+            if r not in dates:
+                break
+            n += 1
+        h["runs"] = n
+        new_held[h["hold"]] = {"dates": dates, "key": h["key"], "text": h["text"][:300]}
+        if n >= HOLD_RUNS:
+            need.append({"n": len(need) + 1, "key": h["key"], "text": "Unsolved with Gemini for %d runs: %s" % (n, h["text"]),
+                         "held_runs": n})
+        else:
+            routed.append({"route": "gemini", "key": h["key"], "text": h["text"], "runs": n})
     if skipped[0]:
         ok.append("%d item(s) already answered by Chris, not repeated" % skipped[0])
     learned = load_learned(a.learned, today, yday) if a.learned else None
@@ -442,11 +539,32 @@ def main():
     lines += ["", FOOTER]
     body = "\n".join(lines).replace("\u2014", ",").replace("\u2013", ",") + "\n"
     open(a.out, "w", encoding="utf-8").write(body)
+    # the run log: every item routed out of the email, by route, with its key (nothing dropped silently)
+    unmatched = os.path.join(os.path.dirname(os.path.abspath(a.out)), "cards_unmatched.txt")
+    cu = [l.strip() for l in (load(unmatched) or "").splitlines() if l.strip()]
+    log = ["ID Run Log %s" % d, "", "Items routed out of the ID Reconciliation email (Chris, 29.11.2026), each with its key. "
+           "NEEDS YOU of the email: %d item(s)." % len(need)]
+    for route, title in ROUTE_TITLES:
+        xs = [x for x in routed if x["route"] == route]
+        log += ["", "%s (%d)" % (title, len(xs))]
+        log += ["- %s [%s]%s" % (x["text"], x["key"], " (raised %d of the last %d runs)" % (x["runs"], HOLD_RUNS)
+                                 if "runs" in x else "") for x in xs] or ["none"]
+    if cu:
+        log += ["", "CULTURE LINES MATCHING NO CARD (%d, out/missing_cultures.txt; not on any card)" % len(cu)] + ["- " + x for x in cu]
+    open(a.run_log or os.path.join(os.path.dirname(os.path.abspath(a.out)), "run_log.txt"), "w", encoding="utf-8").write(
+        "\n".join(log).replace("\u2014", ",").replace("\u2013", ",") + "\n")
+    by_route = {r: sum(1 for x in routed if x["route"] == r) for r, _ in ROUTE_TITLES}
     json.dump({"date": today, "need": need, "fixed": fixed, "ok": ok, "not_checked": notchk,
-               "already_answered": skipped[0], "learned": learned or []},
+               "already_answered": skipped[0], "learned": learned or [], "routed": routed},
               open(os.path.splitext(a.out)[0] + ".json", "w"), ensure_ascii=False, indent=1)
-    print("RECON OK: %d need Chris, %d settled, %d checks in agreement, %d not checked, %d already answered"
-          % (len(need), len(fixed), len(ok), len(notchk), skipped[0]))
+    if a.keep_state and isinstance(stt, dict) and a.state:
+        stt["recon"] = {"date": today, "runs": runs, "held": new_held, "log": routed + [
+            {"route": "need", "key": x["key"], "text": x["text"]} for x in need]}
+        json.dump(stt, open(a.state, "w", encoding="utf-8"), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    print("RECON OK: %d need Chris, %d settled, %d checks in agreement, %d not checked, %d already answered; "
+          "routed out: %d cards clinical, %d cards culture, %d held with Gemini, %d run notes"
+          % (len(need), len(fixed), len(ok), len(notchk), skipped[0], by_route["cards_clinical"], by_route["cards_culture"],
+             by_route["gemini"], by_route["note"]))
 
 if __name__ == "__main__":
     main()

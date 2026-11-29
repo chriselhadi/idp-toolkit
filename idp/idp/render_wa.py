@@ -25,6 +25,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm
 from validate_synth import load_synth, ABX_RE, DX_RE, PEND_RE
 import idp9  # OVERLAY_9
+import cards  # 29.11.2026: the "!!" lines of a card
 
 # Vitals/imaging lines worth carrying into an ID handoff. Anything else is dropped
 # to wa_dropped.txt rather than deleted silently.
@@ -180,8 +181,8 @@ def status_ward(c, s):
     return " | ".join(keep) if keep else s
 
 
-def block(c, e, today, dropped):
-    """Compact block, 14.09.2026 onwards."""
+def block(c, e, today, dropped, missing=None):
+    """Compact block, 14.09.2026 onwards. missing: cards.load_missing(out/missing_cultures.txt)."""
     L = []
     head = "%s %s" % (c["room"], c["name"])
     if "re-cs" in c.get("tags", []):  # OVERLAY_6 4l
@@ -218,10 +219,7 @@ def block(c, e, today, dropped):
     if e["pendings"]:
         L.append("Pending: " + "; ".join(pend_short(p) for p in e["pendings"]))
     L.append(idp9.plan_line(e))  # OVERLAY_9 AD3
-    for d, why in (e.get("not_applied") or {}).items():
-        L.append("!! ID rec not applied, %s: %s" % (d, why))
-    for x in e.get("conflicts") or []:
-        L.append("!! Conflict: " + x)
+    L += cards.flags(c, e, today, missing)  # 29.11.2026: not applied, conflicts, cultures not on file or not updated
     for v in e["vitals"][1:] + e["micro"]:
         dropped.append("%s %s: [handout only] %s" % (c["room"], c["name"], v))
     return L
@@ -284,6 +282,7 @@ def main():
                 prev[pid] = rec["synth"]
 
     dropped, diffs, out_lines = [], [], []
+    missing = cards.load_missing(os.path.join(out, "missing_cultures.txt"))
     stamp = "%s.%s.%s" % (today[8:10], today[5:7], today[:4])
     out_lines.append("ID handoff %s" % stamp)
     out_lines.append("")
@@ -294,7 +293,7 @@ def main():
         out_lines.append("*%s*" % g)
         for c in grp:
             e = idp9.pooled_entry(S[c["pid"]], prev.get(c["pid"]), today)  # OVERLAY_9 AD2
-            new = block(c, e, today, dropped)
+            new = block(c, e, today, dropped, missing)
             out_lines.extend(new); out_lines.append("")
             pe = prev.get(c["pid"])
             if pe and not all(k in pe for k in ("one_liner", "issues", "abx_other", "vitals", "pendings")):  # OVERLAY_6 4v
@@ -302,7 +301,7 @@ def main():
                 diffs.append("")
                 continue
             if pe:
-                old = block(c, pe, today, [])
+                old = block(c, pe, today, [], missing)
                 d = [l for l in difflib.unified_diff(old, new, lineterm="", n=0)
                      if l and l[0] in "+-" and not l.startswith(("+++", "---"))]
                 if d:
@@ -320,6 +319,10 @@ def main():
         for o in off:
             out_lines.append("%s %s: %s" % (o["room"], o["name"], SO.get(o["pid"], "")))
         out_lines.append("")
+    un = cards.unmatched(census["patients"], missing)
+    open(os.path.join(out, "cards_unmatched.txt"), "w", encoding="utf-8").write("\n".join(un) + ("\n" if un else ""))
+    if un:
+        print("WARN %d line(s) of out/missing_cultures.txt match no card (out/cards_unmatched.txt; recon logs them)" % len(un))
     txt = "\n".join(out_lines).rstrip() + "\n"
     assert "—" not in txt and "–" not in txt, "dash in whatsapp text"
     open(os.path.join(out, "whatsapp.txt"), "w", encoding="utf-8").write(txt)

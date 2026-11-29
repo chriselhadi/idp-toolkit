@@ -139,8 +139,14 @@ write(os.path.join(S, "synth_delta.py"), sd.replace("DELTA = {", "DELTA = {%r: {
 rc, o2 = run(RUN, "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S)
 ok("build_stops_at_first_failed_gate", rc == 1 and "STAGE FAIL: " in o2 and "STAGE OK" not in o2 and "BUILD OK" not in o2, o2)
 write(os.path.join(S, "synth_delta.py"), sd)
+# 29.11.2026: a culture not on file (step 20 judgment file) reaches both cards as a "!!" line, never the email
+write(os.path.join(S, "out", "missing_cultures.txt"), "ICU4B Bravo Tester Two | BCx 1 set | 05/09 | the ICU Handoff | reported positive\n")
 rc, o = run(RUN, "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S)
 ok("build_again_ok", rc == 0, o)
+CL = "!! Culture not on file: BCx 1 set 05/09 (reported in the ICU Handoff, reported positive)"
+ok("card_culture_line_both_cards", all(CL in open(os.path.join(S, "out", f), encoding="utf-8").read()
+                                       for f in ("recap_email.txt", "wa_handout.txt"))
+   and CL in open(os.path.join(S, "out", "recap_email.html"), encoding="utf-8").read().replace("&quot;", '"'), o)
 
 ar = J(os.path.join(S, "out", "answered_rows.json"))
 ar[0][4] = "noted, no change"
@@ -148,10 +154,21 @@ J(os.path.join(S, "out", "answered_rows.json"), ar)
 rc, o = run(os.path.join(I, "recon_reply.py"), "addrule", os.path.join(S, "out"), "--date", "2026-09-07", "--from", "k1234abcd",
             "--rules-tab", os.path.join(S, "in", "feed_now", "rules.json"), "A culture phoned by the lab counts as reported")
 ok("addrule_proposed", rc == 0 and "L6 proposed" in o and J(os.path.join(S, "out", "rule_rows.json"))[-1][4] == "proposed", o)
-write(os.path.join(S, "out", "run_items.txt"), "possibly gone: P0010 Juliet Example, not on the AS list since 06/09\n\nmerge P0013 into P0002\n")
+write(os.path.join(S, "out", "run_items.txt"), "possibly gone: P0010 Juliet Example, not on the AS list since 06/09\n\nmerge P0013 into P0002\n"
+      "Neurology handoff: read from a markdown export\n[clinical] Bravo Tester Two ICU4B: Floors doc and ICU doc disagree on the line removal date\n")
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
 ok("post_stage_ok", rc == 0 and "STAGE OK: post 2026-09-07" in o, o)
 recon = open(os.path.join(S, "out", "recon.txt")).read()
+rlog = open(os.path.join(S, "out", "run_log.txt")).read()
+st_new = J(os.path.join(S, "out", "state_new.json"))
+ok("post_routes_out_of_email", "markdown export" not in recon and "line removal date" not in recon and "BCx 1 set" not in recon
+   and "Run: Neurology handoff: read from a markdown export" in rlog.split("RUN NOTES", 1)[1]
+   and "Run: Bravo Tester Two ICU4B: Floors doc and ICU doc disagree" in rlog.split("CLINICAL", 1)[1].split("CULTURES", 1)[0]
+   and "Possible missing culture: ICU4B Bravo Tester Two | BCx 1 set" in rlog
+   and st_new.get("recon", {}).get("date") == "2026-09-07" and len(st_new["recon"]["log"]) >= 6, recon + rlog)
+ok("post_state_carries_recon", any('"recon"' in open(f, encoding="utf-8").read()
+                                   for d in ("patch_parts", "state_parts") if os.path.isdir(os.path.join(S, "out", d))
+                                   for f in [os.path.join(S, "out", d, x) for x in os.listdir(os.path.join(S, "out", d))]), o)
 ok("recon_learned_proposed", "L6. A culture phoned by the lab counts as reported (from item k1234abcd; proposed, binds tomorrow unless you reply undo)" in recon
    and "L5. A phoned result counts as reported (general rule)" in recon and "Rule two" not in recon, recon)
 rneed = recon.split("NEEDS YOU", 1)[1].split("SETTLED", 1)[0]

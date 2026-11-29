@@ -12,7 +12,7 @@ shutil.rmtree(W, ignore_errors=True)
 os.makedirs(W)
 PY = sys.executable
 FOOTER = ("HOW TO ANSWER: reply to this email. Under any item, or anywhere, write its number and your answer, e.g. "
-          "\"10: 10 days, the GI plan wins\". Start a line with RULE: to teach a general rule, e.g. \"RULE: BioFire Staph "
+          "\"3: discharged, take her off the list\". Start a line with RULE: to teach a general rule, e.g. \"RULE: BioFire Staph "
           "in 1 of several sets is a contaminant unless repeated\". Write \"undo\" after a learned rule's number to drop it. "
           "The next morning run applies every answer and lists what it learned.")
 
@@ -38,17 +38,17 @@ def write(name, text):
     return P(name)
 
 
-# Two mornings with the same open issues; the Gemini log entry carries that day's date, the item must keep its key.
-write("missing.txt", "- Mike Example One: BCx coll. 20/11 not in the Daily Cultures file\n"
-                     "- November Example Two: urine coll. 21/11 not in the Daily Cultures file\n")
-glog = lambda d: {"values": [["Date", "Orders", "Tab"], ["'" + d, "3.1, 4.2", "History"]]}
-json.dump(glog("26/11/2026"), open(P("glog27.json"), "w"))
-json.dump(glog("27/11/2026"), open(P("glog28.json"), "w"))
+# Two mornings with the same open membership questions; the dates in them change, each item must keep its key.
+# (29.11.2026: only membership or process decisions stay under NEEDS YOU; cultures and Gemini items are routed out.)
+mem = lambda d1, d2: ("possibly gone: P0123 Mike Example One, not on the AS list since %s\n"
+                      "November Example Two 708B: the update email says discharged %s, still listed by the roster block\n"
+                      "merge P0001 into P0002 (same stay, seen again %s)\n" % (d1, d2, d2))
+write("m27.txt", mem("25/11", "26/11"))
+write("m28.txt", mem("26/11", "27/11"))
 
 
 def recon(day, out, *extra):
-    g = P("glog%s.json" % day[-2:])
-    rc, o = run(os.path.join(I, "recon.py"), "--date", day, "--out", P(out), "--missing", P("missing.txt"), "--glog", g, *extra)
+    rc, o = run(os.path.join(I, "recon.py"), "--date", day, "--out", P(out), "--items", P("m%s.txt" % day[-2:]), *extra)
     ok("recon_runs_" + out, rc == 0 and "RECON OK" in o, o)
     return open(P(out), encoding="utf-8").read(), json.load(open(P(os.path.splitext(out)[0] + ".json")))
 

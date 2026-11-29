@@ -185,8 +185,12 @@ ok("t4_accept_chain_warns", rc == 0 and "chain check: WARN (--accept-chain): cha
 ok("t4_run_item_written", "State chain: chain: patch 2026-09-06 sha mismatch" in open(P("out", "run_items_prep.txt")).read())
 rc, o = post()
 rec = open(P("out", "recon.txt")).read()
-ok("t4_run_item_in_recon", rc == 0 and re.search(r"\d+\. Run: State chain: chain: patch 2026-09-06 sha mismatch.*\[k[0-9a-f]{8}\]", rec)
-   and "Run: possibly gone: P0010" in rec, rec)
+# 29.11.2026: a chain note is technical (run log and the state's "recon" block); a membership item stays in the email
+rlog = open(P("out", "run_log.txt")).read()
+st_log = json.load(open(P("out", "state_new.json"))).get("recon", {}).get("log", [])
+ok("t4_run_item_in_run_log", rc == 0 and "State chain" not in rec and "Run: possibly gone: P0010" in rec
+   and re.search(r"- Run: State chain: chain: patch 2026-09-06 sha mismatch.*\[k[0-9a-f]{8}\]", rlog.split("RUN NOTES", 1)[1])
+   and any(x["route"] == "note" and "State chain" in x["text"] for x in st_log), rec + rlog)
 write(CH, "chain: patch 2026-09-07 not applied (incomplete or no matching base)\n" + GOOD)
 rc, o = prep()
 ok("t4_not_applied_fails", failed(rc, o, "chain check") and "not applied" in o, o)
