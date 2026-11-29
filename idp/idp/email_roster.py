@@ -32,7 +32,8 @@ def parse_line(s):
     m = LINE.match(s)
     if not m:
         return None
-    return {"room": m.group(1), "name": m.group(2).strip(), "tags": [("UC" if t.lower() == "uc" else t.lower() if t.lower() in ("new", "re-cs") else t)
+    room = "ER" if re.match(r"(?i)er\b", m.group(1)) else m.group(1)
+    return {"room": room, "name": m.group(2).strip(), "tags": [("UC" if t.lower() == "uc" else t.lower() if t.lower() in ("new", "re-cs") else t)
                  for t in re.findall(r"\(([^)]+)\)", m.group(3) or "")],
             "init": m.group(4) or ""}
 

@@ -334,7 +334,7 @@ def _in_block(line_name, rec_name):
     if len(a) < 2 or len(b) < 2:
         return False
     r = lambda x, y: SequenceMatcher(None, x, y).ratio()
-    return r(a[-1], b[-1]) >= 0.8 and r(a[0], b[0]) >= 0.6
+    return r(a[-1], b[-1]) >= 0.8 and r(a[0], b[0]) >= 0.7
 
 
 def removal_cause(rec, pid, svc, emails, block):

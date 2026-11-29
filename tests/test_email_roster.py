@@ -5,6 +5,7 @@ from email_roster import parse_line
 
 def test_room_codes_and_tag_case():
     p = parse_line("*ER In ICU* Alpha Tester (new) AB")
+    assert p["room"] == "ER"
     assert p["name"] == "Alpha Tester" and p["tags"] == ["new"] and p["init"] == "AB"
     p = parse_line("BMT1 Bravo Tester CD")
     assert p["room"] == "BMT1" and p["name"] == "Bravo Tester"
