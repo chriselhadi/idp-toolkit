@@ -11,6 +11,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SPEEDUPS TESTS
   P1  coalesce_ops: fewer ops, same cells written, order kept, never across tabs or columns, size cap
   P2  chkw-range: one read-back over several ops, per op lines and a summary; mismatch, cover and tab errors
   P3  run.py op prints range and values only; chkw per op skips null cells; run.py coalesce
+  P4  review: an op overlapping an earlier op starts a new read block and INDEX lists it under OVERLAPS; a non plain
+      range gets a chkw line; READS cover ops 1..n of every file once; null and "" stay distinct; idp11 op as run.py op
 """
 import json, os, random, shutil, subprocess, sys
 
@@ -181,7 +183,7 @@ def readback(tab, r1, c1, r2, c2, edit=None):
 
 blocks = R.read_blocks(CO)
 allok = True
-for k1, k2, rng in blocks:
+for k1, k2, rng, _plain in blocks:
     t, r1, c1, r2, c2 = R.parse_range(rng)
     p = os.path.join(W, "rb_%d_%d.json" % (k1, k2))
     J(p, readback(t, r1, c1, r2, c2))
@@ -192,7 +194,7 @@ for k1, k2, rng in blocks:
 ok("p2_every_block_matches", allok, o)
 multi = next((b for b in blocks if b[1] > b[0]), None)
 ok("p2_a_block_spans_several_ops", multi is not None, blocks)
-k1, k2, rng = multi
+k1, k2, rng, _plain = multi
 t, r1, c1, r2, c2 = R.parse_range(rng)
 b2 = R.parse_range(CO[k2 - 1]["range"])
 J(os.path.join(W, "rb_bad.json"), readback(t, r1, c1, r2, c2, edit=(b2[1] - r1, 0)))
@@ -216,6 +218,79 @@ J(os.path.join(W, "rb_ap_raw.json"), {"range": "'T'!A1:B2", "values": [["'05/09/
 rc1, o1 = run(RUN, "chkw-range", ap, 1, 2, os.path.join(W, "rb_ap.json"))
 rc2, o2 = run(RUN, "chkw-range", ap, 1, 2, os.path.join(W, "rb_ap_raw.json"))
 ok("p2_user_entered_apostrophe", rc1 == 0 and rc2 == 1 and "row 1 col 1" in o2, o1 + o2)
+
+# ======================================================================= P4 review fixes (M2 overlaps, nits)
+gz = R.coalesce_ops([{"range": "'B'!A3:C3", "values": [["1", None, ""]]}, {"range": "'B'!A5:C5", "values": [[None, "", "2"]]}])
+ok("p4_null_and_empty_kept_distinct", gz[0]["values"] == [["1", None, ""], [None, None, None], [None, "", "2"]], gz)
+OV = [{"range": "'T'!A1:C2", "values": [["a", "b", "c"], ["d", "e", "f"]]},
+      {"range": "'T'!A3:C3", "values": [["g", "h", "i"]]},
+      {"range": "'T'!B2:B2", "values": [["later"]]},
+      {"range": "'T'!A4:C4", "values": [["j", "k", "l"]]},
+      {"range": "NamedRangeOnly", "values": [["m"]]}]
+ok("p4_overlaps_found", R.overlaps(OV) == [(1, 3)], R.overlaps(OV))
+bl = R.read_blocks(OV)
+ok("p4_overlapping_op_starts_new_block", all(not (a <= 1 <= b and a <= 3 <= b) for a, b, _, _ in bl)
+   and any(a == 3 for a, _, _, _ in bl), bl)
+ok("p4_not_plain_range_own_block", bl[-1] == (5, 5, "NamedRangeOnly", False), bl)
+
+
+def reads_cover(blocks, n):
+    seen = [k for a, b, _, _ in blocks for k in range(a, b + 1)]
+    return seen == list(range(1, n + 1))
+
+
+ok("p4_blocks_cover_each_op_once", reads_cover(bl, len(OV)) and reads_cover(R.read_blocks(CO), len(CO))
+   and reads_cover(R.read_blocks(OPS), len(OPS)))
+
+
+class _A:
+    date = "2026-11-29"
+
+
+class _S:
+    def __init__(self, root):
+        self.work = root
+
+    def p(self, *x):
+        return os.path.join(self.work, *x)
+
+    def has(self, *x):
+        return os.path.exists(self.p(*x))
+
+    def fail(self, step, why):
+        raise SystemExit("fail %s %s" % (step, why))
+
+
+PW = os.path.join(W, "postwork")
+for d in ("in/feed_now", "out/feed"):
+    os.makedirs(os.path.join(PW, d), exist_ok=True)
+for t in ("answered", "rules"):
+    J(os.path.join(PW, "in", "feed_now", t + ".json"), {"range": "x", "values": [["Key"]]})
+J(os.path.join(PW, "out", "feed", "ops.json"), OPS + OV)
+J(os.path.join(PW, "out", "feed", "review_ops.json"), [])
+R.write_post_ops(_A(), _S(PW))
+idx = open(os.path.join(PW, "out", "post_ops", "INDEX.txt"), encoding="utf-8").read()
+cover = True
+for f in sorted(os.listdir(os.path.join(PW, "out", "post_ops"))):
+    if not f.endswith(".json") or f.endswith("state_parts.json"):
+        continue
+    n = len(J(os.path.join(PW, "out", "post_ops", f)))
+    seen = []
+    for line in idx.splitlines():
+        parts = line.split(" | ")
+        if len(parts) == 5 and parts[1] == f and parts[2].startswith("ops "):
+            a, b = map(int, parts[2][4:].split(".."))
+            seen += range(a, b + 1)
+    cover = cover and seen == list(range(1, n + 1))
+ok("p4_index_reads_cover_every_file_once", cover, idx[-3000:])
+ok("p4_index_overlap_and_null_text", "OVERLAPS (1)" in idx and "do not rewrite it" in idx and "only if no later op" in idx
+   and "JSON null, never as \"\" and never omitted" in idx and "verified live on 29.11.2026" in idx
+   and "| chkw out/post_ops/01_feed_ops.json" in idx, idx[:3000])
+uop = os.path.join(W, "u.json")
+J(uop, [{"range": "'T'!A1:A1", "values": [["Zo\u00eb"]], "parts": ["x", "y"]}])
+rc1, o1 = run(os.path.join(I, "idp11.py"), "op", uop, 1)
+rc2, o2 = run(RUN, "op", uop, 1)
+ok("p4_idp11_op_same_as_run_op", rc1 == 0 and o1 == o2 and "Zo\u00eb" in o1, o1 + o2)
 
 # ======================================================================= P3 op, chkw, coalesce command
 gk = next(k for k, o in enumerate(CO, 1) if any(all(c is None for c in r) for r in o["values"]))

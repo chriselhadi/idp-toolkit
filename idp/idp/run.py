@@ -853,13 +853,16 @@ def write_post_ops(a, S):
     L = ["POST OPS %s: perform in this order, after every send. Sheets ops: one update_values call per op, range and values "
          "verbatim (print op k with: python3 $T/run.py op out/post_ops/<file> <k>; it prints range and values only). Ops are "
          "coalesced: adjacent ranges of one tab are merged into one op (under %d characters); rows of null between them "
-         "are skipped by update_values, so pass every null as null, never as \"\". Drive files: one create_file per entry."
+         "are skipped by update_values: pass every null as JSON null, never as \"\" and never omitted (verified live on "
+         "29.11.2026: a null cell is left untouched, a \"\" cell is blanked). Drive files: one create_file per entry."
          % (D, OP_MAX_CHARS),
          "Targets: " + "; ".join("%s = %s %s" % (k, name[k], tid(k)) for k in ("feed", "register", "state")),
          "chkw = read back per tab block, not per op: write all ops of the file first, then for each READS line below "
          "(ops k1..k2 of NN_x.json) ONE get_values on its range, save it as in/readback/NN_k1-k2.json, then python3 $T/run.py "
-         "chkw-range out/post_ops/NN_x.json k1 k2 in/readback/NN_k1-k2.json must end CHKW RANGE MATCH (a CHKW MISMATCH op: "
-         "rewrite that op once, read its block back again). chkw per op still works: run.py chkw <file> <k> <readback>.",
+         "chkw-range out/post_ops/NN_x.json k1 k2 in/readback/NN_k1-k2.json must end CHKW RANGE MATCH (a READS line with "
+         "chkw instead: that op is not a plain range, read it and check it alone). A CHKW MISMATCH op: rewrite it once and "
+         "read its block back again, but only if no later op of the file names the same cells (see OVERLAPS: the later op "
+         "wins there and must not be overwritten). chkw per op still works: run.py chkw <file> <k> <readback>.",
          "Input mode: update_values with valueInputOption USER_ENTERED: a value written with a leading apostrophe ('05/09/26, "
          "'100001) is stored as text without it; chkw expects it so (a read-back that still shows the apostrophe is a MISMATCH).",
          "State: " + (("FULL BASE IDP State %s, because: %s" % (D, "; ".join(reasons))) if reasons else
@@ -871,16 +874,25 @@ def write_post_ops(a, S):
         L.append("%s | %s | %s %s | %d %s | %s" % (nn, f, name[target], tid(target), len(ops), "file(s)" if kind == "drive" else "call(s)", verify))
     if not entries:
         L.append("(nothing to write)")
-    reads = []
+    reads, ovl = [], []
     for nn, f, target, ops, verify, kind in entries:
         if kind != "sheet":
             continue
-        for k1, k2, rng in read_blocks(ops):
-            reads.append("%s | %s | ops %d..%d | get_values %s | chkw-range out/post_ops/%s %d %d in/readback/%s_%d-%d.json"
-                         % (nn, f, k1, k2, rng, f, k1, k2, nn, k1, k2))
+        for k1, k2, rng, plain in read_blocks(ops):
+            if plain:
+                reads.append("%s | %s | ops %d..%d | get_values %s | chkw-range out/post_ops/%s %d %d in/readback/%s_%d-%d.json"
+                             % (nn, f, k1, k2, rng, f, k1, k2, nn, k1, k2))
+            else:
+                reads.append("%s | %s | ops %d..%d | get_values %s | chkw out/post_ops/%s %d in/readback/%s_%d.json"
+                             % (nn, f, k1, k2, rng, f, k1, nn, k1))
+        for j, k in overlaps(ops):
+            ovl.append("%s | %s | op %d names cells op %d also names: op %d is written last; a mismatch of op %d in those "
+                       "cells is expected, do not rewrite it" % (nn, f, k, j, k, j))
     if reads:
         L += ["", "READS (%d get_values for %d op(s)): NN | file | ops | read | check" % (
             len(reads), sum(len(e[3]) for e in entries if e[5] == "sheet"))] + reads
+    if ovl:
+        L += ["", "OVERLAPS (%d): NN | file | ops" % len(ovl)] + ovl
     L += ["", "A failed write: retry once; a second failure is a FAIL for the closing note. Never write a cell no op names."]
     open(os.path.join(d, "INDEX.txt"), "w", encoding="utf-8").write("\n".join(L) + "\n")
     return len(entries), calls
@@ -959,19 +971,34 @@ def coalesce_ops(ops, max_chars=OP_MAX_CHARS, max_gap=OP_MAX_GAP):
     return [o if len(o.get("parts") or []) > 1 else {k: v for k, v in o.items() if k != "parts"} for o in out]
 
 
+def boxes_meet(a, b):
+    """Two parsed boxes share at least one cell."""
+    return a[0] == b[0] and a[1] <= b[3] and b[1] <= a[3] and a[2] <= b[4] and b[2] <= a[4]
+
+
+def overlaps(ops):
+    """[(j, k)]: op k (later) names cells op j (earlier) also names, in one ops file; k from 1."""
+    boxes = [parse_range(o.get("range")) for o in ops]
+    return [(j + 1, k + 1) for k in range(len(boxes)) for j in range(k)
+            if boxes[j] and boxes[k] and boxes_meet(boxes[j], boxes[k])]
+
+
 def read_blocks(ops, max_rows=400, max_chars=OP_MAX_CHARS):
     """Groups of consecutive ops on one tab: one get_values per group, checked with chkw-range. The read-back also
     holds the rows between the ops, so a group grows only while its union box, at the ops' average characters per
-    written row, stays within max_chars (about the size of one write) and within max_rows rows.
-    [(first k, last k, union range)]."""
+    written row, stays within max_chars (about the size of one write) and within max_rows rows. An op that names a
+    cell an earlier op of the file also names always starts a new group (M2: a block must never set the later write
+    against the earlier op). An op that is not a plain A1 range is its own group, checked with chkw.
+    [(first k, last k, range, plain)]."""
     def rowsize(o):
         v = [r for r in (o.get("values") or []) if any(c is not None for c in r)]
         return len(json.dumps(v, ensure_ascii=True)), len(v)
+    later = {k for _, k in overlaps(ops)}
     blocks, cur, size, nrows = [], None, 0, 0
     for k, op in enumerate(ops, 1):
         box = parse_range(op.get("range"))
         n, r = rowsize(op)
-        if cur and box and box[0] == cur[2][0]:
+        if cur and box and box[0] == cur[2][0] and k not in later:
             span = max(cur[2][3], box[3]) - min(cur[2][1], box[1]) + 1
             if span <= max_rows and span * (size + n) / max(1, nrows + r) <= max_chars:
                 b = cur[2]
@@ -986,7 +1013,7 @@ def read_blocks(ops, max_rows=400, max_chars=OP_MAX_CHARS):
             blocks.append((k, k, None))
     if cur:
         blocks.append(cur)
-    return [(a, b, fmt_range(*box) if box else ops[a - 1].get("range")) for a, b, box in blocks]
+    return [(a, b, fmt_range(*box), True) if box else (a, b, ops[a - 1].get("range"), False) for a, b, box in blocks]
 
 
 def norm_cell(v):
