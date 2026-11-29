@@ -56,7 +56,9 @@ build (after synth_delta.py and out/roster_out.txt are written):
   wa_handout.py (out/census_wa.json when present), checks_R text on every output that is sent. No HTML handout.
 post (after the sends, out/feed/replies.json, out/review_replies.json and out/answered_rows.json "Applied as"):
   ams_blocks, idp11 final, idp10 watch, backfill key, idp11 feed (pre-write state in/feed_before), schema, checkreg,
-  vwrite, reviewreply, drive_state patch, recon.py (every input; --items out/run_items.txt when present), checks_R text out/recon.txt; then
+  vwrite, reviewreply, recon.py (every input; --items out/run_items_all.txt when present; --run-log out/run_log.txt
+  --keep-state: routes items out of the email, hold counters into out/state_new.json), checks_R text out/recon.txt,
+  drive_state patch or full base; then
   out/post_ops/NN_<what>.json and out/post_ops/INDEX.txt: the Drive/Sheets writes in order, their target and how to
   verify each. Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
 """
@@ -730,20 +732,7 @@ def post(a, S):
             S.fail("reviewreply", "out/review_replies.json present but in/feed_now/review.json missing")
         S.run("reviewreply", [T("idp11.py"), "reviewreply", S.p("out", "review_replies.json"), S.p("in", "feed_now", "review.json"),
                               S.p("out", "feed"), "--date", D], ok="REVIEWREPLY OK")
-    # state for tomorrow: a patch on the morning's chain, or a full base (T5: post decides, the INDEX says why)
-    a.full_reasons = full_base_reasons(S, D)
-    shutil.rmtree(S.p("out", "patch_parts"), ignore_errors=True)
-    if not a.full_reasons:
-        o = S.run("state patch", [T("drive_state.py"), "patch", S.p("in", "state.json"), S.p("out", "state_new.json"), S.p("out", "patch_parts")],
-                  ok="PATCH OK")
-        if "PATCH LARGE" in o:
-            a.full_reasons.append("PATCH LARGE (the patch is over 60% of the full state)")
-            shutil.rmtree(S.p("out", "patch_parts"), ignore_errors=True)
-    if a.full_reasons:
-        shutil.rmtree(S.p("out", "state_parts"), ignore_errors=True)
-        S.run("state base", [T("state_io.py"), "pack", S.p("out", "state_new.json"), S.p("out", "state_parts"), "12000"])
-        S.note("state base", "FULL BASE: " + "; ".join(a.full_reasons))
-    # reconciliation: the feed as Gemini had it, answered items and learned rules as they stand after today's writes
+    # reconciliation (before the state patch: recon writes its "recon" block into out/state_new.json): the feed as Gemini had it, answered items and learned rules as they stand after today's writes
     ans = tab_values(S.p("in", "feed_now", "answered.json")) or [ANSWERED_HDR]
     ans = ans + (jload(S.p("out", "answered_rows.json"), []) or [])
     json.dump({"values": ans}, open(S.p("out", "answered_merged.json"), "w"), ensure_ascii=False)
@@ -767,8 +756,22 @@ def post(a, S):
         open(S.p("out", "run_items_all.txt"), "w", encoding="utf-8").write(
             "\n".join(open(f, encoding="utf-8", errors="ignore").read().strip("\n") for f in items) + "\n")
         argv += ["--items", S.p("out", "run_items_all.txt")]
+    argv += ["--run-log", S.p("out", "run_log.txt"), "--keep-state"]   # 29.11.2026: routes, hold counters into the state
     S.run("recon", argv, ok="RECON OK")
     S.run("checks_R recon", [T("checks_R.py"), "text", S.p("out", "recon.txt")], ok="CHECKS R OK")
+    # state for tomorrow: a patch on the morning's chain, or a full base (T5: post decides, the INDEX says why)
+    a.full_reasons = full_base_reasons(S, D)
+    shutil.rmtree(S.p("out", "patch_parts"), ignore_errors=True)
+    if not a.full_reasons:
+        o = S.run("state patch", [T("drive_state.py"), "patch", S.p("in", "state.json"), S.p("out", "state_new.json"), S.p("out", "patch_parts")],
+                  ok="PATCH OK")
+        if "PATCH LARGE" in o:
+            a.full_reasons.append("PATCH LARGE (the patch is over 60% of the full state)")
+            shutil.rmtree(S.p("out", "patch_parts"), ignore_errors=True)
+    if a.full_reasons:
+        shutil.rmtree(S.p("out", "state_parts"), ignore_errors=True)
+        S.run("state base", [T("state_io.py"), "pack", S.p("out", "state_new.json"), S.p("out", "state_parts"), "12000"])
+        S.note("state base", "FULL BASE: " + "; ".join(a.full_reasons))
     n, calls = write_post_ops(a, S)
     S.note("post ops", "out/post_ops/INDEX.txt: %d op files, %d write call(s) for the agent" % (n, calls))
     return "post ops %d files, %d calls" % (n, calls)

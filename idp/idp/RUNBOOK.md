@@ -86,12 +86,13 @@ value_in_source, source, severity, note}` (optional `tab`, default `Register`) w
 requests and register corrections -> `idp11.py vrequests` -> C- rows in the Verification format (Found by Claude,
 State open, the note after the source), appended after checkreg's rows with ids continuing them; `VREQUESTS OK`;
 a request already open is not repeated; requests without a Verification read, or lacking key, column,
-value_in_source, source or severity: STAGE FAIL), drive_state patch or a full base (T5: post decides; a full base
+value_in_source, source or severity: STAGE FAIL), recon.py with every input (`--feed-dir in/feed_before`,
+`--resolved` and `--learned` = this morning's tabs plus today's rows, `--evolution`, `--review`, `--run-log
+out/run_log.txt --keep-state`; before the state patch since 29.11.2026, so its "recon" block travels with the state),
+checks_R text `out/recon.txt`, then drive_state patch or a full base (T5: post decides; a full base
 on a cold start, PATCH LARGE, or from `in/chain.txt`: 6 or more patches already follow the base, the chain fell
 back to an older base (`chain: fallback to base X` / `chain: base X incomplete ... skipped`), or the chain's base
-is dated today; `state base: FULL BASE: <reasons>`), recon.py with every input
-(`--feed-dir in/feed_before`, `--resolved` and `--learned` = this morning's tabs plus today's rows,
-`--evolution`, `--review`), checks_R text `out/recon.txt`. It then writes **`out/post_ops/`**: the Drive and
+is dated today; `state base: FULL BASE: <reasons>`). It then writes **`out/post_ops/`**: the Drive and
 Sheets writes the agent performs, in order, one file each (`NN_<what>.json`: a list of `{range, values}`
 update_values ops, or for `state_parts` a list of `{title, path, bytes}` create_file entries), and
 `INDEX.txt`:
@@ -403,7 +404,43 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
   in/feed_now/review.json out/feed --date D` gives out/feed/review_ops.json (columns H..K only). An unresolved point
   (rejected, partly, or unanswered for more than one round) gets Escalated Y.
 - `recon.py --evolution out/evolution.json --review in/feed_now/review.json`: the Evolution counts go under CHECKED;
-  every Escalated row and every rejected Gemini point goes under NEEDS YOU.
+  every Escalated row and every rejected Gemini point is held with Gemini (run log) and reaches NEEDS YOU only once
+  unsolved for 3 runs (29.11.2026, below).
+
+## Reconciliation routing (Chris, 29.11.2026)
+- NEEDS YOU holds only membership or process decisions that need Chris (an off-list patient followed or not, a
+  discharged or deceased patient to remove, an ambiguous same-stay merge, state chain trouble, items about Chris's
+  answers, the AMS app import, a digest without its file), plus anything routed to a card that is not on it.
+  SETTLED BY THE RUN, CHECKED, IN AGREEMENT and RULES LEARNED are unchanged. Keys are unchanged.
+- Everything else keeps its key and goes one of four routes, each listed in `out/run_log.txt` and in the state's
+  top-level "recon" block ("log"), never dropped:
+  1. clinical (conflicts, plans not applied, disputes between teams): only the "!!" lines of the Recap and the
+     WhatsApp Handout cards (`cards.py`, from synth conflicts and not_applied);
+  2. cultures not on file or not updated (out/missing_cultures.txt, "no record after 5 d"): only the "!!" lines of
+     both cards: `!! Culture not on file: ...` per out/missing_cultures.txt line (structured form
+     `<room> <name> | <specimen> | <dd/mm> | <where reported>[ | <result>]` or `<room> <name>: <text>`), and
+     `!! Culture not updated, no record after 5 d: ...` (cultures, rectal, nasal and MDRO screens) and
+     `!! Test not updated, ...` (PCR, antigen, serology, rapid tests) from pendings open 5 days or more, at most 3
+     items a line, then `+N more (run log)`;
+  3. Gemini and the register (coverage, block gaps, queue, log, review rows, Verification findings): held with
+     Gemini; in NEEDS YOU as "Unsolved with Gemini for N runs: ..." only when raised on each of the last 3 days its
+     source was read (an absent item on a day its source was read is solved; a day the source was not read leaves
+     the count alone); the surfaced line carries the item's hold id as its key, so an answer sticks;
+  4. technical run notes (toolkit behaviour, handoff reads, display quirks, orphans needing no decision): run log only.
+- Card matching (`cards.assign`): a line goes on exactly one card. Its room (ICU4 = ICU4B) must hold the patient its
+  name picks; a room only head needs a room with one patient; with no room, or a room holding nobody (a room change),
+  the name alone must pick exactly one patient. Anything else, and a line in neither form, is on no card:
+  render_wa writes it to out/cards_unmatched.txt and recon puts it under NEEDS YOU. render_wa writes
+  out/cards_rendered.json (the lines of every card, the lines rendered, the sha of out/missing_cultures.txt);
+  wa_handout reuses it so both cards carry the same lines, and recon routes to the cards only what it shows (a
+  missing_cultures file changed after build gives a WARN and its new lines go under NEEDS YOU; without a
+  cards_rendered.json of the day, WARN and every cards item stays under NEEDS YOU). A culture run item must find
+  its own specimen and date on each named patient's card (a line past the cap of 3 does not count), a clinical one
+  its drug or 3 words of its conflict. A head's first word is a room only with a digit or as a census room, and a
+  room with a one word name is on no card.
+- Run items may start with a route tag: `[membership]`, `[decision]`, `[clinical]`, `[culture]`, `[gemini]`,
+  `[note]`. Membership words, chain items and answer items stay under NEEDS YOU whatever the tag; untagged lines are
+  classified by `recon.run_item_route()` (clinical words beat technical ones: the card check decides); a line no rule recognises stays under NEEDS YOU.
 
 ## Chris answers the ID Reconciliation email (28.11.2026)
 - Every NEEDS YOU line ends with a stable key `[k<8 hex>]` (sha1 of scope | kind | text without dates and times);

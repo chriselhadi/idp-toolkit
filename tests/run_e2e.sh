@@ -4,6 +4,13 @@
 # Every check prints "CHECK <name> OK" or stops the run with exit 1. Success ends with "E2E OK: <workdir>".
 set -euo pipefail
 T=$(cd "$(dirname "$0")/.." && pwd); I="$T/idp/idp"; W=${1:-/tmp/idp_e2e}
+case "$W" in
+  /*) ;;
+  *) echo "refusing workdir '$W': give an absolute path (it is deleted first)"; exit 1 ;;
+esac
+case "$W/" in
+  "$T"/*|/|"$(dirname "$T")/") echo "refusing workdir '$W': it must be outside the repository"; exit 1 ;;
+esac
 rm -rf "$W"; mkdir -p "$W"
 D1="$W/d1"; D2="$W/d2"; CH="$W/chain"
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"   # drive_state.py leaves mkdtemp dirs behind; keep them in the workdir
@@ -348,6 +355,9 @@ python3 "$T/tests/test_stages.py" "$I" "$W/stages" "$D1" "$D2" || fail stages "t
 
 # ---------------- Round 2 toolkit fixes T1-T10 (28.11.2026): feed read gate, prep re-run, chain, full base, sendcheck ----------------
 python3 "$T/tests/test_stages_r2.py" "$I" "$W/stages_r2" "$W/stages/stage" "$D1" "$D2" || fail stages_r2 "tests/test_stages_r2.py failed"
+
+# ---------------- Reconciliation routing (29.11.2026): four routes out of the email, Gemini hold counter, card culture lines ----------------
+python3 "$T/tests/test_recon_routing.py" "$I" "$W/recon_routing" "$W/stages/stage" || fail recon_routing "tests/test_recon_routing.py failed"
 
 # ---------------- Run speedups (29.11.2026): ward rows link to their patient; coalesced Sheets ops, chkw-range ----------------
 python3 "$T/tests/test_speedups.py" "$I" "$W/speedups" || fail speedups "tests/test_speedups.py failed"

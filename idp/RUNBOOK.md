@@ -85,12 +85,13 @@ value_in_source, source, severity, note}` (optional `tab`, default `Register`) w
 requests and register corrections -> `idp11.py vrequests` -> C- rows in the Verification format (Found by Claude,
 State open, the note after the source), appended after checkreg's rows with ids continuing them; `VREQUESTS OK`;
 a request already open is not repeated; requests without a Verification read, or lacking key, column,
-value_in_source, source or severity: STAGE FAIL), drive_state patch or a full base (T5: post decides; a full base
+value_in_source, source or severity: STAGE FAIL), recon.py with every input (`--feed-dir in/feed_before`,
+`--resolved` and `--learned` = this morning's tabs plus today's rows, `--evolution`, `--review`, `--run-log
+out/run_log.txt --keep-state`; before the state patch since 29.11.2026, so its "recon" block travels with the state),
+checks_R text `out/recon.txt`, then drive_state patch or a full base (T5: post decides; a full base
 on a cold start, PATCH LARGE, or from `in/chain.txt`: 6 or more patches already follow the base, the chain fell
 back to an older base (`chain: fallback to base X` / `chain: base X incomplete ... skipped`), or the chain's base
-is dated today; `state base: FULL BASE: <reasons>`), recon.py with every input
-(`--feed-dir in/feed_before`, `--resolved` and `--learned` = this morning's tabs plus today's rows,
-`--evolution`, `--review`), checks_R text `out/recon.txt`. It then writes **`out/post_ops/`**: the Drive and
+is dated today; `state base: FULL BASE: <reasons>`). It then writes **`out/post_ops/`**: the Drive and
 Sheets writes the agent performs, in order, one file each (`NN_<what>.json`: a list of `{range, values}`
 update_values ops, or for `state_parts` a list of `{title, path, bytes}` create_file entries), and
 `INDEX.txt`:

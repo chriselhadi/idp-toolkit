@@ -8,6 +8,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "EVOLVE TESTS O
 import importlib.util, json, os, pprint, shutil, subprocess, sys
 
 I, W, D2 = sys.argv[1], sys.argv[2], sys.argv[3]
+_W0 = sys.argv[2] if len(sys.argv) > 2 else ""
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.isabs(_W0) or os.path.abspath(_W0) in (_REPO, os.path.dirname(_REPO), "/") or os.path.abspath(_W0).startswith(_REPO + os.sep):
+    sys.exit("refusing workdir %r: give an absolute path outside the repository (it is deleted first)" % _W0)
 shutil.rmtree(W, ignore_errors=True)
 os.makedirs(W)
 PY = sys.executable
@@ -195,9 +199,13 @@ txt = open(os.path.join(W, "recon.txt")).read()
 need = txt.split("NEEDS YOU", 1)[1].split("SETTLED", 1)[0]
 chk = txt.split("CHECKED, IN AGREEMENT", 1)[1]
 ok("recon_evolution_checked", "Evolution: 0 change(s) to yesterday's synthesis explained (NEW 1, AMENDED 2, RETRACTED 0), 3 unexplained" in chk, txt)
-ok("recon_review_needs_you", "Gemini review row 2 (P9101" in need and "Claude rejected: Ward note documents improvement" in need
-   and "Gemini review row 3 (P9102" in need and "[escalated]" in need and "row 4" not in need
-   and "Gemini review: 3 point(s), 2 escalated, 1 rejected" in chk, txt)
+# 29.11.2026: Gemini review rows stay with Gemini (run log, HELD WITH GEMINI) until unsolved for 3 runs
+rlog = open(os.path.join(W, "run_log.txt")).read()
+held = rlog.split("HELD WITH GEMINI", 1)[1].split("RUN NOTES", 1)[0]
+ok("recon_review_held_with_gemini", "Gemini review" not in need and "Gemini review row 2 (P9101" in held
+   and "Claude rejected: Ward note documents improvement" in held and "Gemini review row 3 (P9102" in held
+   and "[escalated]" in held and "row 4" not in held and "(raised 1 of the last 3 runs)" in held
+   and "Gemini review: 3 point(s), 2 escalated, 1 rejected" in chk, txt + rlog)
 rc, out = run(os.path.join(I, "recon.py"), "--date", "2026-11-28", "--out", os.path.join(W, "recon0.txt"))
 ok("recon_without_inputs", "Evolution (no evolution.json)" in open(os.path.join(W, "recon0.txt")).read() and "Gemini review" in open(os.path.join(W, "recon0.txt")).read())
 print("EVOLVE TESTS OK")
