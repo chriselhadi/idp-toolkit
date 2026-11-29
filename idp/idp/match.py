@@ -322,6 +322,21 @@ def _svc_match(q, rec, pid):
     return max([name_sim(q.get("name") or "", a) for a in [rec.get("name", "")] + rec.get("aliases", [])] or [0]) >= 0.67
 
 
+def _in_block(line_name, rec_name):
+    """A roster line names the record: whole-name similarity, or the same surname with a close first name
+    (Fatma, Fatima, Fatme)."""
+    if name_sim(line_name, rec_name) >= 0.5:
+        return True
+    from difflib import SequenceMatcher
+    def toks(n):
+        return [t for t in re.sub(r"[^a-z ]+", " ", (n or "").lower()).split() if len(t) >= 3]
+    a, b = toks(line_name), toks(rec_name)
+    if len(a) < 2 or len(b) < 2:
+        return False
+    r = lambda x, y: SequenceMatcher(None, x, y).ratio()
+    return r(a[-1], b[-1]) >= 0.8 and r(a[0], b[0]) >= 0.7
+
+
 def removal_cause(rec, pid, svc, emails, block):
     """Why a known patient leaves the ID list today, or None (rule B): (1) the fellows removed them in the service list
     (and did not put them back later), (2) an update email says signed off / signed out, (3) a newer full roster block
@@ -337,7 +352,7 @@ def removal_cause(rec, pid, svc, emails, block):
         for ln in e["text"].splitlines():
             if SIGNOFF.search(ln) and names_line(ln, rec.get("name") or "", rec.get("mrn")):
                 return "update email %s: %s" % (e["ts"][:10], "signed out" if re.search(r"out\b", SIGNOFF.search(ln).group(0), re.I) else "signed off")
-    if block and not any(name_sim(l["name"], a) >= 0.5 for l in block["lines"] for a in [rec.get("name", "")] + rec.get("aliases", [])):
+    if block and not any(_in_block(l["name"], a) for l in block["lines"] for a in [rec.get("name", "")] + rec.get("aliases", [])):
         return "omitted from the full roster block of the update email %s" % block["ts"][:10]
     return None
 

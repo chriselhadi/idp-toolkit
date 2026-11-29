@@ -15,9 +15,9 @@ import sys, re, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import name_sim
 
-ROOM = r"(?:\d{3}[A-Z]?|SCT\d*|NICU\d*[A-Z]?|PICU\d*[A-Z]?|ICU\d+[BD]?|CSU\d*[A-Z]?|CCU\d*[A-Z]?|ER(?: IN)?|\?)"
+ROOM = r"(?:\d{3}[A-Z]?|SCT\d*|NICU\d*[A-Z]?|PICU\d*[A-Z]?|ICU\d+[BD]?|CSU\d*[A-Z]?|CCU\d*[A-Z]?|BMT\d*[A-Z]?|(?i:ER(?: IN(?: ICU)?)?)|\?)"
 LINE = re.compile(r"^(" + ROOM + r")\s+([A-Z][A-Za-z0-9'\-]+(?:\s+[A-Za-z][A-Za-z'\-]+){1,5}?)"
-                  r"((?:\s*\((?:new|UC|re-cs)\))*)\s*([A-Z]{2,3}|\?)?$")
+                  r"((?:\s*\((?i:new|UC|re-cs)\))*)\s*([A-Z]{2,3}|\?)?$")
 NOTE = re.compile(r"^([A-Z][a-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){1,3})\s+(?:was\s+)?(?:[Aa]dmitted|[Cc]onsult|[Ss]een|[Pp]resent|[Ii]s an?|\d{1,3}[- ]year)")
 DEAD = re.compile(r"\b(passed away|died|expired|deceased|RIP)\b", re.I)
 
@@ -32,7 +32,9 @@ def parse_line(s):
     m = LINE.match(s)
     if not m:
         return None
-    return {"room": m.group(1), "name": m.group(2).strip(), "tags": re.findall(r"\(([^)]+)\)", m.group(3) or ""),
+    room = "ER" if re.match(r"(?i)er\b", m.group(1)) else m.group(1)
+    return {"room": room, "name": m.group(2).strip(), "tags": [("UC" if t.lower() == "uc" else t.lower() if t.lower() in ("new", "re-cs") else t)
+                 for t in re.findall(r"\(([^)]+)\)", m.group(3) or "")],
             "init": m.group(4) or ""}
 
 
