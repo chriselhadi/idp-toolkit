@@ -12,3 +12,11 @@ def test_room_codes_and_tag_case():
     assert p["tags"] == ["UC"] and p["init"] == "EF"
     assert parse_line("ICU3D Delta Tester GH")["room"] == "ICU3D"
     assert parse_line("Updates for the day") is None
+
+
+def test_block_name_spelling_variant():
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "idp", "idp"))
+    from match import _in_block
+    assert _in_block("Fatima Tester", "Fatme Tester")
+    assert not _in_block("Fatima Tester", "Fatima Other")
+    assert not _in_block("Alpha Tester", "Bravo Tester")
