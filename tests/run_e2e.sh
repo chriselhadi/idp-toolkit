@@ -4,6 +4,13 @@
 # Every check prints "CHECK <name> OK" or stops the run with exit 1. Success ends with "E2E OK: <workdir>".
 set -euo pipefail
 T=$(cd "$(dirname "$0")/.." && pwd); I="$T/idp/idp"; W=${1:-/tmp/idp_e2e}
+case "$W" in
+  /*) ;;
+  *) echo "refusing workdir '$W': give an absolute path (it is deleted first)"; exit 1 ;;
+esac
+case "$W/" in
+  "$T"/*|/|"$(dirname "$T")/") echo "refusing workdir '$W': it must be outside the repository"; exit 1 ;;
+esac
 rm -rf "$W"; mkdir -p "$W"
 D1="$W/d1"; D2="$W/d2"; CH="$W/chain"
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"   # drive_state.py leaves mkdtemp dirs behind; keep them in the workdir

@@ -15,6 +15,10 @@ import json, os, re, runpy, shutil, subprocess, sys
 
 I, W, D1, D2 = sys.argv[1:5]
 I = os.path.abspath(I)
+_W0 = sys.argv[2] if len(sys.argv) > 2 else ""
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.isabs(_W0) or os.path.abspath(_W0) in (_REPO, os.path.dirname(_REPO), "/") or os.path.abspath(_W0).startswith(_REPO + os.sep):
+    sys.exit("refusing workdir %r: give an absolute path outside the repository (it is deleted first)" % _W0)
 shutil.rmtree(W, ignore_errors=True)
 os.makedirs(W)
 PY = sys.executable
@@ -155,16 +159,16 @@ rc, o = run(os.path.join(I, "recon_reply.py"), "addrule", os.path.join(S, "out")
             "--rules-tab", os.path.join(S, "in", "feed_now", "rules.json"), "A culture phoned by the lab counts as reported")
 ok("addrule_proposed", rc == 0 and "L6 proposed" in o and J(os.path.join(S, "out", "rule_rows.json"))[-1][4] == "proposed", o)
 write(os.path.join(S, "out", "run_items.txt"), "possibly gone: P0010 Juliet Example, not on the AS list since 06/09\n\nmerge P0013 into P0002\n"
-      "Neurology handoff: read from a markdown export\n[clinical] Alpha Tester One 708B: Floors doc and ICU doc disagree on the Mero start\n"
+      "Neurology handoff: read from a markdown export\n[clinical] Alpha Tester One 708B: Mero start disputed, ward doc 03/09 vs AMS sheet 02/09\n"
       "[clinical] Bravo Tester Two ICU4B: Floors doc and ICU doc disagree on the line date\n")
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
 ok("post_stage_ok", rc == 0 and "STAGE OK: post 2026-09-07" in o, o)
 recon = open(os.path.join(S, "out", "recon.txt")).read()
 rlog = open(os.path.join(S, "out", "run_log.txt")).read()
 st_new = J(os.path.join(S, "out", "state_new.json"))
-ok("post_routes_out_of_email", "markdown export" not in recon and "Mero start" not in recon and "BCx 1 set" not in recon
+ok("post_routes_out_of_email", "markdown export" not in recon and "Mero start disputed" not in recon and "BCx 1 set" not in recon
    and "Run: Neurology handoff: read from a markdown export" in rlog.split("RUN NOTES", 1)[1]
-   and "Run: Alpha Tester One 708B: Floors doc and ICU doc disagree" in rlog.split("CLINICAL", 1)[1].split("CULTURES", 1)[0]
+   and "Run: Alpha Tester One 708B: Mero start disputed" in rlog.split("CLINICAL", 1)[1].split("CULTURES", 1)[0]
    and re.search(r"\d+\. Run: Bravo Tester Two ICU4B: Floors doc and ICU doc disagree on the line date \[k", rneed0 := recon.split("SETTLED")[0])
    and "Possible missing culture: ICU4B Bravo Tester Two | BCx 1 set" in rlog
    and st_new.get("recon", {}).get("date") == "2026-09-07" and len(st_new["recon"]["log"]) >= 6, recon + rlog)

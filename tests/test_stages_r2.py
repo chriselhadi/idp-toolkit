@@ -19,6 +19,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "STAGES R2 TEST
 import json, os, re, shutil, subprocess, sys
 
 I, W, SRC, D1, D2 = [os.path.abspath(x) for x in sys.argv[1:6]]
+_W0 = sys.argv[2] if len(sys.argv) > 2 else ""
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.isabs(_W0) or os.path.abspath(_W0) in (_REPO, os.path.dirname(_REPO), "/") or os.path.abspath(_W0).startswith(_REPO + os.sep):
+    sys.exit("refusing workdir %r: give an absolute path outside the repository (it is deleted first)" % _W0)
 shutil.rmtree(W, ignore_errors=True)
 os.makedirs(W)
 PY = sys.executable

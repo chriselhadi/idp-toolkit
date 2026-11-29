@@ -13,6 +13,10 @@ import json, os, re, shutil, subprocess, sys
 
 I, W, STAGE = sys.argv[1], sys.argv[2], sys.argv[3]
 TOOLS = os.path.join(I, "..", "..", "tools")
+_W0 = sys.argv[2] if len(sys.argv) > 2 else ""
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.isabs(_W0) or os.path.abspath(_W0) in (_REPO, os.path.dirname(_REPO), "/") or os.path.abspath(_W0).startswith(_REPO + os.sep):
+    sys.exit("refusing workdir %r: give an absolute path outside the repository (it is deleted first)" % _W0)
 shutil.rmtree(W, ignore_errors=True)
 os.makedirs(W)
 PY = sys.executable
@@ -67,51 +71,66 @@ write("items.txt", "\n".join([
     "[membership] merge P0001 into P0002",                                                            # tag
     "Quebec Example Five ICU6B: orphan, no ward doc; email says no updates",                           # orphan note
     "The container restarted this morning and delayed the run.",                                      # note
-    "Mike Example One 708B: Floors doc and ICU doc disagree on the amputation side",                   # clinical, on his card
+    "Mike Example One 708B: right AKA in the updates email vs left AKA in the Floors doc",               # clinical, on his card
+    "Mike Example One 708B: Floors doc and ICU doc disagree on the amputation side",                   # clinical, not this one
+    "Mike Example One 708B: Vanco not applied, still running",                                         # clinical, drug on card
     "Romeo Example Six 501: Daily Report row carries her name with a question mark; kept as to verify",  # clinical, no card
-    "No record after 5 d, pending kept: Mike Example One 708B UCx (20/11)",                            # culture, on his card
+    "No record after 5 d, pending kept: Mike Example One 708B UCx (20/11)",                            # culture, card has BCx only
+    "No record after 5 d, pending kept: Mike Example One 708B BCx (20/11)",                            # culture, on his card
     "Gemini review row 7, Mike Example One courses (partly): Gemini reads Mero as continuous",           # Gemini
     "[note] Sierra Example Seven 302: re-entered, the ID list printed her twice",                       # membership beats a tag
     "Something nobody wrote a rule for",                                                              # default: NEEDS YOU
     "[note] State chain: chain: patch 2026-11-27 sha mismatch, chain stops at 2026-11-26",             # chain: a decision
+    "Mike Example One 708B: export header vs ward doc: right AKA against left AKA",                    # clinical and technical
+    "Recap header vs ID list header differ for Quebec Example Five",                                   # clinical and technical, no card
 ]) + "\n")
 J("review.json", {"values": [["Date", "pid", "name", "field", "type", "point", "evidence", "reply", "reason", "closed", "esc"],
                              ["27/11/26", "P9001", "Mike Example One", "issues", "disagree", "Improving is too strong", "x",
                               "rejected", "Ward note documents improvement", "", "Y"]]})
+# build's out/cards_rendered.json of the day (render_wa writes it); recon routes to the cards only what it shows
+CS = cards.card_set(json.load(open(P("census.json")))["patients"],
+                    lambda pid: json.load(open(P("state.json")))["patients"][pid]["synth"], "2026-11-28", P("missing.txt"))
+CS["date"] = "2026-11-28"
+J("cards_rendered.json", CS)
 args = ["--state", P("state.json"), "--census", P("census.json"), "--missing", P("missing.txt"), "--coverage", P("coverage.txt"),
         "--items", P("items.txt"), "--review", P("review.json")]
 rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-11-28", "--out", P("r.txt"), *args)
 t, j = open(P("r.txt")).read(), json.load(open(P("r.json")))
 need = section(t, "NEEDS YOU", "SETTLED BY THE RUN")
-ok("routing_runs", rc == 0 and "RECON OK: 8 need Chris" in o
-   and "routed out: 3 cards clinical, 2 cards culture, 3 held with Gemini, 2 run notes" in o, o)
+ok("routing_runs", rc == 0 and "RECON OK: 11 need Chris" in o
+   and "routed out: 5 cards clinical, 2 cards culture, 3 held with Gemini, 2 run notes" in o, o)
 ok("needs_you_decisions_and_items_on_no_card", [x["text"] for x in j["need"]] == [
     "Possible missing culture: 999 Zulu Nobody: BCx collected 01/11, reported in the ER note",
     "Run: possibly gone: P9003 Oscar Example Three, not on the AS list since 26/11",
     "Run: Papa Example Four 412: the update email says she passed away 27/11, still on the AS list",
     "Run: merge P0001 into P0002",
+    "Run: Mike Example One 708B: Floors doc and ICU doc disagree on the amputation side",
     "Run: Romeo Example Six 501: Daily Report row carries her name with a question mark; kept as to verify",
+    "Run: No record after 5 d, pending kept: Mike Example One 708B UCx (20/11)",
     "Run: Sierra Example Seven 302: re-entered, the ID list printed her twice",
     "Run: Something nobody wrote a rule for",
-    "Run: State chain: chain: patch 2026-11-27 sha mismatch, chain stops at 2026-11-26"], j["need"])
-ok("email_without_routed_items", not re.search(r"AKA|plan not applied|Mike Example One|Gemini|container|orphan", need), need)
+    "Run: State chain: chain: patch 2026-11-27 sha mismatch, chain stops at 2026-11-26",
+    "Run: Recap header vs ID list header differ for Quebec Example Five"], j["need"])
+ok("email_without_routed_items", not re.search(r"AKA|plan not applied|Vanco|BCx \(20|Gemini|container|orphan", need), need)
 R = {}
 for x in j["routed"]:
     R.setdefault(x["route"], []).append(x["text"])
 ok("route_cards_clinical", R.get("cards_clinical") == [
     "Mike Example One: conflict: right AKA (updates email) vs left AKA (Floors doc)",
     "Mike Example One: plan not applied: Vanco, we asked to stop it 27/11, still on the AS list 28/11",
-    "Run: Mike Example One 708B: Floors doc and ICU doc disagree on the amputation side"], R)
+    "Run: Mike Example One 708B: right AKA in the updates email vs left AKA in the Floors doc",
+    "Run: Mike Example One 708B: Vanco not applied, still running",
+    "Run: Mike Example One 708B: export header vs ward doc: right AKA against left AKA"], R)
 ok("route_cards_culture", R.get("cards_culture") == [
     "Possible missing culture: 708B Mike Example One: BCx collected 20/11, reported positive in the ICU Handoff; no row in any Daily Cultures file",
-    "Run: No record after 5 d, pending kept: Mike Example One 708B UCx (20/11)"], R)
+    "Run: No record after 5 d, pending kept: Mike Example One 708B BCx (20/11)"], R)
 ok("route_gemini", len(R.get("gemini", [])) == 3 and R["gemini"][0].startswith("Gemini: register: 40 admissions")
    and any(x.startswith("Gemini review row 2 (P9001") for x in R["gemini"])
    and "Run: Gemini review row 7, Mike Example One courses (partly): Gemini reads Mero as continuous" in R["gemini"], R)
 ok("route_notes", R.get("note") == ["Run: Quebec Example Five ICU6B: orphan, no ward doc; email says no updates",
                                     "Run: The container restarted this morning and delayed the run."], R)
 log = open(P("run_log.txt")).read()
-ok("run_log_written", all(h in log for h in ("CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout) (3)",
+ok("run_log_written", all(h in log for h in ("CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout) (5)",
                                              "CULTURES NOT ON FILE OR NOT UPDATED (\"!!\" lines) (2)",
                                              "HELD WITH GEMINI (in the email only once unsolved for 3 runs) (3)",
                                              "RUN NOTES (technical, no decision needed) (2)"))
@@ -123,6 +142,15 @@ ok("keys_unchanged", k["Run: merge P0001 into P0002"] == recon.item_key("Run", "
    and k[R["cards_culture"][0]] == recon.item_key("Cultures", "missing_culture", R["cards_culture"][0]), k)
 rc, o = run(os.path.join(I, "checks_R.py"), "text", P("r.txt"))
 ok("routing_checks_R", rc == 0, o)
+# without build's cards_rendered.json of the day (missing, or another day's) nothing goes to the cards
+for tag, mk in (("missing", lambda: os.remove(P("cards_rendered.json"))),
+                ("other_day", lambda: J("cards_rendered.json", dict(CS, date="2026-11-27")))):
+    mk()
+    rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-11-28", "--out", P("r.txt"), *args)
+    jx = json.load(open(P("r.json")))
+    ok("no_cards_file_" + tag, "RECON OK: 18 need Chris" in o and "0 cards clinical, 0 cards culture" in o
+       and "WARN out/cards_rendered.json missing or not from today" in o
+       and "cards_rendered.json missing or not from today" in open(P("run_log.txt")).read(), o)
 ROUTES = [
     ("Recap headers still show (new) for 2 patients", "note"),
     ("Nephrology handoff: the text export is truncated", "note"),
@@ -144,6 +172,9 @@ ROUTES = [
     ("[gemini] accept-chain used: base 2026-11-20 incomplete, skipped", "need"),
     ("[clinical] Foxtrot Example 301: duplicate record, two pids for one admission", "need"),
     ("Gemini review row 4, Golf Example lines (rejected): the removed PICC belongs in the updates", "gemini"),
+    # clinical and technical words together: the card check decides, never a run note
+    ("Recap header vs ID list header differ for Hotel Example", "cards_clinical"),
+    ("India Example 412: the export shows a conflict on the allergy", "cards_clinical"),
 ]
 got = [recon.run_item_route(x)[0] for x, _ in ROUTES]
 ok("routes_of_lines", got == [r for _, r in ROUTES], [(x, g) for (x, r), g in zip(ROUTES, got) if g != r])
@@ -203,6 +234,8 @@ ok("shared_hold_id_both_kept", len(s8["held"]) == 2 and sorted(v["text"][-1] for
 J("rv_a.json", {"values": [["Date", "pid", "name", "field", "type", "point", "evidence", "reply", "reason", "closed", "esc"],
                            ["27/11/26", "P9001", "Mike Example One", "issues", "disagree", "Point one", "x", "rejected", "r", "", "Y"],
                            ["27/11/26", "P9002", "November Example Two", "issues", "disagree", "Point two", "x", "rejected", "r", "", "Y"]]})
+ok("gemini_count_hold_ignores_digits", recon.hold_id("Run", "run_item", "Gemini register has 57 open rows")
+   == recon.hold_id("Run", "run_item", "Gemini register has 58 open rows"))
 ok("review_hold_ids_specific", recon.hold_id("Gemini review", "review", "27/11/26|P9001|Point one")
    != recon.hold_id("Gemini review", "review", "27/11/26|P9002|Point two")
    != recon.hold_id("Verification", "verification", "V12"))
@@ -213,7 +246,8 @@ print("RECON HOLD TESTS OK")
 # ---------------- C. card lines: matching, cultures and tests, cap, both cards ----------------
 PATS = [{"pid": "A", "room": "301", "name": "Juliet Example"}, {"pid": "B", "room": "302", "name": "Kilo Example"},
         {"pid": "C", "room": "ICU4B", "name": "Lima Tester"}, {"pid": "D", "room": "303", "name": "Mike Shared"},
-        {"pid": "E", "room": "303", "name": "November Shared"}, {"pid": "F", "room": "", "name": "Oscar Roomless"}]
+        {"pid": "E", "room": "303", "name": "November Shared"}, {"pid": "F", "room": "", "name": "Oscar Roomless"},
+        {"pid": "G", "room": "305", "name": "Juan Perez"}, {"pid": "H", "room": "ER", "name": "Papa Roomer"}]
 write("mc_assign.txt", "\n".join([
     "Example: BCx collected 20/11, reported in the ER note",            # same surname in two rooms: unmatched
     "Juliet Example: BCx collected 20/11, reported in the ER note",     # A
@@ -223,13 +257,17 @@ write("mc_assign.txt", "\n".join([
     "999 Kilo Example: UCx collected 23/11, reported in the update email",  # room change: B by name
     "301 Kilo Example: UCx collected 23/11, reported in the update email",  # room of another patient: unmatched
     "Oscar Roomless: BCx collected 24/11, reported in the ER note",      # patient without a room: F
+    "JUAN Perez: BCx collected 24/11, reported in the ER note",          # a capitalised name is no room: G
+    "ER Papa Roomer: UCx collected 24/11, reported in the ER note",      # a census room without a digit: H
+    "ICU4B Lima: BCx collected 25/11, reported in the ICU Handoff",      # a room and one name word: unmatched
     "a line in neither form",                                           # unparsed
     "302 Kilo Example | BCx |  | the ER note",                           # empty field: unparsed
 ]) + "\n")
 ents, bad = cards.load_missing(P("mc_assign.txt"))
 by, un = cards.assign(PATS, ents)
-ok("assign_cards", {k: len(v) for k, v in by.items()} == {"A": 1, "C": 2, "B": 1, "F": 1}, by)
-ok("assign_unmatched", [l.split(":")[0] for l, _ in un] == ["Example", "303", "301 Kilo Example"] and all(w for _, w in un), un)
+ok("assign_cards", {k: len(v) for k, v in by.items()} == {"A": 1, "C": 2, "B": 1, "F": 1, "G": 1, "H": 1}, by)
+ok("assign_unmatched", [l.split(":")[0] for l, _ in un] == ["Example", "303", "301 Kilo Example", "ICU4B Lima"]
+   and all(w for _, w in un), un)
 ok("assign_unparsed", bad == ["a line in neither form", "302 Kilo Example | BCx | | the ER note"], bad)
 e = {"pendings": ["BCx x2 (20/11) -> narrow", "UCx (25/11)", "CT chest official report (10/11)", "Rectal screen (24/11)",
                   "Wound swab (02/09)", "AST final (10/11)", "Tox screen (10/11)", "Screens (10/11)", "Flu PCR (10/11)",

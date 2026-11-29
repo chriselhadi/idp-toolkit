@@ -18,10 +18,10 @@ starts with its route tag (Chris 29.11.2026):
   membership word, a chain item or an answer item reaches it whatever its tag.
 - `[clinical]`: a conflict, a plan not applied, a dispute between specialties or between ID and another team. It
   must also be in the synthesis (`conflicts` or `not_applied`, §6.6) and name the patient: the cards carry it as a
-  "!!" line; if the named patient's card has no such line, the item stays under NEEDS YOU.
+  "!!" line; unless the named patient's card shows its drug or its conflict, the item stays under NEEDS YOU.
 - `[culture]`: a culture not on file or not updated ("no record after 5 d", §6.5). The culture itself goes in
-  `out/missing_cultures.txt` or stays a pending; the cards carry it as a "!!" line; if a named patient's card has
-  none, the item stays under NEEDS YOU.
+  `out/missing_cultures.txt` or stays a pending; the cards carry it as a "!!" line; unless each named patient's card
+  shows that specimen and date (a line past the cap of 3 does not count), the item stays under NEEDS YOU.
 - `[gemini]`: anything about Gemini filling the register or the AMS sheet (register coverage, register blocks
   missing items, Gemini review rows and our replies, Verification findings). Left with Gemini.
 - `[note]`: a technical run note that needs no decision (toolkit behaviour, handoff reads and exports, display
@@ -33,7 +33,8 @@ NEEDS YOU, so tag every line. Settled items (removals with source, re-entries, a
 `out/missing_cultures.txt`, one culture per line, preferably as
 `<room> <name> | <specimen> | <collection dd/mm> | <where reported>[ | <result>]` (the free form
 `<room> <name>: <text>` is still read), written before build (step 20); nothing goes there that no source reported.
-A line build cannot put on exactly one card (room and name disagree, two patients match, a room only head for a
+Write the room as the census has it (a word without a digit counts as a room only when it is a census room) and
+the patient's first and last name. A line build cannot put on exactly one card (room and name disagree, two patients match, a room only head for a
 shared room, neither form) is on no card and goes under NEEDS YOU; so does a line added after build. Items after the reconciliation
 is sent (filing, writes, pruning) go to `out/run_items_late.txt`; at step 30, if not empty, `create_file`
 `IDP Run Items <YYYY-MM-DD>` (IDP_State, text/plain, disableConversionToGoogleType true, size check) for tomorrow's
@@ -66,7 +67,8 @@ third run. Absent on a day its source was read, it is solved and its count start
 read leaves the count alone. The surfaced line carries the hold id as its key, so Chris's answer suppresses it on
 later days. The counts live in the state's top-level "recon" block; a same-day re-run does not count twice.
 
-Nothing routed out is dropped: every item keeps its key and is listed by route in `out/run_log.txt` (and in the
+Build writes `out/cards_rendered.json`; without one of the day, recon routes nothing to the cards (every such item
+under NEEDS YOU, with a warning). Nothing routed out is dropped: every item keeps its key and is listed by route in `out/run_log.txt` (and in the
 state's "recon" block, "log", for audit), with the culture lines that match no card. The "!!" lines are rendered by
 build from the synthesis and `out/missing_cultures.txt` (so they must be in place before build, step 20), are
 checked by checks_R (no dose, no dash, house style) and are never written by hand or invented.

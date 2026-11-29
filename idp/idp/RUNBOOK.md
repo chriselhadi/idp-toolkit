@@ -433,10 +433,14 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
   render_wa writes it to out/cards_unmatched.txt and recon puts it under NEEDS YOU. render_wa writes
   out/cards_rendered.json (the lines of every card, the lines rendered, the sha of out/missing_cultures.txt);
   wa_handout reuses it so both cards carry the same lines, and recon routes to the cards only what it shows (a
-  missing_cultures file changed after build gives a WARN and its new lines go under NEEDS YOU).
+  missing_cultures file changed after build gives a WARN and its new lines go under NEEDS YOU; without a
+  cards_rendered.json of the day, WARN and every cards item stays under NEEDS YOU). A culture run item must find
+  its own specimen and date on each named patient's card (a line past the cap of 3 does not count), a clinical one
+  its drug or 3 words of its conflict. A head's first word is a room only with a digit or as a census room, and a
+  room with a one word name is on no card.
 - Run items may start with a route tag: `[membership]`, `[decision]`, `[clinical]`, `[culture]`, `[gemini]`,
   `[note]`. Membership words, chain items and answer items stay under NEEDS YOU whatever the tag; untagged lines are
-  classified by `recon.run_item_route()`; a line no rule recognises stays under NEEDS YOU.
+  classified by `recon.run_item_route()` (clinical words beat technical ones: the card check decides); a line no rule recognises stays under NEEDS YOU.
 
 ## Chris answers the ID Reconciliation email (28.11.2026)
 - Every NEEDS YOU line ends with a stable key `[k<8 hex>]` (sha1 of scope | kind | text without dates and times);

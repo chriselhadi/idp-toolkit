@@ -38,8 +38,9 @@ app import, a culture digest without its file). Every other item gets its key an
                   items about them: left with Gemini; one reaches NEEDS YOU, as "Unsolved with Gemini for N runs: ...",
                   only when its hold id was raised in each of the last HOLD_RUNS (3) runs (see hold counter below)
   note            technical run notes (toolkit behaviour, handoff reads, display quirks, orphans that need no decision)
-A cards route is kept only for what reached a card: build's out/cards_rendered.json of today (else the same
-computation, cards.card_set, from --census and the synthesis in --state) must show it. A missing culture line that
+A cards route is kept only for what reached a card: build's out/cards_rendered.json of today must show it (missing or
+of another day: every cards item stays under NEEDS YOU, WARN); a culture run item must find its own specimen and
+date on its patient's card, a clinical one its drug or 3 words of its conflict. A missing culture line that
 build did not render (unmatched, unparsed, or written after build: WARN), a conflict or not applied line missing from
 its card, and a clinical or culture run item whose named patients do not all carry a matching "!!" line stay under
 NEEDS YOU, so a typo never hides an item.
@@ -53,7 +54,7 @@ Hold counter (--keep-state): the state's top-level "recon" block keeps "runs" (r
 source of that item kind was read}) and "held" ({hold id: {"dates", "key", "text", "src"}}). The hold id is specific
 to one item (hold_id(): the kind alone only for the one daily count of coverage, register gaps or queue; the log's
 orders and tab; the Verification row id; the review row's date, pid and point; a run item's text before its first
-colon when that has 3 words or more, else its whole text); two items sharing one are both kept. N = how many of the
+colon when that has 3 words or more, else its whole text with digits masked); two items sharing one are both kept. N = how many of the
 latest dates its source was read, in a row, raised it. An item absent on a day its source was read is solved and
 drops out; absent on a day its source was not read, its count is left as it was. A same-day re-run counts once; a
 re-run of an older date keeps later dates. A surfaced item carries its hold id as its key, so Chris's answer to it
@@ -140,8 +141,8 @@ ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" li
 def run_item_route(t):
     """(route, text) of one run item line. First, whatever the tag: a state chain item (a lost patch can lose
     membership changes), an item about Chris's answers or rules, or any membership word stays under NEEDS YOU. Then a
-    leading [tag] gives the route; else the first rule that matches, in this order: culture, Gemini, technical,
-    orphan (technical), clinical; else NEEDS YOU. A cards route is only kept when the item is on a card (recon main)."""
+    leading [tag] gives the route; else the first rule that matches, in this order: culture, Gemini, clinical (also
+    when technical words are there too: the card check decides), technical, orphan (technical); else NEEDS YOU. A cards route is only kept when the item is on a card (recon main)."""
     m = re.match(r"^\[(\w+)\]\s*", t)
     tag = m.group(1).lower() if m and m.group(1).lower() in TAGS else None
     if tag:
@@ -150,8 +151,8 @@ def run_item_route(t):
         return "need", t
     if tag:
         return TAGS[tag], t
-    for rx, route in ((R_CULTURE, "cards_culture"), (R_GEMINI, "gemini"), (R_TECH, "note"),
-                      (R_ORPHAN, "note"), (R_CLINICAL, "cards_clinical")):
+    for rx, route in ((R_CULTURE, "cards_culture"), (R_GEMINI, "gemini"), (R_CLINICAL, "cards_clinical"),
+                      (R_TECH, "note"), (R_ORPHAN, "note")):
         if rx.search(t):
             return route, t
     return "need", t
@@ -164,13 +165,21 @@ SRC_OF_KIND = {"coverage": "coverage", "register_gap": "register", "queue_held":
 def hold_id(scope, kind, part):
     """The hold id of a Gemini item, keyed like an item: kind alone for the one daily count of its kind (coverage,
     register gaps, queue), else the item's own stable part (log orders and tab, Verification row id, review row date,
-    pid and point, a run item's text before its first colon when that has 3 words or more, else its whole text)."""
+    pid and point, a run item's text before its first colon when that has 3 words or more, else its whole text with digits masked)."""
     if kind in HOLD_BY_KIND:
         part = ""
     elif kind == "run_item":
         head = part.split(":", 1)[0].strip()
-        part = head if len(head.split()) >= 3 else part
+        part = head if ":" in part and len(head.split()) >= 3 else re.sub(r"\d+", "#", part)   # a daily count does not reset it
     return item_key(scope, kind + "@hold", part)
+
+
+STOP = set("the and for with our was were from that this not are but has have had his her she him all any one two per via "
+           "also still list doc docs email update updates floors handoff service note sheet ams row conflict since".split())
+
+
+def content_words(t):
+    return {w for w in re.findall(r"[a-z][a-z0-9]{2,}", (t or "").lower()) if w not in STOP}
 
 
 def named_in(t, c):
@@ -439,29 +448,55 @@ def main():
 
     # 6. Clinical discrepancies held in today's records (ID list patients)
     stt, cen = load(a.state), load(a.census)
-    # what reached a card (29.11.2026): build's out/cards_rendered.json of today, else the same computation from the
-    # census and the state's synthesis; a routed item that is on no card stays under NEEDS YOU
+    # what reached a card (29.11.2026): build's out/cards_rendered.json of today, nothing else; without it every item
+    # meant for a card stays under NEEDS YOU (WARN), and a routed item that is not on its card stays there too
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import cards
     cr = load_any(os.path.join(os.path.dirname(os.path.abspath(a.out)), "cards_rendered.json"))
     cr = cr if isinstance(cr, dict) and cr.get("date") == today else None
-    if cr is None and isinstance(stt, dict) and isinstance(cen, dict):
-        synth_of = lambda pid: (stt.get("patients", {}).get(pid) or {}).get("synth") or {}
-        cr = cards.card_set(cen.get("patients") or [], synth_of, today, a.missing)
-        cr["fallback"] = True
     late = []
-    if cr and a.missing and os.path.exists(a.missing) and not cr.get("fallback"):
+    if cr is None:
+        late.append("out/cards_rendered.json missing or not from today (build not run?): no item is routed to the "
+                    "cards, every one is under NEEDS YOU")
+        print("WARN " + late[-1])
+    if cr and a.missing and os.path.exists(a.missing):
         import hashlib
         if hashlib.sha1(open(a.missing, "rb").read()).hexdigest() != cr.get("missing_sha"):
             late.append("out/missing_cultures.txt changed after build: lines not on the cards are under NEEDS YOU")
             print("WARN " + late[-1])
 
     def on_card(t, kind):
+        """The item itself is on its patient's card: for a culture item, per ";" part naming a patient, one of the
+        patient's culture or test lines holds the part's date (dd/mm) and specimen word; for a clinical item, the
+        drug of a not applied line, or 3 content words of a conflict line, appear in the item."""
         if not cr:
             return False
-        px = ("!! Conflict", "!! ID rec not applied") if kind == "clinical" else ("!! Culture", "!! Test")
-        named = [c for c in (cr.get("cards") or {}).values() if named_in(t, c)]
-        return bool(named) and all(any(f.startswith(px) for f in c["flags"]) for c in named)
+        allc = list((cr.get("cards") or {}).values())
+        if kind == "culture":
+            seen_any = False
+            for seg in t.split(";"):
+                named = [c for c in allc if named_in(seg, c)]
+                if not named:
+                    continue
+                seen_any = True
+                dates, words = re.findall(r"\b\d{2}/\d{2}\b", seg), cards.spec_words(seg)
+                for c in named:
+                    fl = [f for f in c["flags"] if f.startswith(("!! Culture", "!! Test"))]
+                    if not any((not dates or any(x in f for x in dates)) and (not words or words & cards.spec_words(f))
+                               for f in fl):
+                        return False
+            return seen_any
+        named = [c for c in allc if named_in(t, c)]
+        if not named:
+            return False
+        for c in named:
+            drugs = [f[len("!! ID rec not applied, "):].split(":")[0].strip() for f in c["flags"]
+                     if f.startswith("!! ID rec not applied, ")]
+            conf = [f for f in c["flags"] if f.startswith("!! Conflict: ")]
+            if not (any(dr and re.search(r"\b%s\b" % re.escape(dr), t, re.I) for dr in drugs)
+                    or any(len(content_words(t) & content_words(f[len("!! Conflict: "):])) >= 3 for f in conf)):
+                return False
+        return True
 
     if stt and cen:
         for p in cen.get("patients") or []:

@@ -23,8 +23,9 @@ out/missing_cultures.txt, one culture per line, either
       -> "!! Culture not on file: <text>" (a closing "no row in ..." or "not in the Daily Cultures ..." clause is
          dropped: the label already says it)
 A line in neither form is "unparsed". assign() puts each parsed line on exactly one card, or none:
-  - a room (rooms compared as idp9._room_eq: ICU4 = ICU4B) that holds census patients: the line's name must pick
-    exactly one of them (the same name rule as below); a room only head matches only a room that holds exactly one patient;
+  - the head's first word is a room only when it has a digit or is a census room; a room (rooms compared as
+    idp9._room_eq: ICU4 = ICU4B) that holds census patients: the line's name, at least two words, must pick exactly
+    one of them (the same name rule as below); a room only head matches only a room that holds exactly one patient;
   - no room, or a room that holds nobody (a room change): the name alone, and only when exactly ONE patient
     matches (all name words when the line names one or two words, at least two otherwise);
   - anything else (two candidates, room and name disagreeing) is unmatched. Unmatched and unparsed lines are never
@@ -80,12 +81,24 @@ def spec_key(s):
     return w[0] if w else ""
 
 
-def _is_room(tok):
-    return bool(tok) and (bool(re.search(r"\d", tok)) or (tok.isupper() and len(tok) <= 6))
+TEST_WORDS = re.compile(r"\b(pcr|serology|antigen|rapid test|swabs?|stool|tip|screens?|afb)\b", re.I)
+
+
+def spec_words(s):
+    """Every normalised specimen or test word of a text (Blood cx and BCx both give bcx; PCR, serology, swab ...)."""
+    low = (s or "").lower()
+    out = {k for rx, k in SPEC if re.search(rx, low)}
+    return out | {m.group(1).rstrip("s") for m in TEST_WORDS.finditer(low)}
+
+
+def _is_room(tok, patients=()):
+    """A head's first word is a room only when it holds a digit or is a census room (idp9._room_eq): "JUAN Perez"
+    is a name, "ER Juan Perez" a room when ER is a census room."""
+    return bool(tok) and (bool(re.search(r"\d", tok)) or any(_room_eq(tok, p.get("room")) for p in patients))
 
 
 def load_missing(path):
-    """(entries, unparsed). entries: {line, room, name, text}; unparsed: the raw lines in neither form."""
+    """(entries, unparsed). entries: {line, head, text} (assign() adds room and name); unparsed: the raw lines in neither form."""
     out, bad = [], []
     if not path or not os.path.exists(path):
         return out, bad
@@ -107,10 +120,7 @@ def load_missing(path):
                 bad.append(ln); continue
         else:
             bad.append(ln); continue
-        w = head.split()
-        room = w[0] if w and _is_room(w[0]) else ""
-        name = " ".join(w[1:] if room else w)
-        out.append({"line": ln, "room": room, "name": name, "text": clean(text)})
+        out.append({"line": ln, "head": head.strip(), "text": clean(text)})
     return out, bad
 
 
@@ -126,6 +136,9 @@ def assign(patients, entries):
     """({pid: [entry]}, [(line, reason)]): each parsed line on exactly one card, or unmatched with the reason."""
     by, un = {}, []
     for m in entries:
+        w = m["head"].split()
+        m["room"] = w[0] if w and _is_room(w[0], patients) else ""
+        m["name"] = " ".join(w[1:] if m["room"] else w)
         pid, why = None, ""
         in_room = [p for p in patients if m["room"] and _room_eq(m["room"], p.get("room"))]
         if in_room:
@@ -134,6 +147,8 @@ def assign(patients, entries):
                     pid = in_room[0]["pid"]
                 else:
                     why = "room %s holds %d patients and the line names none" % (m["room"], len(in_room))
+            elif len(toks(m["name"])) < 2:
+                why = "a room and one name word: two name words needed"
             else:
                 hits = _name_hits(m["name"], in_room)
                 if len(hits) == 1:
