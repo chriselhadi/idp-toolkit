@@ -561,6 +561,18 @@ def write_age_items(S, validate_out):
     return len(items)
 
 
+def merge_run_items(S):
+    """post: out/run_items_prep.txt (chain check), out/run_items_build.txt (age check) and the agent's
+    out/run_items.txt, in that order, into out/run_items_all.txt for recon --items. False when there is none."""
+    items = [S.p("out", f) for f in ("run_items_prep.txt", "run_items_build.txt", "run_items.txt")
+             if os.path.exists(S.p("out", f)) and (f == "run_items.txt" or S.has("out", f))]
+    if not items:
+        return False
+    open(S.p("out", "run_items_all.txt"), "w", encoding="utf-8").write(
+        "\n".join(open(f, encoding="utf-8", errors="ignore").read().strip("\n") for f in items) + "\n")
+    return True
+
+
 def build(a, S):
     D = a.date
     if not S.has("synth_delta.py"):
@@ -761,11 +773,7 @@ def post(a, S):
                        ("--learned", "out/rules_merged.json")):
         argv += [flag, S.p(*path.split("/"))]
     argv += ["--feed-dir", nowdir]
-    items = [S.p("out", f) for f in ("run_items_prep.txt", "run_items_build.txt", "run_items.txt")
-             if os.path.exists(S.p("out", f)) and (f == "run_items.txt" or S.has("out", f))]
-    if items:   # prep's own run items (chain check), build's (age check) and the agent's
-        open(S.p("out", "run_items_all.txt"), "w", encoding="utf-8").write(
-            "\n".join(open(f, encoding="utf-8", errors="ignore").read().strip("\n") for f in items) + "\n")
+    if merge_run_items(S):   # prep's own run items (chain check), build's (age check) and the agent's
         argv += ["--items", S.p("out", "run_items_all.txt")]
     argv += ["--run-log", S.p("out", "run_log.txt"), "--keep-state"]   # 29.11.2026: routes, hold counters into the state
     S.run("recon", argv, ok="RECON OK")

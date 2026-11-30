@@ -52,15 +52,18 @@ def ddmmyy(iso):
         return ""
 
 
-def prefill(b, cp):
+def prefill(b, cp, finalised=False):
     """Fill empty first-row cells the AS list already knows (age, CrCl, admission date). Never overwrites, except the
-    Age: the AS list age (matched by MRN when known) wins over the workbook (Chris, 30.11.2026)."""
+    Age (Chris, 30.11.2026): the AS list age (matched by MRN when known) wins over the workbook when both read as
+    whole years and differ ('70 Y' against 70 is no change). A finalised block, a cell that is no year count
+    ('10 mo') or an age under 1 year is kept as it is."""
+    from match import age_int
     r0 = b.cells[0]
     as_age = cp.get("age") if str(cp.get("age_source") or "").startswith("AS list") else None
-    if as_age not in (None, "") and r0[A.C_AGE - 1].strip() and r0[A.C_AGE - 1].strip() != str(as_age):
-        was = r0[A.C_AGE - 1].strip()
-        b.set(0, A.C_AGE, str(as_age))
-        b.log.append("Age from the AS list (was %s)" % was)
+    cell = r0[A.C_AGE - 1].strip()
+    if not finalised and age_int(as_age) is not None and age_int(cell) is not None and age_int(cell) != age_int(as_age):
+        b.set(0, A.C_AGE, str(age_int(as_age)))
+        b.log.append("Age from the AS list (was %s)" % cell)
     for col, val in ((A.C_AGE, as_age if as_age not in (None, "") else cp.get("as_age")), (11, cp.get("as_crcl")),
                      (A.C_ADM, ddmmyy(cp.get("as_admission")) if cp.get("as_admission") else "")):
         if val and not r0[col - 1].strip():
@@ -192,7 +195,7 @@ def build_block(p, entries, today, fellow, census_rec=None, edits=None):
         b = A.skeleton(p, fellow, today)
         A.refresh(b, p, today, True)
     if census_rec:
-        prefill(b, census_rec)
+        prefill(b, census_rec, finalised=meta["finalised"])
     if edits:
         apply_edits(b, edits, meta)
     meta["grow"] = len(b.cells) - b.orig_len

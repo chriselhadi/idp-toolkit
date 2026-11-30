@@ -146,19 +146,26 @@ last list consumed and names the missed day. A list that arrives later the same 
 without the flag.
 
 **Age (Chris, 30.11.2026, match.py).** A patient's age always comes from the pharmacy AS list (the parsed
-`in/as_today.json` rows; with `--as-missing`, the last list), matched by MRN whenever the MRN is known, else by the
-AS pass's name match. It wins over the ward handout, the AMS workbook, the service list and the synthesis text. The
-census records `age` and `age_source` (`AS list (MRN)`, `AS list (name)`, `one-liner` when the AS list has no age for
-the patient, so the age stays as given, or empty). An AS row matched by name that carries another MRN gives no age
-(`age: n AS list age(s) dropped ...` in `out/flags.txt`). A handoff row with a similar name whose stated age
-is more than a year off the AS age is kept apart (not linked), and `out/flags.txt` says `age: <pid> <name>: a
-<doc> handoff row with a similar name states age <n>, the AS list says <m>: kept apart ...`: if it is that
-patient, the handoff age is the wrong one. The packet says `AGE: <n> (<source>; ...)`; the Feed Age
-column and the AMS block's Age cell take the AS age (the block logs `Age from the AS list (was <n>)` when it
-corrects the sheet). validate_synth prints `WARN [note] age: <name> (<room>, <pid>): one_liner says <n>, the AS list
-says <m> ...` when the one_liner's age prefix differs; build writes those lines to `out/run_items_build.txt`
-(rewritten each build, never a failure) and post hands them to recon. Correct the one_liner prefix in
-`synth_delta.py` and run build again; the Recap and WhatsApp renders print the one_liner, so they follow.
+`in/as_today.json` rows; with `--as-missing`, the last list), matched by MRN whenever the MRN is known (both sides
+compared as digits without leading zeros), else by the AS pass's name match. It wins over the ward handout, the AMS
+workbook, the service list and the synthesis text. It is set after the handoff Cs ID / UC ID step, so a rule B
+re-entry gets it too. The census records `age` and `age_source` (`AS list (MRN)`, `AS list (name)`, `one-liner`
+when the AS list has no usable age for the patient, so the age stays as given, or empty). The first number of the
+AS cell is the age in years (`72 Years 3 Months` and `72Y 4M 3D` are 72); an age whose first number is in days,
+weeks or months (`15 D`, `3 mo`) or is under 1 year (`0 Y 10 M`) is not a year count: the raw cell stays in
+`as_age` and the age stays as given. An AS row matched by name that carries another MRN gives nothing: no room,
+age, admission date, CrCl or orders (`AS row matched <pid> by name carries another MRN ...` in `out/flags.txt`);
+those come from the row with the patient's own MRN when there is one. A handoff row with a similar name whose
+stated age is more than a year off the AS age is kept apart (not linked), and `out/flags.txt` says `age: <pid>
+<name>: a <doc> handoff row with a similar name states age <n>, the AS list says <m>: kept apart ...`: if it is
+that patient, the handoff age is the wrong one. The packet says `AGE: <n> (<source>; ...)`; the Feed Age column
+takes the AS age, and the AMS block's Age cell is corrected to it when both read as whole years and differ (`70 Y`
+against 70 is no change; a finalised block, a cell like `10 mo` and ages under 1 year are left alone; the block
+logs `Age from the AS list (was <n>)`). validate_synth prints `WARN [note] age: <name> (<room>, <pid>): one_liner
+says <n>, the AS list says <m> ...` when the one_liner's age prefix differs; build writes those lines to
+`out/run_items_build.txt` (rewritten each build, never a failure) and post puts them in `out/run_items_all.txt`
+for recon. Correct the one_liner prefix in `synth_delta.py` and run build again; the Recap and WhatsApp renders
+print the one_liner, so they follow.
 
 **Learned rules (decision D).** A `RULE:` line binds at once (Status `active`). A rule drawn from a
 plain answer is added with `recon_reply.py addrule out --date D --from <item key> "<rule>"` as `proposed`;
