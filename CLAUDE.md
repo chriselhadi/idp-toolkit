@@ -14,6 +14,10 @@ A step that fails the same gate twice goes to the next stronger model. A model n
 
 Review specs, toolkit changes and cleaning drafts with the Elephant-Goldfish plugin reviewers (egm agents: comprehension, structural, implementation-readiness, zoom-out, design, codebase-details), each with fresh context, before merging or applying.
 
+## Patient matters (Chris 30.11.2026)
+
+Patient specific matters (a named patient, a room, a culture, an order, a list decision) are discussed only in the reconciliation email, never in chat. Chat is for conceptual or algorithm errors that may affect future synthesis and delivery (parser faults, routing, gates, formats, the spec). The run's closing note is the one exception: the spec requires it to carry the ID list.
+
 ## Repository hygiene
 
 This repository is public. Never put patient data, the run spec, email addresses, or Drive and sheet ids in it. Code and tests only.
