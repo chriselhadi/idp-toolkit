@@ -21,3 +21,13 @@ def test_block_name_spelling_variant():
     assert _in_block("Fatima Tester", "Fatme Tester")
     assert not _in_block("Fatima Tester", "Fatima Other")
     assert not _in_block("Alpha Tester", "Bravo Tester")
+
+
+def test_room_code_with_space():
+    p = parse_line("ICU 2 Alpha Tester (new) AB")
+    assert p["room"] == "ICU2" and p["name"] == "Alpha Tester"
+    p = parse_line("*ICU 2B* Bravo Tester CD")
+    assert p["room"] == "ICU2B" and p["name"] == "Bravo Tester"
+    p = parse_line("NICU 1 Charlie Tester EF")
+    assert p["room"] == "NICU1"
+    assert parse_line("ICU 2 days of fever were noted") is None
