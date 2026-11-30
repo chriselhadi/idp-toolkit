@@ -51,7 +51,7 @@ prep (after the morning gather; inputs under in/):
                  shown in one email without an undo -> out/promote_ops.json and in/active_rules.txt (rules that bind)
   svccheck       in/service_list.json vs in/roster_yday.txt
 build (after synth_delta.py and out/roster_out.txt are written):
-  apply, validate_synth (0 errors), evolve (0 unexplained), coverage gate (out/coverage_gate.txt; synth.py WAIVED),
+  apply, validate_synth (0 errors; 'WARN [note] age:' lines -> out/run_items_build.txt), evolve (0 unexplained), coverage gate (out/coverage_gate.txt; synth.py WAIVED),
   id_list.py + checks_R idlist/text, build.py (PREFLIGHT OK and BUILD OK on its stdout), recap_html.py,
   wa_handout.py (out/census_wa.json when present), checks_R text on every output that is sent. No HTML handout.
 post (after the sends, out/feed/replies.json, out/review_replies.json and out/answered_rows.json "Applied as"):
@@ -553,14 +553,37 @@ def prep_steps(a, S):
 
 
 # ------------------------------------------------------------------ build
+def write_age_items(S, validate_out):
+    """Chris, 30.11.2026: 'WARN [note] age: ...' lines of validate_synth (a one_liner age prefix that differs from the AS
+    list age) become run items in out/run_items_build.txt, rewritten each build; post hands them to recon --items."""
+    items = [l[5:].strip() for l in (validate_out or "").splitlines() if l.startswith("WARN [note] age: ")]
+    open(S.p("out", "run_items_build.txt"), "w", encoding="utf-8").write("".join(i + "\n" for i in items))
+    return len(items)
+
+
+def merge_run_items(S):
+    """post: out/run_items_prep.txt (chain check), out/run_items_build.txt (age check) and the agent's
+    out/run_items.txt, in that order, into out/run_items_all.txt for recon --items. False when there is none."""
+    items = [S.p("out", f) for f in ("run_items_prep.txt", "run_items_build.txt", "run_items.txt")
+             if os.path.exists(S.p("out", f)) and (f == "run_items.txt" or S.has("out", f))]
+    if not items:
+        return False
+    open(S.p("out", "run_items_all.txt"), "w", encoding="utf-8").write(
+        "\n".join(open(f, encoding="utf-8", errors="ignore").read().strip("\n") for f in items) + "\n")
+    return True
+
+
 def build(a, S):
     D = a.date
     if not S.has("synth_delta.py"):
         S.fail("apply", "synth_delta.py missing")
     S.run("apply", [T("idp10.py"), "apply", S.p("synth_base.py"), S.p("synth_delta.py"), S.p("synth.py"), "--date", D],
           ok="APPLY OK", must_not="carried unchanged (no DELTA)")
-    S.run("validate_synth", [T("validate_synth.py"), S.p("synth.py"), S.p("out", "census.json"), D] +
-          ([S.p("in", "state.json")] if S.has("in", "state.json") else []), ok="0 errors")
+    vo = S.run("validate_synth", [T("validate_synth.py"), S.p("synth.py"), S.p("out", "census.json"), D] +
+               ([S.p("in", "state.json")] if S.has("in", "state.json") else []), ok="0 errors")
+    ages = write_age_items(S, vo)
+    if ages:
+        S.note("age check", "%d one_liner age prefix(es) differ from the AS list: run items in out/run_items_build.txt" % ages)
     if S.has("in", "state.json"):
         S.run("evolve", [T("idp10.py"), "evolve", S.p("synth.py"), S.p("in", "state.json"), S.p("out"), "--date", D], ok=" 0 unexplained")
     else:
@@ -750,11 +773,7 @@ def post(a, S):
                        ("--learned", "out/rules_merged.json")):
         argv += [flag, S.p(*path.split("/"))]
     argv += ["--feed-dir", nowdir]
-    items = [S.p("out", f) for f in ("run_items_prep.txt", "run_items.txt")
-             if os.path.exists(S.p("out", f)) and (f == "run_items.txt" or S.has("out", f))]
-    if items:   # prep's own run items (chain check) and the agent's
-        open(S.p("out", "run_items_all.txt"), "w", encoding="utf-8").write(
-            "\n".join(open(f, encoding="utf-8", errors="ignore").read().strip("\n") for f in items) + "\n")
+    if merge_run_items(S):   # prep's own run items (chain check), build's (age check) and the agent's
         argv += ["--items", S.p("out", "run_items_all.txt")]
     argv += ["--run-log", S.p("out", "run_log.txt"), "--keep-state"]   # 29.11.2026: routes, hold counters into the state
     S.run("recon", argv, ok="RECON OK")

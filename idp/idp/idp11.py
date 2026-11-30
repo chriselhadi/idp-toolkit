@@ -82,7 +82,7 @@ REVIEW_REPLIES = ("accepted", "rejected", "partly")
 SCHEMA_VERSION = "6"        # bump whenever any header of IDP Feed or of the register changes; never rename a header without it
 META_NOTE = ("Open a register block for a pid on its FIRST morning in Feed Patients (Status Active), not at discharge. "
              "AMS block = sheet!first row of a hand-made block in the AMS workbook for the same admission: reconcile into "
-             "that admission, never a second block. Age, admission date, CrCl and weight come from the live AMS workbook block; read that block there for the "
+             "that admission, never a second block. Age comes from the pharmacy AS list (by MRN; the AMS block's age only when the AS list has none); admission date, CrCl and weight come from the live AMS workbook block; read that block there for the "
              "other AMS columns. Status: Active | Off service dd/mm/yy (off the ID list, still seen by a source) | Discharged dd/mm/yy (no source shows the patient: "
              "finalise the block) | Watch dd/mm/yy (block final, late cultures still arriving). Late = Y: result final "
              "after discharge. A pid whose rows are cleared has left the feed. Gemini Review: write your daily assessment in "
@@ -90,6 +90,14 @@ META_NOTE = ("Open a register block for a pid on its FIRST morning in Feed Patie
 COLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
+
+
+def feed_age(c, ams_age):
+    """Feed Age (Chris, 30.11.2026): the AS list age (census age_source 'AS list ...', matched by MRN when known)
+    wins over the AMS workbook block; with no AS age, the block's age as given."""
+    if str(c.get("age_source") or "").startswith("AS list") and c.get("age") not in (None, ""):
+        return str(c["age"])
+    return ams_age
 
 
 def I_current_doa(one_liner, first_seen):
@@ -494,7 +502,7 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10):
         rows["Feed Patients"].append([pid, rec.get("mrn") or c.get("mrn") or (a(5) if str(a(5)).isdigit() else ""),
             rec.get("name") or c.get("name", ""), status, c.get("room") or sy.get("_room", ""), c.get("fellow") or sy.get("_fellow", ""),
             "Y" if "uc" in (c.get("tags") or sy.get("_tags") or []) else "", ddmm(rec.get("first_seen")), ddmm(rec.get("last_seen")),
-            a(6), (ddmm(c["as_admission"]) if c.get("as_admission") else (a(11) or I_current_doa(sy.get("one_liner"), rec.get("first_seen")) or "")), a(10), a(8), sy.get("one_liner", ""), " ; ".join(i.get("dx", "") for i in issues),
+            feed_age(c, a(6)), (ddmm(c["as_admission"]) if c.get("as_admission") else (a(11) or I_current_doa(sy.get("one_liner"), rec.get("first_seen")) or "")), a(10), a(8), sy.get("one_liner", ""), " ; ".join(i.get("dx", "") for i in issues),
             " ; ".join(sy.get("id_plan") or []), vit[0] if vit else "", " ; ".join(vit[1:]), sy.get("micro_recap", ""),
             " ; ".join(sy.get("pendings") or []), " ; ".join(sy.get("conflicts") or []), amsloc,
             " ; ".join(sy.get("im_detail") or []), " ; ".join(sy.get("steroids") or []), " ; ".join(sy.get("devices") or []),

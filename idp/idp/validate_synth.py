@@ -2,7 +2,8 @@
 """Validate synth.py against the grammars. Errors block the build; warnings print.
 
 Usage: validate_synth.py <synth.py> <census.json> <today ISO> [<yesterday's state.json>]   (exit 1 on any error)
-With the state file it warns when not_applied or conflicts are carried verbatim from yesterday (OVERLAY_6 4f):
+A one_liner age prefix that differs from the AS list age (census age_source 'AS list ...') prints 'WARN [note] age: ...';
+run.py build turns those lines into run items (out/run_items_build.txt). With the state file it warns when not_applied or conflicts are carried verbatim from yesterday (OVERLAY_6 4f):
 keep them only when a source restated them today.
 """
 import sys, os, re, json, importlib.util, datetime as dt
@@ -50,6 +51,22 @@ def check_forbidden(text, where, errors):
         before = text[max(0, m.start() - 45):m.start()]
         if not OWNER.search(before):
             errors.append("%s: unattributed '%s' in: %s" % (where, m.group(0), text))
+
+
+def age_items(S, cens):
+    """Chris, 30.11.2026: the age is the AS list's (census age, age_source 'AS list ...'). A one_liner whose age
+    prefix differs from it is a run item (never an error): the synthesis author corrects the prefix."""
+    from match import one_liner_age
+    out = []
+    for pid, e in (S or {}).items():
+        c = cens.get(pid) or {}
+        if not isinstance(e, dict) or not str(c.get("age_source") or "").startswith("AS list") or c.get("age") in (None, ""):
+            continue
+        ol_age = one_liner_age(e.get("one_liner") if isinstance(e.get("one_liner"), str) else "")
+        if ol_age is not None and ol_age != int(c["age"]):
+            out.append("[note] age: %s (%s, %s): one_liner says %d, the AS list says %s (%s); correct the one_liner age prefix"
+                       % (c.get("name") or e.get("name") or pid, c.get("room") or "?", pid, ol_age, c["age"], c["age_source"]))
+    return out
 
 
 # The one-liner's shape (14.11.2026): the AMS Register app lays it out as WHO / NOW / BEFORE / IM, reading these
@@ -223,6 +240,7 @@ def validate(mod, census, today):
         size = sum(len(s) for s in [ol] + e["updates"] + [i.get("dx", "") for i in e["issues"] if isinstance(i, dict)] +
                    [ab for _, ab in all_abx] + e["micro"] + e["vitals"] + e["pendings"])
         if size > 1400: warns.append("%s: rendered block about %d chars, written in prose? rewrite tighter" % (w, size))
+    warns += age_items(S, cens)   # 30.11.2026: run items (build writes them to out/run_items_build.txt)
     import idp9; idp9.validate_extra(S, cens, today, errors, warns, windows)  # OVERLAY_9 AD3-AD5
     # 28.09.2026 extensions: conflicts, not_applied, im_detail (UC), SIGNED_OFF.
     for pid, e in S.items():
