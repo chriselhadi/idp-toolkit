@@ -75,7 +75,7 @@ def age_items(S, cens):
 #   2. "prior adm <mm/yyyy>[ + <mm/yyyy>] <what for>"   only when there are earlier stays
 #   3. "adm <dd/mm> <how / where> w/ <presentation>"   this admission ("adm ?" when the date is unknown)
 #   4. "IM: <internal medicine picture>"              always last
-ONE_AGE = re.compile(r"^\d{1,3}\s*(?:y|yo|yrs?|m|mo|w|wk|d)?\s*[MF?]\b", re.I)
+ONE_AGE = re.compile(r"^\d{1,3}\s*(?:y|yo|yrs?|m|mo|w|wk|d)?\s*(?:[MF]\b|\?(?=[\s,;.)]|$))", re.I)
 ONE_ADM = re.compile(r"^(?:re)?adm(?:itted)?\b", re.I)
 ONE_PRIOR = re.compile(r"^prior\b", re.I)
 ONE_EARLIER = re.compile(r"\b(?:prior|previous|prev)\s+(?:adm|admission|stay)", re.I)   # words only: dates are not stays

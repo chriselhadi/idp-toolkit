@@ -169,7 +169,7 @@ def age_int(v):
     return n if 1 <= n < 120 else None
 
 
-_OL_AGE_RE = re.compile(r"^\W*(\d{1,3})\s*-?\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b|[MF]\b)", re.I)
+_OL_AGE_RE = re.compile(r"^\W*(\d{1,3})\s*-?\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b|[MF]\b|\?(?=[\s,;.)]|$))", re.I)
 
 
 def one_liner_age(one_liner):
