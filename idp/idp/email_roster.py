@@ -15,7 +15,7 @@ import sys, re, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import name_sim
 
-ROOM = r"(?:\d{3}[A-Z]?|SCT\d*|NICU\d*[A-Z]?|PICU\d*[A-Z]?|ICU\d+[BD]?|CSU\d*[A-Z]?|CCU\d*[A-Z]?|BMT\d*[A-Z]?|(?i:ER(?: IN(?: ICU)?)?)|\?)"
+ROOM = r"(?:\d{3}[A-Z]?|SCT\s?\d*|NICU\s?\d*[A-Z]?|PICU\s?\d*[A-Z]?|ICU\s?\d+[BD]?|CSU\s?\d*[A-Z]?|CCU\s?\d*[A-Z]?|BMT\s?\d*[A-Z]?|(?i:ER(?: IN(?: ICU)?)?)|\?)"
 LINE = re.compile(r"^(" + ROOM + r")\s+([A-Z][A-Za-z0-9'\-]+(?:\s+[A-Za-z][A-Za-z'\-]+){1,5}?)"
                   r"((?:\s*\((?i:new|UC|re-cs)\))*)\s*([A-Z]{2,3}|\?)?$")
 NOTE = re.compile(r"^([A-Z][a-z'\-]+(?:\s+[A-Z][A-Za-z'\-]+){1,3})\s+(?:was\s+)?(?:[Aa]dmitted|[Cc]onsult|[Ss]een|[Pp]resent|[Ii]s an?|\d{1,3}[- ]year)")
@@ -33,6 +33,7 @@ def parse_line(s):
     if not m:
         return None
     room = "ER" if re.match(r"(?i)er\b", m.group(1)) else m.group(1)
+    room = re.sub(r"^(ICU|NICU|PICU|CSU|CCU|SCT|BMT)\s+(\d)", r"\1\2", room)
     return {"room": room, "name": m.group(2).strip(), "tags": [("UC" if t.lower() == "uc" else t.lower() if t.lower() in ("new", "re-cs") else t)
                  for t in re.findall(r"\(([^)]+)\)", m.group(3) or "")],
             "init": m.group(4) or ""}
