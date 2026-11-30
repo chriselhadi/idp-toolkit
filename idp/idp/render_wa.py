@@ -215,8 +215,10 @@ def block(c, e, today, dropped):
     if e["pendings"]:
         L.append("Pending: " + "; ".join(pend_short(p) for p in e["pendings"]))
     L.append(idp9.plan_line(e))  # OVERLAY_9 AD3
-    for d, why in (e.get("not_applied") or {}).items():
-        L.append("!! ID rec not applied, %s: %s" % (d, why))
+    # Under our care (UC) the recs are ours to apply: no "rec not applied" line (Chris, 30.11.2026).
+    if not any(t.startswith("uc") for t in c.get("tags", [])):
+        for d, why in (e.get("not_applied") or {}).items():
+            L.append("!! ID rec not applied, %s: %s" % (d, why))
     for x in e.get("conflicts") or []:
         L.append("!! Conflict: " + x)
     for v in e["vitals"][1:] + e["micro"]:

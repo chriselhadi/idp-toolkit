@@ -45,7 +45,8 @@ ALPHA = entry(
 ENTRIES = [
     ((D1, D2), ALPHA),
     ((D1, D2), entry("Bravo Tester Two", "55F, DM2; adm 27/08 via ER; IM: none active.",
-                     issues=[("HAP (29/08) | improving | ICU plan 04/09: stop D7", ["Piptazo IV q6h 29/08-"])])),
+                     issues=[("HAP (29/08) | improving | ICU plan 04/09: stop D7", ["Piptazo IV q6h 29/08-"])],
+                     not_applied={"Piptazo": "ID asked to stop D7 04/09, still on the drug list 06/09"})),
     ((D1, D2), entry("Charlie Tester Three", "80, no ward row (roster and AS list only); adm 28/08, 4th fl; IM: none documented.",
                      issues=[("Infection undetermined (undated) | - | on Erta per AS list, no ward detail", ["Erta OD ~29/08-"])])),
     # FOXTROT TESTER SIX: AS list standing therapy, not on the roster -> signed-off block (SIGNED_OFF only)
