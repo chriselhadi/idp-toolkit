@@ -114,6 +114,11 @@ def parse_micro(text, ref):
         rec["date"] = iso(d)
     rec["specimen"] = toks[1] if len(toks) > 1 else ""
     rec["result"] = toks[2] if len(toks) > 2 else ""
+    # A genus initial is not a specimen: "30/11 C. diff Ag + toxin pos" -> "C. diff" | "Ag + toxin pos" (as in the app).
+    if re.match(r"^[A-Z]\.$", rec["specimen"]) and rec["result"]:
+        head, _, rest = rec["result"].partition(" ")
+        rec["specimen"] = rec["specimen"] + " " + head
+        rec["result"] = rest.lstrip()
     for status, rx in MICRO_STATUS:
         if rx.search(rec["result"]):
             rec["status"] = status
