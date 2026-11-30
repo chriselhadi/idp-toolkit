@@ -69,6 +69,65 @@ def age_items(S, cens):
     return out
 
 
+# The one-liner's shape (14.11.2026): the AMS Register app lays it out as WHO / NOW / BEFORE / IM, reading these
+# segments. Preferred layout, checked as WARN only (never an error): segments separated by " ; ", in this order:
+#   1. "<age><sex>, <background>, <background>"   e.g. "71M, DM2, CKD 3b, recurrent ESBL UTI"   (sex ? if unknown)
+#   2. "prior adm <mm/yyyy>[ + <mm/yyyy>] <what for>"   only when there are earlier stays
+#   3. "adm <dd/mm> <how / where> w/ <presentation>"   this admission ("adm ?" when the date is unknown)
+#   4. "IM: <internal medicine picture>"              always last
+ONE_AGE = re.compile(r"^\d{1,3}\s*(?:y|yo|yrs?|m|mo|w|wk|d)?\s*[MF?]\b", re.I)
+ONE_ADM = re.compile(r"^(?:re)?adm(?:itted)?\b", re.I)
+ONE_PRIOR = re.compile(r"^prior\b", re.I)
+ONE_EARLIER = re.compile(r"\b(?:prior|previous|prev)\s+(?:adm|admission|stay)", re.I)   # words only: dates are not stays
+ONE_IM = re.compile(r"(?<![A-Za-z0-9])IM:")
+
+
+def one_liner_segments(ol):
+    out, depth, cur = [], 0, ""
+    for ch in ol:
+        depth = depth + 1 if ch == "(" else max(0, depth - 1) if ch == ")" else depth
+        if ch == ";" and depth <= 0:
+            out.append(cur.strip()); cur = ""; continue
+        cur += ch
+    out.append(cur.strip())
+    return [x for x in out if x]
+
+
+def one_liner_split_im(ol):
+    """(before, im): split once at the first 'IM:' outside brackets; im is None when there is none."""
+    depth = 0
+    for i, ch in enumerate(ol):
+        depth = depth + 1 if ch == "(" else max(0, depth - 1) if ch == ")" else depth
+        if depth <= 0 and ONE_IM.match(ol, i):
+            return ol[:i].rstrip(" ;,."), ol[i:]
+    return ol, None
+
+
+def one_liner_shape(ol, w, errors, warns):
+    """WARN only, never an error (30.11.2026): the spec's 'comorbidities ; Presentation ; IM: Story' must keep passing.
+    One WARN per patient at most, naming every point. Everything from the first 'IM:' on is the IM part, so
+    'IM: a; b' and ', IM:' are fine."""
+    before, im = one_liner_split_im(ol)
+    if im is None:
+        warns.append("%s: one_liner shape: no 'IM:' outside brackets: %s" % (w, ol))
+        return
+    segs = one_liner_segments(before)
+    head, rest = (segs[0] if segs else ""), segs[1:]
+    pts = []
+    if not ONE_AGE.match(head):
+        pts.append("start with age and sex, e.g. '71M, DM2, CKD 3b' (sex ? if unknown)")
+    adm = [x for x in rest if ONE_ADM.match(x)]
+    if len(adm) != 1:
+        pts.append("one segment 'adm <dd/mm> <how / where> w/ <presentation>' ('adm ?' if unknown)")
+    if any(ONE_EARLIER.search(x) for x in [head] + adm):
+        pts.append("earlier stays in their own segment 'prior adm <mm/yyyy> <what for>'")
+    odd = [x for x in rest if not (ONE_ADM.match(x) or ONE_PRIOR.match(x))]
+    if odd:
+        pts.append("segment neither 'prior adm ...' nor 'adm ...': " + " | ".join(odd))
+    if pts:
+        warns.append("%s: one_liner shape (advisory): %s: %s" % (w, "; ".join(pts), ol))
+
+
 def validate(mod, census, today):
     errors, warns = [], []
     S = getattr(mod, "SYNTH", None)
@@ -100,6 +159,7 @@ def validate(mod, census, today):
         else:
             check_forbidden(ol, w + " one_liner", errors)
             if len(ol) > 400: warns.append("%s: one_liner %d chars, long" % (w, len(ol)))
+            one_liner_shape(ol, w, errors, warns)
             # three-way date separation (02.11.2026): an issue dated before this admission's DOA is an earlier
             # stay; it belongs in the one_liner / log_id (register: last hospitalization, Abx history), not in issues
             doa = (cens[pid].get("as_admission") or "") and "%s/%s" % (cens[pid]["as_admission"][8:10], cens[pid]["as_admission"][5:7])

@@ -211,8 +211,14 @@ def stale_cultures(e, today, said=()):
     return stale(e, today, said)[0]
 
 
-def clinical_flags(e):
-    L = ["!! ID rec not applied, %s: %s" % (clean(d), clean(why)) for d, why in (e.get("not_applied") or {}).items()]
+def under_our_care(c):
+    """UC tag on the census row: the recs are ours to apply, so no "rec not applied" line (Chris, 30.11.2026)."""
+    return any(str(t).lower().startswith("uc") for t in (c or {}).get("tags") or [])
+
+
+def clinical_flags(e, c=None):
+    na = {} if under_our_care(c) else (e.get("not_applied") or {})
+    L = ["!! ID rec not applied, %s: %s" % (clean(d), clean(why)) for d, why in na.items()]
     L += ["!! Conflict: " + clean(x) for x in e.get("conflicts") or []]
     return L
 
@@ -238,7 +244,7 @@ def culture_flags(c, e, today, mine, overflow=None):
 
 def flags(c, e, today, mine, overflow=None):
     """Every "!!" line of one card, in order: not applied, conflicts, cultures, tests."""
-    return clinical_flags(e) + culture_flags(c, e, today, mine, overflow)
+    return clinical_flags(e, c) + culture_flags(c, e, today, mine, overflow)
 
 
 def card_set(patients, synth_of, today, missing_path):

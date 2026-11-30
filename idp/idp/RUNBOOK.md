@@ -207,6 +207,22 @@ section wins.
 
 Then the IDP State parts (6 or so emails, `IDP-State` label only), then the run note.
 
+## The one-liner's shape (Chris, 14.11.2026)
+
+The AMS Register app lays each round card's one-liner out as WHO / NOW / BEFORE / IM. The preferred layout is four
+segments separated by " ; ", in this order; `validate_synth.py` checks it as a WARNING only, never an error:
+
+1. `<age><sex>, <background>, <background>` (sex `?` when unknown), e.g. `65F, DM2, CKD 3`
+2. `prior adm <mm/yyyy>[ + <mm/yyyy>] <what for>`, only when there are earlier stays
+3. `adm <dd/mm> <how / where> w/ <presentation>` for this admission (`adm ?` when the date is unknown)
+4. `IM: <internal medicine picture>`, always last
+
+Invented example: `65F, DM2, CKD 3 ; prior adm 01/2020 cellulitis ; adm 01/01 via ER w/ fever, dysuria ;
+IM: AKI on IV fluids`.
+Everything from the first "IM:" on is the IM part, so "IM: a; b" and ", IM:" are fine. A one-liner in the spec's
+grammar (`comorbidities ; Presentation ; IM: Story`) still passes with 0 errors. Each patient gets at most one
+"one_liner shape (advisory)" WARNING naming every point; it never blocks the run or the send. The recap text is unchanged.
+
 ## Verification policy
 
 Measured on 08.09.2026 and again 14.09.2026: prose and HTML transcription byte-exact at

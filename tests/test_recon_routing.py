@@ -328,7 +328,8 @@ for f in ("whatsapp.txt", "wa_handout.txt"):
     ok("card_structured_line_" + f, "\n!! Culture not on file: BCx 1 set 05/09 (reported in the ICU Handoff, reported positive)" in b2, b2)
     ok("card_free_form_line_" + f, "\n!! Culture not on file: UCx collected 04/09, reported negative in the Floors Handoff" in c3
        and "no row in" not in c3, c3)
-    ok("card_clinical_lines_" + f, "\n!! ID rec not applied, Vanco: " in a1 and "\n!! Conflict: Mero start: ward doc 03/09, AMS sheet 02/09" in a1, a1)
+    ok("card_clinical_lines_" + f, "\n!! ID rec not applied, Piptazo: " in b2 and "\n!! Conflict: Mero start: ward doc 03/09, AMS sheet 02/09" in a1, b2 + a1)
+    ok("card_uc_no_rec_not_applied_" + f, "!! ID rec not applied" not in a1, a1)   # Alpha is UC (30.11.2026)
     ok("card_not_updated_line_" + f, "!! Culture not updated, no record after 5 d: Wound swab (02/09, d5)" in open(p).read())
 ok("same_lines_both_cards", [l for l in open(os.path.join(O, "whatsapp.txt")).read().splitlines() if l.startswith("!!")]
    == [l for l in open(os.path.join(O, "wa_handout.txt")).read().splitlines() if l.startswith("!!")])

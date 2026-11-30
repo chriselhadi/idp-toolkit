@@ -69,7 +69,7 @@ def parse_abx(line, ref, issue=None):
         days = 0
         if s_date:
             end = e_date or ref
-            days = max(0, (end - s_date).days + 1)
+            days = max(0, (end - s_date).days)  # end minus start: started today = 0, one dose = 0
         rec["segments"].append({"start": iso(s_date), "start_approx": s_approx, "end": iso(e_date),
                                 "end_approx": e_approx, "open": is_open, "single": bool(single) or (not dash and not b),
                                 "days": days})
@@ -114,6 +114,12 @@ def parse_micro(text, ref):
         rec["date"] = iso(d)
     rec["specimen"] = toks[1] if len(toks) > 1 else ""
     rec["result"] = toks[2] if len(toks) > 2 else ""
+    # A genus initial is not a specimen: "30/11 C. diff Ag + toxin pos" -> "C. diff" | "Ag + toxin pos" (as in the app).
+    # A status word after the initial stays the result: "21/11 C. pending" is pending, not specimen "C. pending".
+    head, rest = (rec["result"].split(None, 1) + [""])[:2] if rec["result"] else ("", "")
+    if re.match(r"^[A-Z]\.$", rec["specimen"]) and head and not any(rx.search(head) for _, rx in MICRO_STATUS):
+        rec["specimen"] = rec["specimen"] + " " + head
+        rec["result"] = rest.strip()
     for status, rx in MICRO_STATUS:
         if rx.search(rec["result"]):
             rec["status"] = status

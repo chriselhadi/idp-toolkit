@@ -73,9 +73,9 @@ def days(segs, today):
                 return None
             if a > today:
                 a = iso_from_ddmm(m.group(1), y - 1)
-            total += (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days + 1
+            total += (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days  # today - start (started today = D0), as the app counts
         elif seg.strip().startswith("x1 "):
-            total += 1
+            total += 0  # a single dose adds no day
         else:
             return None
     return total
@@ -220,7 +220,8 @@ def block(c, e, today, dropped, flag_lines=None):
     if e["pendings"]:
         L.append("Pending: " + "; ".join(pend_short(p) for p in e["pendings"]))
     L.append(idp9.plan_line(e))  # OVERLAY_9 AD3
-    L += cards.clinical_flags(e) if flag_lines is None else flag_lines  # 29.11.2026: not applied, conflicts, cultures
+    # Under our care (UC) the recs are ours to apply: cards.py leaves out the "rec not applied" line (Chris, 30.11.2026).
+    L += cards.clinical_flags(e, c) if flag_lines is None else flag_lines  # 29.11.2026: not applied, conflicts, cultures
     for v in e["vitals"][1:] + e["micro"]:
         dropped.append("%s %s: [handout only] %s" % (c["room"], c["name"], v))
     return L

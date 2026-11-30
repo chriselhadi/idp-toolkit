@@ -506,7 +506,7 @@ def main():
             for c in sy.get("conflicts") or []:
                 add("conflict", nm, "%s: conflict: %s" % (nm, c),
                     route=None if "!! Conflict: " + cards.clean(c) in fl else "need")
-            for d, why in (sy.get("not_applied") or {}).items():
+            for d, why in ({} if cards.under_our_care(p) else sy.get("not_applied") or {}).items():  # UC: ours to apply
                 add("not_applied", nm, "%s: plan not applied: %s, %s" % (nm, d, why),
                     route=None if any(f.startswith("!! ID rec not applied, %s:" % cards.clean(d)) for f in fl) else "need")
     mc = load(a.missing)
