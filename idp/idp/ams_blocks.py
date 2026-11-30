@@ -53,9 +53,15 @@ def ddmmyy(iso):
 
 
 def prefill(b, cp):
-    """Fill empty first-row cells the AS list already knows (age, CrCl, admission date). Never overwrites."""
+    """Fill empty first-row cells the AS list already knows (age, CrCl, admission date). Never overwrites, except the
+    Age: the AS list age (matched by MRN when known) wins over the workbook (Chris, 30.11.2026)."""
     r0 = b.cells[0]
-    for col, val in ((A.C_AGE, cp.get("as_age")), (11, cp.get("as_crcl")),
+    as_age = cp.get("age") if str(cp.get("age_source") or "").startswith("AS list") else None
+    if as_age not in (None, "") and r0[A.C_AGE - 1].strip() and r0[A.C_AGE - 1].strip() != str(as_age):
+        was = r0[A.C_AGE - 1].strip()
+        b.set(0, A.C_AGE, str(as_age))
+        b.log.append("Age from the AS list (was %s)" % was)
+    for col, val in ((A.C_AGE, as_age if as_age not in (None, "") else cp.get("as_age")), (11, cp.get("as_crcl")),
                      (A.C_ADM, ddmmyy(cp.get("as_admission")) if cp.get("as_admission") else "")):
         if val and not r0[col - 1].strip():
             b.set(0, col, str(val))

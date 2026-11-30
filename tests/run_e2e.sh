@@ -362,4 +362,7 @@ python3 "$T/tests/test_recon_routing.py" "$I" "$W/recon_routing" "$W/stages/stag
 # ---------------- Run speedups (29.11.2026): ward rows link to their patient; coalesced Sheets ops, chkw-range ----------------
 python3 "$T/tests/test_speedups.py" "$I" "$W/speedups" || fail speedups "tests/test_speedups.py failed"
 
+# ---------------- Age from the AS list (30.11.2026): by MRN, the source recorded, one_liner prefix run item ----------------
+python3 "$T/tests/test_age.py" "$I" "$W/age" "$D1" "$D2" || fail age "tests/test_age.py failed"
+
 echo "E2E OK: $W"

@@ -141,15 +141,68 @@ def text_age(text):
     return None
 
 
-def patient_age(rec):
-    """Age of a census or state record: today's AS list, else the stored one-liner."""
-    a = (rec or {}).get("as_age")
+def age_int(v):
+    """An AS list age cell ('72', '72 Y', 72) as an int in years, else None (an age in days, weeks or months,
+    '15 D', '3 mo', is not a year count: the age then stays as given)."""
     try:
-        if a not in (None, "", "?"):
-            return int(str(a).strip().split()[0])
+        if re.search(r"\d\s*(d|w|mo|days?|weeks?|wks?|months?)\b", str(v or ""), re.I):
+            return None
+        if v not in (None, "", "?"):
+            n = int(re.sub(r"\D.*$", "", str(v).strip()) or "x")
+            return n if 0 <= n < 120 else None
     except ValueError:
         pass
+    return None
+
+
+_OL_AGE_RE = re.compile(r"^\W*(\d{1,3})\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b|year[- ]old\b|[MF]\b)", re.I)
+
+
+def one_liner_age(one_liner):
+    """The age prefix of a one_liner ('72M, ...', '72 yo F ...'), else None. Only the prefix counts."""
+    m = _OL_AGE_RE.match(one_liner or "")
+    return int(m.group(1)) if m and 0 < int(m.group(1)) < 120 else None
+
+
+def patient_age(rec):
+    """Age of a census or state record: today's AS list, else the stored one-liner."""
+    a = age_int((rec or {}).get("as_age"))
+    if a is not None:
+        return a
     return text_age(((rec or {}).get("synth") or {}).get("one_liner", ""))
+
+
+def age_from_as(census, reg, as_list):
+    """Chris, 30.11.2026: a patient's age always comes from the pharmacy AS list, matched by MRN whenever the MRN is
+    known, else by the name match the AS pass made; it wins over the ward handout, the AMS workbook, the service list
+    and the synthesis. Sets rec['age'] and rec['age_source'] ('AS list (MRN)', 'AS list (name)', 'one-liner', '')
+    on every census record; with no AS age the age stays as given (the stored one-liner). Returns the counts."""
+    by_mrn = {}
+    for p in ((as_list or {}).get("patients") or []):
+        m = str(p.get("mrn") or "").strip()
+        if m and age_int(p.get("age")) is not None:
+            by_mrn.setdefault(m, p)
+    n = {"AS list (MRN)": 0, "AS list (name)": 0, "one-liner": 0, "": 0, "replaced": 0, "dropped": 0}
+    for pid, rec in census.items():
+        st = reg.p.get(pid) or {}
+        mrn = str(rec.get("mrn") or st.get("mrn") or "").strip()
+        row = by_mrn.get(mrn) if mrn else None
+        if row is not None:
+            a = age_int(row.get("age"))
+            if age_int(rec.get("as_age")) not in (None, a):
+                n["replaced"] += 1
+            rec["as_age"], src = row.get("age"), "AS list (MRN)"
+        elif age_int(rec.get("as_age")) is not None and not (mrn and rec.get("as_age_mrn") and str(rec["as_age_mrn"]) != mrn):
+            a, src = age_int(rec.get("as_age")), "AS list (name)"
+        else:
+            if rec.get("as_age") not in (None, ""):
+                n["dropped"] += 1
+            rec["as_age"] = None   # an AS row under another MRN is another patient's age
+            a = text_age((st.get("synth") or {}).get("one_liner", ""))
+            src = "one-liner" if a is not None else ""
+        rec["age"], rec["age_source"] = a, src
+        n[src] += 1
+    return n
 
 
 def row_name(name):
@@ -546,7 +599,7 @@ def main():
                 rec = census[pid]
                 if rec["room"] in (None, "?") or PRIORITY["as"] < PRIORITY[rec["room_source"]]:
                     rec["room"], rec["group"], rec["room_source"] = p["room"], p.get("group"), "as"
-                rec["as_age"] = p.get("age"); rec["as_admission"] = p.get("admission_date")
+                rec["as_age"] = p.get("age"); rec["as_admission"] = p.get("admission_date"); rec["as_age_mrn"] = p.get("mrn")
         flags.append("AS list %s not received by 08:00: rooms from the last list (%s), no delta today"
                      % (dt.date.fromisoformat(today).strftime("%d.%m.%Y"), (as_yday or {}).get("list_date") or "none"))
     elif as_today:
@@ -594,8 +647,15 @@ def main():
                 rec["reentered"] = reentered[pid]
             rec["as_orders"] = p["orders"]; rec["as_standing"] = p["standing_drugs"]; rec["as_once_only"] = p.get("once_only", False)
             rec["as_age"] = p.get("age"); rec["as_admission"] = p.get("admission_date"); rec["as_crcl"] = p.get("crcl")
+            rec["as_age_mrn"] = p.get("mrn")
     else:
         flags.append("no AS list parsed today: rooms from roster > ward doc > prior state")
+    # Age (Chris, 30.11.2026): from the AS list by MRN, else the AS name match, else as given; the source is recorded.
+    _ages = age_from_as(census, reg, as_yday if a.as_missing else as_today)
+    if _ages["replaced"]:
+        flags.append("age: %d census age(s) set from the AS list row with the patient's MRN (the name match had another row)" % _ages["replaced"])
+    if _ages["dropped"]:
+        flags.append("age: %d AS list age(s) dropped: the AS row matched by name carries another MRN" % _ages["dropped"])
 
     # 2b. Handoff rows marked Cs ID / UC ID (Chris, 28.09.2026): a new name enters as a new
     # consult; a name that came off the ID list is listed once in cs_id_offlist.
@@ -660,6 +720,12 @@ def main():
     for pid, rec in census.items():
         rows = ward_lookup(wards, rec["name"], age=patient_age(rec) or patient_age(reg.p.get(rec["pid"])))
         rec["ward_rows"] = rows
+        if not rows and str(rec.get("age_source") or "").startswith("AS list"):
+            # 30.11.2026: the AS age kept a similar name handoff row apart; say so, the handoff age may be the wrong one
+            for x in ward_lookup(wards, rec["name"])[:1]:
+                flags.append("age: %s %s: a %s handoff row with a similar name states age %s, the AS list says %s: kept apart "
+                             "(not linked); if it is this patient, the handoff age is wrong (the AS list wins)"
+                             % (rec["pid"], rec["name"], x.get("doc") or "ward", text_age(x.get("text")), rec["age"]))
         if rows[:1] and rows[0].get("uc_id") and "uc" not in rec["tags"]:
             rec["tags"].append("uc")
         if any(t.startswith("uc") for t in rec["tags"]) and "uc" not in rec["tags"]:
@@ -826,6 +892,8 @@ def main():
         L.append(hdr)
         if r.get("as_age"):
             L.append("AS: age %s, admitted %s, CrCl %s" % (r.get("as_age"), ddmm(r.get("as_admission")), (r.get("as_crcl") or "?")[:12]))
+        if r.get("age_source", "").startswith("AS list"):
+            L.append("AGE: %s (%s; the one_liner age prefix says this, whatever a handoff or the AMS sheet says)" % (r["age"], r["age_source"]))
         for row in r["ward_rows"][:2]:
             L.append("--- ward doc %s | room %s | DOA %s | UC %s | consults %s" % (row.get("doc"), row.get("room"), row.get("doa") or "?", row.get("uc") or "?", ", ".join(row.get("consults", [])) or "-"))
             for cell in ("HDR", "ACTIVE", "ABX", "MEDS", "PENDINGS", "SYNTHESIS", "OTHER"):
