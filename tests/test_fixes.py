@@ -336,4 +336,12 @@ ok("feed_nd_change_logged", r.returncode == 0 and "1 change-log row(s)" in r.std
 apply_ops(fnow, ops3)
 r = subprocess.run(fchk, capture_output=True, text=True)
 ok("feed_nd_feedcheck_after_fix", r.returncode == 0 and "FEED MATCH" in r.stdout, r.stdout)
+
+# parse_micro, a genus initial (30.11.2026): it stays with its name, but a status word stays the result
+import datetime as _dt
+from datamodel import parse_micro as _pm
+_r = _dt.date(2026, 11, 30)
+_a, _b = _pm("30/11 C. diff Ag + toxin pos", _r), _pm("21/11 C. pending", _r)
+ok("micro_genus_initial", (_a["specimen"], _a["result"]) == ("C. diff", "Ag + toxin pos"), repr(_a))
+ok("micro_initial_then_status", _b["status"] == "pending" and _b["specimen"] == "C.", repr(_b))
 print("FEED NONE DOCUMENTED TESTS OK")

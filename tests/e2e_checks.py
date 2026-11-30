@@ -88,6 +88,8 @@ def synth_extras():
     for frag in ["Micro: ", "\nIM: ", "!! Conflict: ", "!! ID rec not applied, ", "\nID Plan: ", "*Not on the ID list"] + \
                 ["%s %s: %s" % (o["room"], o["name"], mod.SIGNED_OFF[o["pid"]]) for o in off]:
         assert frag in wa, "whatsapp.txt lacks %r" % frag
+    # Alpha is under our care (UC): its rec not applied stays in state but is not raised in the recap.
+    assert "!! ID rec not applied, Vanco" not in wa, "a UC patient's rec not applied is in whatsapp.txt"
 
 
 def spelling_variant_no_new_pid(d1_state):
