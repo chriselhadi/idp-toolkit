@@ -24,6 +24,9 @@ assert not check("65? ; adm 01/01 via ER w/ fever ; IM: AKI.")
 assert len(check("65x, DM2 ; adm 01/01 via ER w/ fever ; IM: AKI.")) == 1
 from match import one_liner_age
 assert one_liner_age("65?, DM2 ; adm 01/01 via ER w/ fever ; IM: AKI.") == 65
+assert one_liner_age("72M, HTN") == 72 and one_liner_age("80 yo F") == 80 and one_liner_age("HTN, son 45M") is None
+assert not check("65?; adm 01/01 via ER ; IM: x")
+assert [one_liner_age("65?" + c) for c in ";.)"] == [65, 65, 65]
 assert one_liner_age("65? DM2") == 65 and one_liner_age("65 ?") == 65 and one_liner_age("65?x") is None
 # IM with a semicolon inside, or joined with a comma: no warning
 assert not check("65F, DM2 ; adm 01/01 via ER w/ fever ; IM: AKI; low K")
