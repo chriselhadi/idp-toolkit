@@ -28,6 +28,10 @@ assert one_liner_age("72M, HTN") == 72 and one_liner_age("80 yo F") == 80 and on
 assert not check("65?; adm 01/01 via ER ; IM: x")
 assert [one_liner_age("65?" + c) for c in ";.)"] == [65, 65, 65]
 assert one_liner_age("65? DM2") == 65 and one_liner_age("65 ?") == 65 and one_liner_age("65?x") is None
+# the AMS skeleton row reads the age the same way
+import datetime, ams_rows
+sk = lambda o: ams_rows.skeleton({"synth": {"one_liner": o}, "first_seen": "2026-12-01"}, "F", datetime.date(2026, 12, 2)).cells[0][ams_rows.C_AGE - 1]
+assert [sk("65?, DM2 ; adm 01/01 ; IM: x"), sk("80 yo F, CKD"), sk("72M, HTN"), sk("DM2 ; adm 01/01")] == ["65", "80", "72", ""]
 # IM with a semicolon inside, or joined with a comma: no warning
 assert not check("65F, DM2 ; adm 01/01 via ER w/ fever ; IM: AKI; low K")
 assert not check("65F, DM2 ; adm 01/01 via ER w/ fever, IM: AKI")

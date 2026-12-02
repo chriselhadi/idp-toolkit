@@ -24,6 +24,7 @@ never by email. Prints counts and the file path only.
 import sys, os, io, re, json, base64, datetime, colorsys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import current_doa, before_doa  # noqa: E402
+from match import one_liner_age  # noqa: E402
 
 COLS = 34  # A..AH
 C_PLAN, C_PDATE, C_FELLOW, C_NAME, C_MRN, C_AGE, C_ROOM = 3, 4, 2, 5, 6, 7, 8
@@ -533,7 +534,8 @@ def refresh(block, p, today, new_entry):
 def skeleton(p, fellow, today):
     sy = p.get("synth") or {}
     ol = sy.get("one_liner") or ""
-    age = (re.match(r"\s*(\d{1,3})\s*[MF]\b", ol) or [None, ""])[1]
+    age = one_liner_age(ol)
+    age = "" if age is None else str(age)
     fs = p.get("first_seen") or today.isoformat()
     adm = current_doa(ol, fs)  # never a prior stay or an 'adm MM/YYYY' in the PMH clause (02.11.2026)
     fsd = datetime.date.fromisoformat(fs)
