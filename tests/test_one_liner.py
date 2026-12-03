@@ -17,6 +17,21 @@ assert one_liner_segments("70M, a (b; c) ; adm 01/10 ; IM: x") == ["70M, a (b; c
 assert one_liner_split_im("70M (IM: no) ; adm 01/01 ; IM: a; b") == ("70M (IM: no) ; adm 01/01", "IM: a; b")
 # the preferred four segments: no warning
 assert not check("65F, DM2, CKD 3 ; prior adm 01/2020 cellulitis ; adm 01/01 via ER w/ fever ; IM: AKI on IV fluids")
+# unknown sex written '?' (before a comma, space, or the end of the head): no warning, age still read
+assert not check("65?, DM2 ; adm 01/01 via ER w/ fever ; IM: AKI.")
+assert not check("65? DM2 ; adm 01/01 via ER w/ fever ; IM: AKI.")
+assert not check("65? ; adm 01/01 via ER w/ fever ; IM: AKI.")
+assert len(check("65x, DM2 ; adm 01/01 via ER w/ fever ; IM: AKI.")) == 1
+from match import one_liner_age
+assert one_liner_age("65?, DM2 ; adm 01/01 via ER w/ fever ; IM: AKI.") == 65
+assert one_liner_age("72M, HTN") == 72 and one_liner_age("80 yo F") == 80 and one_liner_age("HTN, son 45M") is None
+assert not check("65?; adm 01/01 via ER ; IM: x")
+assert [one_liner_age("65?" + c) for c in ";.)"] == [65, 65, 65]
+assert one_liner_age("65? DM2") == 65 and one_liner_age("65 ?") == 65 and one_liner_age("65?x") is None
+# the AMS skeleton row reads the age the same way
+import datetime, ams_rows
+sk = lambda o: ams_rows.skeleton({"synth": {"one_liner": o}, "first_seen": "2026-12-01"}, "F", datetime.date(2026, 12, 2)).cells[0][ams_rows.C_AGE - 1]
+assert [sk("65?, DM2 ; adm 01/01 ; IM: x"), sk("80 yo F, CKD"), sk("72M, HTN"), sk("DM2 ; adm 01/01")] == ["65", "80", "72", ""]
 # IM with a semicolon inside, or joined with a comma: no warning
 assert not check("65F, DM2 ; adm 01/01 via ER w/ fever ; IM: AKI; low K")
 assert not check("65F, DM2 ; adm 01/01 via ER w/ fever, IM: AKI")
