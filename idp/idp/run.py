@@ -32,15 +32,21 @@ A failed gate prints "STAGE FAIL: <step>: <reason>" and exits 1; a finished stag
 
 prep (after the morning gather; inputs under in/):
   feed snapshot  in/feed_now -> in/feed_before (the feed as Gemini last had it, before any feed write today)
-  parse_wards    in/floors.json in/icu.json in/cardio.json in/neuro.json -> in/wards.json
+  parse_wards    in/floors.json in/icu.json in/cardio.json in/neuro.json in/peds.json -> in/wards.json, out/ward_stats.json
+                 (each optional: a missing file goes as MISSING; peds = the Pediatrics Handoff, rows doc "Pediatrics");
+                 one [note] run item per missing doc and per failed read (0 rows, or rows < a quarter of 20+ table
+                 lines); none when no doc file is in in/ and in/wards.json is used as it is. match's ward-row-fall
+                 reason leaves out missing docs and a failed Pediatrics read (not a failed adult doc); the 40%
+                 ceiling and the jump of 4 always apply
   parse_ams      in/ams_spill.json, in/ams2_spill.json -> in/ams.json (merged)
   edits          in/edits_dl/ -> in/edits.json (or {"edits": []})
   state_merge    in/state.json --find (report only)
   regjoin2       in/reg_Register.json + in/reg_History_*.json -> in/register.json (when the register was read)
-  match          in/state.json in/as_today.json in/wards.json in/ams.json, --roster in/roster.txt,
+  match          in/state.json in/as_today.json in/wards.json in/ams.json, --roster in/roster.txt, --ward-stats,
                  --last-delta-sent $(cat in/last_delta_sent.txt), --as-yday in/as_yday.json (if present),
                  --update-text in/email_today.txt in/service_list.json; --as-missing: yesterday's list for rooms only,
-                 no delta, the state records the missed day (rule C)
+                 no delta, the state records the missed day (rule C); out/peds_cs_id.json -> one [membership] run item per fresh
+                 Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt
   cultures       in/cultures.txt (--archive in/cx_archive.json) -> out/cultures.json, out/cultures_packets.txt
   base           idp10 base -> synth_base.py
@@ -327,10 +333,29 @@ def keep_restore(S, snap):
     return msgs
 
 
-def add_run_items(S, items):
-    """Run items prep raises (chain check): out/run_items_prep.txt, rewritten each prep; post hands them to recon --items."""
+def add_run_items(S, items, append=False):
+    """Run items prep raises (chain check, ward doc reads, Pediatrics Cs ID rows): out/run_items_prep.txt, rewritten by
+    the first call of each prep (the chain check) and appended to after; post hands them to recon --items."""
     p = S.p("out", "run_items_prep.txt")
-    open(p, "w", encoding="utf-8").write("".join(i + "\n" for i in items))
+    open(p, "a" if append else "w", encoding="utf-8").write("".join(i + "\n" for i in items))
+
+
+WARD_SLOTS = [("floors", "floors"), ("icu", "ICU"), ("cardio", "cardiology"), ("neuro", "neurology"), ("peds", "Pediatrics Handoff")]
+
+
+def ward_read_items(stats):
+    """[note] run items for the ward docs (05.12.2026): one per slot missing today, one per doc that looks like a
+    failed read (0 patient rows, or over 20 table lines with fewer rows than a quarter of them)."""
+    items = []
+    for slot, label in WARD_SLOTS:
+        st = stats.get(slot) if isinstance(stats.get(slot), dict) else {"status": "missing"}
+        if st.get("status") not in ("read", "failed"):
+            items.append("[note] Ward handoff not read today: the %s doc (in/%s.json missing); its patients have no ward row "
+                         "from it" % (label, slot))
+        elif st.get("status") == "failed" or not st.get("rows") or (st.get("table_lines", 0) > 20 and st["rows"] * 4 < st["table_lines"]):
+            items.append("[note] Ward handoff read looks failed: the %s doc (in/%s.json) gave %d patient row(s) from %d table "
+                         "line(s); re-read it" % (label, slot, st.get("rows", 0), st.get("table_lines", 0)))
+    return items
 
 
 # ------------------------------------------------------------------ prep
@@ -421,11 +446,17 @@ def prep_steps(a, S):
     shutil.rmtree(fb, ignore_errors=True)
     shutil.copytree(S.p("in", "feed_now"), fb)
     S.note("feed snapshot", "in/feed_now -> in/feed_before (%d tab files)" % len(os.listdir(fb)))
-    docs = [S.opt("in", f + ".json") for f in ("floors", "icu", "cardio", "neuro")]
+    docs = [S.opt("in", f + ".json") for f, _ in WARD_SLOTS]  # peds: 05.12.2026, optional like the others
+    wstats = None
     if all(d == "MISSING" for d in docs) and S.has("in", "wards.json"):
         S.note("parse_wards", "no ward doc in in/: in/wards.json used as it is")
     else:
-        S.run("parse_wards", [T("parse_wards.py")] + docs + [S.p("in", "wards.json"), "--probe"])
+        wstats = S.p("out", "ward_stats.json")
+        S.run("parse_wards", [T("parse_wards.py")] + docs + [S.p("in", "wards.json"), "--probe", "--stats=" + wstats])
+        wi = ward_read_items(jload(wstats, {}))
+        add_run_items(S, wi, append=True)
+        if wi:
+            S.note("ward reads", "%d [note] run item(s) in out/run_items_prep.txt (missing or failed ward doc reads)" % len(wi))
     if S.has("in", "ams_spill.json"):
         S.run("parse_ams", [T("parse_ams.py"), S.p("in", "ams_spill.json"), S.p("in", "ams.json"), "--probe", "--date=" + D])
         if S.has("in", "ams2_spill.json"):
@@ -470,6 +501,8 @@ def prep_steps(a, S):
         argv += ["--update-text"] + upd
     if a.allow_orphans:
         argv += ["--allow-orphans"]
+    if wstats:
+        argv += ["--ward-stats", wstats]
     if S.has("in", "orphans_ok.txt"):
         argv += ["--orphans-confirmed", S.p("in", "orphans_ok.txt")]
     S.n += 1
@@ -482,6 +515,11 @@ def prep_steps(a, S):
     if r.returncode != 0 or not first:
         S.fail("match", "exit %d: %s" % (r.returncode, ((r.stderr or r.stdout).strip().splitlines() or ["no output"])[-1][:300]))
     S.note("match", first[:300])
+    pc = jload(S.p("out", "peds_cs_id.json"), []) if S.has("out", "peds_cs_id.json") else []
+    if pc:
+        add_run_items(S, ["[membership] Pediatrics Handoff row for %s tagged %s, not on the service: followed by us?"
+                          % (x.get("name") or "?", x.get("tag") or "Cs ID") for x in pc], append=True)
+        S.note("pediatrics", "%d [membership] run item(s): fresh Pediatrics Handoff Cs ID rows not on the service" % len(pc))
     fl = open(S.p("out", "flags.txt"), encoding="utf-8").read().splitlines() if S.has("out", "flags.txt") else []
     for k in ("removed:", "re-entered:", "possibly gone:", "kept:"):
         c = sum(1 for f in fl if f.startswith(k))
