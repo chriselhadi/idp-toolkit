@@ -366,4 +366,7 @@ python3 "$T/tests/test_speedups.py" "$I" "$W/speedups" || fail speedups "tests/t
 # ---------------- Age from the AS list (30.11.2026): by MRN, the source recorded, one_liner prefix run item ----------------
 python3 "$T/tests/test_age.py" "$I" "$W/age" "$D1" "$D2" || fail age "tests/test_age.py failed"
 
+# ---------------- Pediatrics Handoff, the fifth ward doc (05.12.2026): parser rules, CLI, prep wiring ----------------
+python3 "$T/tests/test_peds.py" "$I" "$W/peds" "$W/stages/stage" "$D1" "$D2" || fail peds "tests/test_peds.py failed"
+
 echo "E2E OK: $W"
