@@ -10,7 +10,7 @@ Runs in a fresh cloud container each morning: `bash bootstrap.sh <repo_url> /tmp
 |---|---|
 | `recover.py` | Pull an inline tool result out of the session transcript (`--needle`, `--gmail-raw`) so nothing is retyped |
 | `parse_as.py` | Pharmacy AS list email (RAW) -> patients + orders; reads attachments and inline HTML tables |
-| `parse_wards.py` | Ward handoff Google Docs (`read_file_content` spills) -> patient rows with HDR/MEDS/PENDINGS/SYNTHESIS cells; `--probe` shows shape |
+| `parse_wards.py` | Ward handoff Google Docs and the Pediatrics Handoff .docx (`read_file_content` spills) -> patient rows with HDR/MEDS/PENDINGS/SYNTHESIS cells; `--probe` shows shape |
 | `parse_ams.py` | AMS workbook xlsx (`download_file_content` spill) -> archive blocks with fellow, last date, to-dos; `--probe` shows sheets |
 | `match.py` | Membership, stable `pid`, room resolution, AMS audit, AS delta; writes `census.json`, `delta.json`, `flags.txt`, `packets.txt` |
 | `validate_synth.py` | Grammar and voice checks on the hand-written `synth.py`; errors block the build |

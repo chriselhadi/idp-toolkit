@@ -25,7 +25,11 @@ Each step prints one line (`  <step>: <result>`), its full output goes to `out/s
 failed gate prints `STAGE FAIL: <step>: <reason>` and exits 1: fix the input it names and run the
 stage again (every stage can be re-run). A finished stage ends with `STAGE OK: <stage> <date>`.
 
-**prep** (after the morning gather). Inputs in `in/`: `floors/icu/cardio/neuro.json` (or `wards.json`),
+**prep** (after the morning gather). Inputs in `in/`: the five ward docs `floors.json`, `icu.json`, `cardio.json`, `neuro.json` and `peds.json` (the
+Pediatrics Handoff .docx; each one optional, a missing or failed read is a `[note]` run item; a Pediatrics row's
+`group` is display only, match.py takes the group from `parse_bed(room)`; a Pediatrics row links by MRN (5 to 9
+digits read, spaces or hyphens allowed; fewer than 5 or 10+ digits are not read and the row is flagged), never
+changes membership, and owns its patient over a cardio/neuro row only when it linked by MRN) or `wards.json`,
 `ams_spill.json`, `ams2_spill.json`, `edits_dl/`, `state.json`, `reg_Register.json` + `reg_History_*.json`,
 `roster.txt`, `as_today.json` (or `--as-missing`), `as_yday.json`, `last_delta_sent.txt` (dd.mm.yyyy),
 `email_today.txt`, `service_list.json`, `cultures.txt`, `cx_archive.json`, `reg_Verification.json`,
@@ -293,7 +297,11 @@ build prints `PREFLIGHT OK` before `BUILD OK`; without both, nothing is sent.
 - `match.py` exits 2 on ORPHAN ALERT: orphans over 40% of census, or a jump of 4+ since the
   last run, or parsed ward rows down 15%+. Any of these is far more likely to be a parser
   fault than a hospital-wide documentation failure. Confirm the names really are absent
-  from all four ward docs before passing `--allow-orphans`.
+  from the ward docs read today before passing `--allow-orphans`. These rules count the adult docs' rows exactly
+  as before (a missing or failed adult doc still stops the run through the row fall). The Pediatrics Handoff rows
+  get their own 15% fall check, left out when that doc is missing or failed today or was on the last run; the 40%
+  ceiling and the jump of 4 apply to everyone, so a failed Pediatrics read can still stop prep when 4 or more census
+  patients are linked only by Pediatrics rows.
 - `validate_synth.py` must print `0 errors` (a missing or malformed status line in
   `vitals[0]` is an error).
 - `preflight.py` must print `PREFLIGHT OK`.
@@ -327,7 +335,7 @@ the gap is reported on the next day that has a list.
 
 `out/archive_notes.txt` is written by `state_io.py finalize`. It holds one block per patient
 who has left the service, emitted ONCE, on the first morning they are absent from the AS
-list and all four ward docs.
+list and all five ward docs.
 
 Since 03.10.2026 (amendment P2) it is NOT emailed: archive_split.py splits it and each note goes to the
 ID_Archive_Notes Drive folder. Until then it went as its own email, number 4, decided by Chris 10.09.2026. It used to be specified as

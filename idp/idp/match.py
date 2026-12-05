@@ -4,13 +4,18 @@
 Usage: match.py <state.json|MISSING> <as_today.json|MISSING> <wards.json|MISSING> <ams.json|MISSING> <outdir>
                 --date DD.MM.YYYY [--roster roster.txt] [--as-yday as_yday.json]
                 [--update-text email.txt service_list.json] [--as-missing] [--last-delta-sent DD.MM.YYYY]
+                [--ward-stats ward_stats.json]
 Writes outdir/census.json, delta.json, flags.txt, packets.txt, pending_check.txt. Prints counts only.
 
 Membership (rule B, Chris 28.11.2026): the roster plus yesterday's list; a patient leaves only on a fellow removal
 (service list removed[]), a signed off / signed out line in an update email, or a newer full roster block in an update
 email that omits them ("removed: ..." flags). Absence from every source only flags "possibly gone: <pid> ...". A removed
 patient re-enters on an AS list start, a handoff Cs ID / UC ID row or an update email dated after the removal
-("re-entered: <pid> <source>"). --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
+("re-entered: <pid> <source>"). Pediatrics Handoff rows (doc "Pediatrics", 05.12.2026) only enrich: they link to
+census patients by MRN (else name and age) and never add, re-enter or list anyone off-list; a fresh Cs ID row whose
+MRN is not on the census or removed[] goes to outdir/peds_cs_id.json (run.py prep: one [membership] run item).
+Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on the Pediatrics rows, left out when
+--ward-stats (parse_wards --stats) says that doc is missing or failed today, or was on the last run. --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
 keeps as_missing_days for the next delta.
 """
 import sys, os, re, json, argparse, datetime as dt
@@ -116,10 +121,40 @@ def row_is_fresh(row, today, days=4):
 
 
 def row_newest(row, today):
-    """Newest dd/mm date written in a handoff row (not more than 2 days ahead of today), else None."""
+    """Newest dd/mm date written in a handoff row (not more than 2 days ahead of today), else None.
+    Rows of the Pediatrics Handoff go to peds_row_newest (a decimal there may be a weight or a lab value)."""
+    if row.get("doc") == PEDS_DOC:
+        return peds_row_newest(row, today)
     t0 = dt.date.fromisoformat(today); best = None
     txt = (row.get("text") or "") + " " + " ".join(row.get("dated_lines") or [])
     for d, m in re.findall(r"\b(\d{1,2})[./](\d{1,2})\b", txt):
+        try:
+            x = dt.date(t0.year, int(m), int(d))
+        except ValueError:
+            continue
+        if x > t0 + dt.timedelta(days=2):
+            continue
+        best = x if best is None or x > best else best
+    return best
+
+
+# Pediatrics rows only (05.12.2026): a decimal copied from the doc ('BW: 1.12 kg', 'CRP = 3.12', 'Wt 3.12kg') is not a
+# dd.mm date when a unit follows it immediately and the unit ends the text, a segment ('/') or runs into a digit, or
+# when a weight or lab label with ':' or '=' comes before it; never when a year follows ('03.12.2026' is a date).
+_PEDS_UNIT_AFTER = re.compile(r"\s?(?:kg|g|gr|grams?|mg|mcg|mmol|meq|mEq|L|dL|dl|%|cm|mm|mL|ml|cc|kcal)(?=\s*$|\s*/|\d)", re.M)  # not U: '3.12 U/S abd' is a date
+_PEDS_LABEL_BEFORE = re.compile(r"\b(?:BW|CW|Wt|W|weight|CRP|PCT|procalcitonin|Hb|Hgb|Hct|Cr|crea\w*|K|Na|Cl|Mg|Ca|Phos\w*|pH|"
+                                r"WBC|Plt|INR|PTT|lactate|temp|T|Tmax|bili\w*|alb\w*|glucose|Hgt|BUN|ammonia|TSH|ANC|ESR|"
+                                r"HCO3-?|pCO2|pO2|IgG|fibrinogen)\s*[:=]\s*[<>]?\s*$", re.I)
+
+
+def peds_row_newest(row, today):
+    t0 = dt.date.fromisoformat(today); best = None
+    txt = (row.get("text") or "") + "\n" + "\n".join(row.get("dated_lines") or [])
+    for mt in re.finditer(r"\b(\d{1,2})[./](\d{1,2})\b", txt):
+        d, m = mt.groups()
+        if "." in mt.group(0) and not re.match(r"[./]\d{2,4}\b", txt[mt.end():]) and (
+                _PEDS_UNIT_AFTER.match(txt, mt.end()) or _PEDS_LABEL_BEFORE.search(txt[max(0, mt.start() - 24):mt.start()])):
+            continue
         try:
             x = dt.date(t0.year, int(m), int(d))
         except ValueError:
@@ -242,28 +277,55 @@ def row_name(name):
     return re.sub(r"\s+(?:uc|cs|c/s|under care|consult|dr\.?)\b.*$", "", (name or "").strip(), flags=re.I) or (name or "")
 
 
-def ward_lookup(wards, name, room=None, age=None):
+# Docs that own their patients (05.12.2026: the Pediatrics Handoff is a unit's own doc, like floors and ICU; the
+# cardio and neuro docs are second docs whose rows may duplicate an owned patient).
+OWN_DOCS = ("floors", "icu", "Pediatrics")
+
+
+PEDS_DOC = "Pediatrics"
+SLOTS = ("floors", "icu", "cardio", "neuro", "peds")   # parse_wards doc slots (in/<slot>.json)
+
+
+def ward_lookup(wards, name, room=None, age=None, mrn=None):
     """Find ward rows for a patient by phonetic name, never by room (Gemini/Chris 02.11.2026: rooms change and
     are shared; a room never identifies a patient). A row whose stated age differs from the patient's by more
     than 1 year is another patient with a similar name. `room` is accepted for old callers and ignored.
-    Owning doc wins over cardio/neuro duplicates."""
+    Owning doc (OWN_DOCS) wins over cardio/neuro duplicates.
+    Pediatrics rows (05.12.2026; every row states an MRN): the same MRN links whatever the name; both MRNs known and
+    different never link (a mother and her neonate share a surname, twins share a row name); a row aged under 1 or
+    named 'Baby ...' / 'Twin ...' links only by MRN, never by name; otherwise (no MRN on one side) the name rule, and
+    a row aged under 1 never links to a patient aged 2 or more. A Pediatrics row counts as an owning-doc row (it may
+    set aside a cardio / neuro row) only when it linked by MRN. Rows of the other docs keep the name rule alone."""
     if not wards:
         return []
-    hits = []
+    hits, pm = [], mrn_norm(mrn)
     for row in wards:
+        if row.get("doc") == PEDS_DOC:
+            rm = mrn_norm(row.get("mrn"))
+            if pm and rm:
+                if pm == rm:
+                    hits.append((1.0, row, True))
+                continue
+            ra = row.get("age_years")
+            if (ra is not None and ra < 1) or re.match(r"\s*(?:baby|twin)\b", row.get("name") or "", re.I):
+                continue  # a neonate or twin row links by MRN only
+            if age is not None and age >= 2 and ra is not None and ra < 1:
+                continue
         j = name_sim(name, row_name(row.get("name", "")))
         if j >= 0.5:
-            hits.append((j, row))
+            hits.append((j, row, False))
     if age:
-        hits = [h for h in hits if text_age(h[1].get("text")) is None or abs(text_age(h[1].get("text")) - age) <= 1]
+        hits = [h for h in hits if h[2] or text_age(h[1].get("text")) is None or abs(text_age(h[1].get("text")) - age) <= 1]
     # A second-doc row (cardio/neuro) with a different admission date from the owning floors/ICU row is another
     # patient with a similar name (27.09.2026: a cardiology bigeminy row, DOA 26/09, attached to a patient
     # admitted 24/09). Near-exact names (>= 0.8) are kept.
-    own_doa = {h[1]["doa"] for h in hits if h[1].get("doc") in ("floors", "icu") and h[1].get("doa")}
+    def own(h):
+        return h[1].get("doc") in OWN_DOCS and (h[1].get("doc") != PEDS_DOC or h[2])
+    own_doa = {h[1]["doa"] for h in hits if own(h) and h[1].get("doa")}
     if own_doa:
-        hits = [h for h in hits if h[1].get("doc") in ("floors", "icu") or h[0] >= 0.8
+        hits = [h for h in hits if own(h) or h[0] >= 0.8
                 or not h[1].get("doa") or h[1]["doa"] in own_doa]
-    hits.sort(key=lambda h: (-(h[1].get("doc") in ("floors", "icu")), -h[0]))
+    hits.sort(key=lambda h: (-own(h), -h[0]))
     return [h[1] for h in hits]
 
 
@@ -517,6 +579,7 @@ def main():
     ap.add_argument("--orphans-confirmed", help="file, one name per line: orphans confirmed absent from every ward doc")  # OVERLAY_6 4q
     ap.add_argument("--last-delta-sent", help="DD.MM.YYYY from the subject of the newest 'AS List Delta Report' already "
                     "in Gmail; the delta baseline becomes the newest stored AS list on or before that date")
+    ap.add_argument("--ward-stats", help="parse_wards --stats output: per doc slot read|missing and rows (orphan guard per doc)")
     a = ap.parse_args()
     today = parse_date(a.date)
     os.makedirs(a.out, exist_ok=True)
@@ -525,6 +588,7 @@ def main():
     if cold:
         state = {"version": 2, "date": None, "next_pid": 1, "patients": {}, "as_snapshot": None, "observations": [], "roster_last": None}
     as_today = load_opt(a.as_today); wards = load_opt(a.wards); ams = load_opt(a.ams)
+    adult_rows = [w for w in (wards or []) if w.get("doc") != PEDS_DOC]  # the rows that may change membership
     if a.as_missing:
         as_today = None
     as_yday = load_opt(a.as_yday) or delta_baseline(state, a.last_delta_sent)
@@ -669,7 +733,7 @@ def main():
                 if p.get("once_only"):  # OVERLAY_R: once-only never enters, ward row or not
                     single_dose.append("%s %s: %s" % (p["room"], p["name"], ", ".join(p["drugs"])))
                     continue
-                if not p.get("once_only") or ward_lookup(wards, p["name"], age=patient_age({"as_age": p.get("age")})):
+                if not p.get("once_only") or ward_lookup(adult_rows, p["name"], age=patient_age({"as_age": p.get("age")})):
                     pid = reg.add(p["name"], p["mrn"], today)
                 else:
                     continue
@@ -693,7 +757,7 @@ def main():
     # 2b. Handoff rows marked Cs ID / UC ID (Chris, 28.09.2026): a new name enters as a new
     # consult; a name that came off the ID list is listed once in cs_id_offlist.
     cs_offlist = list(as_offlist)  # OVERLAY_8 D8: AS-list signed-off patients first
-    for row in (wards or []):
+    for row in adult_rows:  # Pediatrics rows never change membership (05.12.2026): see peds_cs_id below
         if not (row.get("id_consult") or row.get("uc_id")):
             continue
         if not row_is_fresh(row, today):
@@ -749,6 +813,27 @@ def main():
                                "doc": row.get("doc"), "archived": rec0["archived"], "row": row})
         flags.append("ID consult in the %s handoff, not on the ID list: listed off-list only (%s)" % (row.get("doc"), pid))
 
+    # 2c. A fresh Pediatrics row tagged Cs ID (or UC ID) whose MRN is neither on the census nor in the service list's
+    # removed[] becomes one question for Chris (run.py prep: a [membership] run item); it changes nothing here.
+    cen_mrns = {mrn_norm(c.get("mrn")) for c in census.values()} - {""}
+    rem_mrns = {mrn_norm(q.get("mrn")) for q in ((svc or {}).get("removed") or [])} - {""}
+    peds_cs = []
+    for row in (wards or []):
+        if row.get("doc") != PEDS_DOC or not (row.get("id_consult") or row.get("uc_id")) or not row_is_fresh(row, today):
+            continue
+        rm = mrn_norm(row.get("mrn"))
+        if rm and (rm in cen_mrns or rm in rem_mrns or rm in {mrn_norm(x.get("mrn")) for x in peds_cs}):
+            continue  # on the census, removed, or already asked (one question per MRN)
+        if any(ward_lookup([row], c["name"], age=patient_age(c), mrn=c.get("mrn")) for c in census.values()):
+            continue  # links to a census patient (one without an MRN too): not 'not on the service'
+        peds_cs.append({"name": row_name(row.get("name") or ""), "mrn": row.get("mrn"), "room": row.get("room"),
+                        "tag": "UC ID" if row.get("uc_id") and not row.get("id_consult") else "Cs ID"})
+    pcp = os.path.join(a.out, "peds_cs_id.json")
+    if len(adult_rows) != len(wards or []):
+        jdump(peds_cs, pcp)
+    elif os.path.exists(pcp):
+        os.remove(pcp)  # no Pediatrics row today: no file (the outputs stay as main's)
+
     # Age (Chris, 30.11.2026): after 2b, so every census record (rule B re-entries from handoff rows too) gets it:
     # from the AS list by MRN, else the AS name match, else as given; the source is recorded.
     _ages = age_from_as(census, reg, as_yday if a.as_missing else as_today, full=not a.as_missing)
@@ -759,11 +844,12 @@ def main():
 
     # 3. Ward rows enrich; AMS enriches and audits.
     for pid, rec in census.items():
-        rows = ward_lookup(wards, rec["name"], age=patient_age(rec) or patient_age(reg.p.get(rec["pid"])))
+        rows = ward_lookup(wards, rec["name"], age=patient_age(rec) or patient_age(reg.p.get(rec["pid"])),
+                           mrn=rec.get("mrn") or reg.p[pid].get("mrn"))
         rec["ward_rows"] = rows
         if not rows and str(rec.get("age_source") or "").startswith("AS list"):
             # 30.11.2026: the AS age kept a similar name handoff row apart; say so, the handoff age may be the wrong one
-            for x in ward_lookup(wards, rec["name"])[:1]:
+            for x in ward_lookup(wards, rec["name"], mrn=rec.get("mrn"))[:1]:
                 flags.append("age: %s %s: a %s handoff row with a similar name states age %s, the AS list says %s: kept apart "
                              "(not linked); if it is this patient, the handoff age is wrong (the AS list wins)"
                              % (rec["pid"], rec["name"], x.get("doc") or "ward", text_age(x.get("text")), rec["age"]))
@@ -907,14 +993,26 @@ def main():
         if pid in census or rec.get("active") or not (rec.get("archived") or rec.get("archive_note_sent")):
             continue
         if (rec.get("mrn") and str(rec["mrn"]) in as_mrns) or _in_mail(rec) \
-                or ward_lookup(fresh_rows, rec.get("name") or "", age=patient_age(rec)):
+                or ward_lookup(fresh_rows, rec.get("name") or "", age=patient_age(rec), mrn=rec.get("mrn")):
             rec["in_hospital_seen"] = today
     state["next_pid"] = reg.next
     state["_census_pids"] = [r["pid"] for r in ordered]
     orphans = [r for r in ordered if r["orphan"]]
-    nrows = len(wards) if wards else 0
+    nrows = len(adult_rows)  # the adult docs' rows: main's guard counts exactly these
     prev_stats = dict(state.get("run_stats") or {})   # keep the PREVIOUS run for the guard
     state["run_stats"] = {"orphans": len(orphans), "ward_rows": nrows, "census": len(ordered)}
+    # Pediatrics Handoff (05.12.2026): its own numbers, kept only when the doc is in play, for its own fall check
+    try:
+        wstats = load_opt(a.ward_stats) if a.ward_stats else None
+    except Exception:
+        wstats = None
+    wstats = wstats if isinstance(wstats, dict) else {}
+    pst = wstats.get("peds") if isinstance(wstats.get("peds"), dict) else {}
+    npeds = len(wards or []) - nrows
+    peds_out = pst.get("status") in ("missing", "failed") if pst else npeds == 0
+    if npeds or pst:
+        state["run_stats"]["ward_rows_peds"] = npeds
+        state["run_stats"]["peds_left_out"] = bool(peds_out)
     jdump(state, os.path.join(a.out, "state_matched.json"))
     flags += reg.flags[len(flags) and 0:]  # registry flags gathered during matching
     seen = set(); fl = [f for f in flags if not (f in seen or seen.add(f))]
@@ -985,6 +1083,11 @@ def main():
         reasons.append("orphans jumped %d -> %d since the last run" % (prev["orphans"], len(orphans)))
     if prev.get("ward_rows") and nrows < prev["ward_rows"] * (1 - WARDROW_DROP):
         reasons.append("parsed ward rows fell %d -> %d" % (prev["ward_rows"], nrows))
+    # the Pediatrics Handoff only: its rows fell 15%+ since the last run, unless it is missing or failed today or
+    # was on the last run (then it is left out, and its rows were never in the adult count above)
+    if prev.get("ward_rows_peds") and not peds_out and not prev.get("peds_left_out") \
+            and npeds < prev["ward_rows_peds"] * (1 - WARDROW_DROP):
+        reasons.append("parsed Pediatrics Handoff rows fell %d -> %d" % (prev["ward_rows_peds"], npeds))
     if reasons:
         print("")
         print("ORPHAN ALERT: " + "; ".join(reasons) + ".")
