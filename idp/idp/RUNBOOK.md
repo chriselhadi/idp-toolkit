@@ -297,11 +297,14 @@ build prints `PREFLIGHT OK` before `BUILD OK`; without both, nothing is sent.
 - `match.py` exits 2 on ORPHAN ALERT: orphans over 40% of census, or a jump of 4+ since the
   last run, or parsed ward rows down 15%+. Any of these is far more likely to be a parser
   fault than a hospital-wide documentation failure. Confirm the names really are absent
-  from the ward docs read today before passing `--allow-orphans`. These rules count the adult docs' rows exactly
-  as before (a missing or failed adult doc still stops the run through the row fall). The Pediatrics Handoff rows
-  get their own 15% fall check, left out when that doc is missing or failed today or was on the last run; the 40%
-  ceiling and the jump of 4 apply to everyone, so a failed Pediatrics read can still stop prep when 4 or more census
-  patients are linked only by Pediatrics rows.
+  from the ward docs read today before passing `--allow-orphans`. The row-fall rule counts the adult docs' rows
+  exactly as before; the Pediatrics Handoff rows get their own 15% fall check, left out when that doc is missing or
+  failed today or was on the last run. The 40% ceiling and the jump of 4 count every census patient, so a failed
+  Pediatrics read can print an ORPHAN ALERT. After an alert (without `--allow-orphans`) each orphan's surname is
+  grepped in the four adult docs only (`in/floors.json`, `icu`, `cardio`, `neuro`; never `in/peds.json`, so a mother
+  is not marked PRESENT by her neonate's row): a patient linked only by a Pediatrics row is confirmed absent and
+  prep goes on. Check those names in `in/peds.json` by MRN and list them in `in/orphans_ok.txt`. The run stops
+  (exit 2) only when an orphan's surname is found in an adult doc, or no adult doc file is in `in/`.
 - `validate_synth.py` must print `0 errors` (a missing or malformed status line in
   `vitals[0]` is an error).
 - `preflight.py` must print `PREFLIGHT OK`.

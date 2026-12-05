@@ -18,8 +18,12 @@ membership. The adult docs behave as on main (`tests/test_peds.py` D1 compares a
 3. **A missing doc as a STAGE FAIL.** Not done. A missing or failed doc is a `[note]` run item. The orphan guard keeps
    main's rules on the adult docs' rows (a missing adult doc still stops the run through the row fall), and checks
    the Pediatrics rows on their own, leaving that check out when the Pediatrics doc is missing or failed today or
-   was on the last run. The 40% ceiling and the jump of 4 apply to everyone, so a failed Pediatrics read on a day
-   with 4+ census patients linked only by Pediatrics rows can stop prep.
+   was on the last run. The 40% ceiling and the jump of 4 count every census patient, so a failed Pediatrics read on
+   a day with 4+ census patients linked only by Pediatrics rows prints an ORPHAN ALERT. It does not stop prep: the
+   surname grep after the alert reads the four adult docs only (never in/peds.json, which would mark a mother
+   PRESENT by her neonate's row), so those patients are confirmed absent. Check them in in/peds.json by MRN and
+   list them in in/orphans_ok.txt. The run stops only when an orphan's surname is in an adult doc, or no adult doc
+   file is in in/.
 
 ## Limits
 
