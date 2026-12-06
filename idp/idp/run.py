@@ -48,6 +48,8 @@ prep (after the morning gather; inputs under in/):
                  no delta, the state records the missed day (rule C); out/peds_cs_id.json -> one [membership] run item per fresh
                  Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt
+  fellow edits   in/service_list.json + out/census.json -> out/fellow_edits.txt/.json: fellow-edited write-ups of census
+                 patients (pid, else MRN), Plan lines first, no doses, labelled "Service list, fellow edited <updated_at>"
   cultures       in/cultures.txt (--archive in/cx_archive.json) -> out/cultures.json, out/cultures_packets.txt
   base           idp10 base -> synth_base.py
   vqueue         in/reg_Verification.json -> out/vqueue.txt
@@ -57,7 +59,8 @@ prep (after the morning gather; inputs under in/):
                  shown in one email without an undo -> out/promote_ops.json and in/active_rules.txt (rules that bind)
   svccheck       in/service_list.json vs in/roster_yday.txt
 build (after synth_delta.py and out/roster_out.txt are written):
-  apply, validate_synth (0 errors; 'WARN [note] age:' lines -> out/run_items_build.txt), evolve (0 unexplained), coverage gate (out/coverage_gate.txt; synth.py WAIVED),
+  apply, validate_synth (0 errors; 'WARN [note] age:' lines -> out/run_items_build.txt), evolve (0 unexplained),
+  fellow check (warning: fellow-edited patients in none of DELTA/NEW/CHANGES/WAIVED -> [note] run items), coverage gate (out/coverage_gate.txt; synth.py WAIVED),
   id_list.py + checks_R idlist/text, build.py (PREFLIGHT OK and BUILD OK on its stdout), recap_html.py,
   wa_handout.py (out/census_wa.json when present), checks_R text on every output that is sent. No HTML handout.
 post (after the sends, out/feed/replies.json, out/review_replies.json and out/answered_rows.json "Applied as"):
@@ -530,6 +533,9 @@ def prep_steps(a, S):
     if S.has("in", "service_list.json"):
         np_, nw = write_app_handoffs(S.p("in", "service_list.json"), S.p("out", "app_handoffs.txt"))
         S.note("app write-ups", "out/app_handoffs.txt: %d patients, %d with a write-up" % (np_, nw))
+        # 06.12.2026: fellow-edited write-ups are a source (out/fellow_edits.txt); membership stays with match.py
+        S.run("fellow edits", [T("fellow_edits.py"), S.p("in", "service_list.json"), S.p("out", "census.json"), S.p("out")],
+              ok=("FELLOW EDITS OK", "PROBE fellow_edits"))  # the step line is the PROBE line (printed last)
     if S.has("in", "cultures.txt"):
         S.run("cultures", [T("cultures.py"), S.p("in", "cultures.txt"), S.p("out", "census.json"), S.p("out"), "--date", D,
                            "--archive", S.opt("in", "cx_archive.json")], ok="CULTURES OK")
@@ -626,6 +632,13 @@ def build(a, S):
         S.run("evolve", [T("idp10.py"), "evolve", S.p("synth.py"), S.p("in", "state.json"), S.p("out"), "--date", D], ok=" 0 unexplained")
     else:
         S.note("evolve", "cold start: nothing to compare")
+    if S.has("out", "fellow_edits.json"):  # a warning, never a gate: fellow-edited text the delta does not name
+        fo = S.run("fellow check", [T("fellow_edits.py"), "check", S.p("synth_delta.py"), S.p("out", "fellow_edits.json")],
+                   ok="FELLOW CHECK")
+        miss = [l for l in fo.splitlines() if l.startswith("FELLOW UNDECLARED ")]
+        if miss:
+            with open(S.p("out", "run_items_build.txt"), "a", encoding="utf-8") as f:
+                f.write("".join("[note] " + l[len("FELLOW UNDECLARED "):] + "\n" for l in miss))
     argv = [T("coverage_gate.py"), S.p("synth.py"), S.p("out", "census.json"), S.p("out"), "--date", D,
             "--day-updates", S.p("out", "day_updates.txt")]
     if S.has("in", "service_list.json"):
