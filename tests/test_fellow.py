@@ -8,19 +8,21 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FELLOW TESTS O
       a missing or empty handoff gives nothing; Plan first; text as written, ASCII, no en/em dash
   F2  CLI: out/fellow_edits.txt and .json with the label and updated_at, a counts-only PROBE line; no fellow-edited
       text: no files (stale ones removed)
-  F3  check: declared = a CHANGES entry with the label as source, or a WAIVED entry whose item (8+ characters) is a
-      whole-word match in the fellow text, or whose reason contains 'fellow edit'; the synth_delta DELTA and NEW dicts,
-      an unlabelled CHANGES entry, a short or partial-word item, or a reason with only 'fellow' do not count; exit 0
+  F3  check: declared = a CHANGES entry with the label as source, or a WAIVED entry whose reason contains 'fellow
+      edit' (its item is not read); the synth_delta DELTA and NEW dicts, an unlabelled CHANGES entry, a waiver whose
+      item matches the text but whose reason does not name the fellow edit do not count; exit 0
   F4  run.py prep on the stage: the fellow edits step, its PROBE line, the files; a patient the fellow removed in the
       service list is off the census and has no block
   F5  run.py build: a census pid whose DELTA is a plain update and CHANGES is empty is undeclared: a [note] run item;
-      a WAIVED pid is declared; the build still passes
+      a pid with an empty-item 'fellow edit: ...' waiver is declared and the coverage gate still counts 1 waived
   F6  the text is kept as written: only CRLF, dash and ASCII fold (unicode minus, fractions as 1/2), whitespace trim;
       numbers, dates (dotted, ISO), labs, counters and numbered items stay
   F7  the Plan block moves as a unit (heading plus bullet or indented lines up to the next heading or blank line);
       CRLF read as one line break; only a top-level Plan heading moves
   F8  header fields (room, name, updated_at) ASCII with no en/em dash in the txt and the json
   F9  run.py prep with no service list removes yesterday's out/fellow_edits.*
+  F10 linking: pid first for every census patient; MRN only for entries whose pid matches no census patient and only
+      when one unlinked census patient has it; each entry used once
   D1  run.py prep and build against main's code: byte-identical outputs when no service list entry is fellow edited,
       and when there is no service list; match.py unchanged
 """
@@ -100,7 +102,7 @@ ok("f1_not_edited_removed_empty", "P2" not in B and "P6" not in B and "P4" not i
 ok("f1_truthiness", [FE.is_fellow(v) for v in (True, 1, "true", "True", "1", " TRUE ", False, 0, "false", "0", None, "", 2, "yes")]
    == [True] * 6 + [False] * 8)
 ok("f1_plan_first", B["P1"]["lines"][0].startswith("Plan: narrow to ceftriaxone") and len(B["P1"]["lines"]) == 3
-   and FE.ordered_lines(TEXT_C) == ["Plan: no antibiotics", "Plan: review 08/09", "Self-limiting rash", "Covid negative"],
+   and FE.ordered_lines(TEXT_C) == ["Plan: no antibiotics", "Covid negative", "Plan: review 08/09", "Self-limiting rash"],
    B["P1"]["lines"])
 allt = " ".join(l for b in blocks for l in b["lines"])
 ok("f1_text_as_written_no_dash", "\u2013" not in allt and "\u2014" not in allt and all(ord(ch) < 128 for ch in allt)
@@ -142,44 +144,64 @@ open(dp, "w").write("DELTA = {'P1': {'updates': ['no change']}}\nNEW = {'P6': {}
                      "'P8': [{'item': 'other text', 'reason': 'the Fellow edit adds nothing new'}], "
                      "'P9': [{'item': 'keep', 'reason': 'too short an item'}], "
                      "'Pa': [{'item': 'other text', 'reason': 'the fellow said so'}], "
-                     "'Pb': [{'item': 'eep as is Second', 'reason': 'part of a word'}]}\n")
+                     "'Pb': [{'item': 'eep as is Second', 'reason': 'part of a word'}], "
+                     "'Pc': [{'item': '', 'reason': 'fellow edit: nothing to change'}]}\n")
 jp = os.path.join(W, "fe.json")
 json.dump([{"pid": p_, "room": "40" + p_[1], "updated_at": "t", "lines": ["Plan: keep as is", "Second line"]}
-           for p_ in ("P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "Pa", "Pb")], open(jp, "w"))
+           for p_ in ("P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8", "P9", "Pa", "Pb", "Pc")], open(jp, "w"))
 rc, o = run(os.path.join(I, "fellow_edits.py"), "check", dp, jp)
-ok("f3_changes_or_matching_waiver", rc == 0 and [l.split()[2] for l in o.splitlines() if l.startswith("FELLOW UNDECLARED")]
-   == ["P1", "P3", "P4", "P6", "P7", "P9", "Pa", "Pb"] and "FELLOW CHECK: 8 of 11 not declared" in o, o)
+ok("f3_changes_or_fellow_edit_reason", rc == 0 and [l.split()[2] for l in o.splitlines() if l.startswith("FELLOW UNDECLARED")]
+   == ["P1", "P3", "P4", "P5", "P6", "P7", "P9", "Pa", "Pb"] and "FELLOW CHECK: 9 of 12 not declared" in o, o)
 
 # ======================================================================= F6 fold, text kept as written
 F6 = {"Meropenem 1 g IV q8h D4 \u2013 Vanco 15mg/kg q12h stopped": "Meropenem 1 g IV q8h D4 - Vanco 15mg/kg q12h stopped",
       "CRP 40 \u2212 12 mg/L": "CRP 40 - 12 mg/L", "Bactrim 1\u00bd tabs, \u00bd tab nocte": "Bactrim 1 1/2 tabs, 1/2 tab nocte",
       "BCx 03.12.2026 neg, ISO 2026-12-03": "BCx 03.12.2026 neg, ISO 2026-12-03", "1. stop vanco": "1. stop vanco",
-      "  2)\u00a0narrow   to cefazolin  ": "2) narrow to cefazolin", "Vit D 50000 IU weekly": "Vit D 50000 IU weekly",
-      "day 3 of 7, D7 of 14, at 06:00": "day 3 of 7, D7 of 14, at 06:00", "\u201cquoted\u201d \u2014 ok": '"quoted" - ok'}
+      "  2)\u00a0narrow   to cefazolin  ": "  2) narrow   to cefazolin", "Vit D 50000 IU weekly": "Vit D 50000 IU weekly",
+      "day 3 of 7, D7 of 14, at 06:00": "day 3 of 7, D7 of 14, at 06:00", "\u201cquoted\u201d \u2014 ok": '"quoted" - ok',
+      "\u2022 x\u00bd": "- x 1/2", "Jos\u00e9 \u00b5g": "Jose ug", "\u25aa \u00c9lodie \u25cf \u25e6 \u2023 ok": "- Elodie - - - ok",
+      "drug \u4e2d end": "drug  end", "  indented   inner   spacing  ": "  indented   inner   spacing"}
 g6 = {k: FE.clean_line(k) for k in F6}
-ok("f6_verbatim_ascii_fold", g6 == F6 and all(ord(c) < 128 for v in g6.values() for c in v), {k: v for k, v in g6.items() if v != F6[k]})
-ok("f6_no_question_marks", "?" not in "".join(g6.values()))
-ok("f6_numbered_items_kept_in_plan", FE.ordered_lines("Hx: x\nPlan:\n1. stop vanco\n2) narrow\nB: y") == ["Plan:", "1. stop vanco", "2) narrow", "Hx: x", "B: y"])
+ok("f6_as_written_ascii_fold", g6 == F6 and all(ord(c) < 128 for v in g6.values() for c in v), {k: v for k, v in g6.items() if v != F6[k]})
+ok("f6_never_question_mark", "?" not in "".join(g6.values()) and FE.fold_ascii("\u2603\u00e9\u2022") == "e-")
+ok("f6_numbered_items_kept_in_plan", FE.ordered_lines("Hx: x\nPlan:\n1. stop vanco\n2) narrow\nMicro: y") == ["Plan:", "1. stop vanco", "2) narrow", "Hx: x", "Micro: y"]
+   and FE.ordered_lines("Plan:\nB: y is plain text\nLabs:\nx") == ["Plan:", "B: y is plain text", "Labs:", "x"])
 
 # ======================================================================= F7 Plan block
 T7 = "Hx: fever\nPlan:\n - stop vanco\n - narrow to ceftriaxone\nMicro: BCx 05/09 neg\n  indented note\n\nPlan: second block\n- with a bullet\nCovid: neg"
-ok("f7_plan_block_unit", FE.ordered_lines(T7) == ["Plan:", "- stop vanco", "- narrow to ceftriaxone", "Plan: second block", "- with a bullet",
-                                                 "Hx: fever", "Micro: BCx 05/09 neg", "indented note", "Covid: neg"], FE.ordered_lines(T7))
-ok("f7_crlf_and_top_level_only", FE.ordered_lines("A\r\nPlan:\r\n - x\r\n - y\r\nB: z") == ["Plan:", "- x", "- y", "A", "B: z"]
+ok("f7_plan_block_unit", FE.ordered_lines(T7) == ["Plan:", " - stop vanco", " - narrow to ceftriaxone", "Plan: second block", "- with a bullet",
+                                                 "Hx: fever", "Micro: BCx 05/09 neg", "  indented note", "", "Covid: neg"], FE.ordered_lines(T7))
+REV = "Hx: x\nPlan:\nstop vanco today\n12.5 mg/kg ... per level\n  - re-culture\nre-image Friday\nNote:\n  - sub one\n    - sub two   \n\n\nCovid: neg\nPlan: second\nplain under second\n\nTail line"
+ok("f7_plain_lines_under_plan_and_sub_bullets_kept", FE.ordered_lines(REV) == [
+    "Plan:", "stop vanco today", "12.5 mg/kg ... per level", "  - re-culture", "re-image Friday", "Plan: second", "plain under second",
+    "Hx: x", "Note:", "  - sub one", "    - sub two", "", "Covid: neg", "", "Tail line"], FE.ordered_lines(REV))
+ok("f7_crlf_and_top_level_only", FE.ordered_lines("A\r\nPlan:\r\n - x\r\n - y\r\nMicro: z") == ["Plan:", " - x", " - y", "A", "Micro: z"]
    and FE.ordered_lines("Hx:\n- Plan: old plan inside a list\n  Plan: indented\nPlan: real\n- a")
-   == ["Plan: real", "- a", "Hx:", "- Plan: old plan inside a list", "Plan: indented"])
-ok("f7_block_ends_at_blank_and_heading", FE.ordered_lines("A\nPlan: x\n  y\n\n  z\nB: w") == ["Plan: x", "y", "A", "z", "B: w"]
+   == ["Plan: real", "- a", "Hx:", "- Plan: old plan inside a list", "  Plan: indented"])
+ok("f7_block_ends_at_blank_and_heading", FE.ordered_lines("A\nPlan: x\n  y\n\n  z\nB: w") == ["Plan: x", "  y", "A", "", "  z", "B: w"]
    and FE.ordered_lines("Plan: x\nNext line plain\n- bullet") == ["Plan: x", "Next line plain", "- bullet"])
 
 # ======================================================================= F8 header fields
-SV8 = {"patients": [entry("P1", "900101", "Ann – Éxample", True, "Plan: x", room="4–1", updated="2026–09–07")]}
+SV8 = {"patients": [entry("P1", "900101", "Ann \u2013 \u00c9xample", True, "Plan: x", room="4\u20131", updated="2026\u201309\u201307")]}
 b8, _ = FE.extract(SV8, [{"pid": "P1", "mrn": "900101", "room": "", "name": ""}])
 o8 = os.path.join(W, "out8"); os.makedirs(o8)
 json.dump(SV8, open(os.path.join(W, "sv8.json"), "w")); json.dump({"patients": [{"pid": "P1", "mrn": "900101"}]}, open(os.path.join(W, "c8.json"), "w"))
 rc, o = run(os.path.join(I, "fellow_edits.py"), os.path.join(W, "sv8.json"), os.path.join(W, "c8.json"), o8)
 raw8 = open(os.path.join(o8, "fellow_edits.txt"), "rb").read() + open(os.path.join(o8, "fellow_edits.json"), "rb").read()
-ok("f8_headers_ascii", b8[0]["name"] == "Ann - ?xample" and b8[0]["room"] == "4-1" and b8[0]["updated_at"] == "2026-09-07"
+ok("f8_headers_ascii", b8[0]["name"] == "Ann - Example" and b8[0]["room"] == "4-1" and b8[0]["updated_at"] == "2026-09-07"
    and all(c < 128 for c in raw8), (b8, raw8[:300]))
+
+# ======================================================================= F10 two-pass linking
+CA = [{"pid": "PA", "mrn": "900301", "room": "1", "name": "A"}, {"pid": "PB", "mrn": "900301", "room": "2", "name": "B"}]
+bA, nA = FE.extract({"patients": [entry("PB", "900301", "B", True, "Plan: b")]}, CA)
+ok("f10_pid_first_shared_mrn", [b["pid"] for b in bA] == ["PB"] and nA["by_pid"] == 1 and nA["by_mrn"] == 0, (bA, nA))
+bB, nB = FE.extract({"patients": [entry("PX", "900301", "X", True, "Plan: x")]}, CA)
+ok("f10_ambiguous_mrn_links_no_one", bB == [] and nB["not_on_census"] == 1, (bB, nB))
+bC, nC = FE.extract({"patients": [entry("PA", "900301", "A", True, "Plan: a"), entry("PZ", "900302", "Z", True, "Plan: z")]},
+                    CA + [{"pid": "PC", "mrn": "900302", "room": "3", "name": "C"}])
+ok("f10_mrn_only_for_unmatched_pids", [b["pid"] for b in bC] == ["PA", "PC"] and nC["by_pid"] == 1 and nC["by_mrn"] == 1, (bC, nC))
+bD, nD = FE.extract({"patients": [entry("PA", "900301", "A", True, "Plan: a"), entry("PA", "900301", "A2", True, "Plan: dup")]}, CA)
+ok("f10_entry_used_once", [b["lines"] for b in bD] == [["Plan: a"]], bD)
 
 # ======================================================================= F4/F5 prep and build on the stage
 if STAGE and os.path.isdir(STAGE):
@@ -205,15 +227,18 @@ if STAGE and os.path.isdir(STAGE):
     S5 = os.path.join(W, "stage_build")
     shutil.copytree(STAGE, S5)
     sd5 = open(os.path.join(S5, "synth_delta.py"), encoding="utf-8").read()
-    ok("f5_fixture_shape", "'P0002'" in sd5 and "CHANGES = {}" in sd5 and "WAIVED = {'P0001'" in sd5.replace('"', "'"))
+    ok("f5_fixture_shape", "'P0002'" in sd5 and "CHANGES = {}" in sd5 and "WAIVED = {'P0001': [" in sd5)
+    open(os.path.join(S5, "synth_delta.py"), "w", encoding="utf-8").write(sd5.replace(
+        "WAIVED = {'P0001': [", "WAIVED = {'P0001': [{'item': '', 'reason': 'fellow edit: no change to the plan'}, ", 1))
     fe5 = [{"pid": "P0001", "room": "708B", "name": "x", "updated_at": "2026-09-07T07:10:00Z",
-            "lines": ["Plan: x", "Blood I 900101: Klebsiella pneumoniae, narrow when sensitivities are back"]},
+            "lines": ["Plan: x", "no change to the plan"]},
            {"pid": "P0002", "room": "ICU4B", "name": "y", "updated_at": "2026-09-07T07:12:00Z", "lines": ["Plan: y"]}]
     json.dump(fe5, open(os.path.join(S5, "out", "fellow_edits.json"), "w", encoding="utf-8"))
     rc, o = run(os.path.join(I, "run.py"), "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S5)
     rp = os.path.join(S5, "out", "run_items_build.txt")
     ri = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
     ok("f5_build_warns_not_gates", rc == 0 and "STAGE OK: build 2026-09-07" in o and "FELLOW CHECK: 1 of 2 not declared" in o
+       and "1 waived" in o
        and "[note] P0002 ICU4B: fellow-edited service list text (Service list, fellow edited 2026-09-07T07:12:00Z) has no CHANGES "
            "entry with that source and no WAIVED entry" in ri and "P0001" not in ri.split("fellow-edited")[0], o[-1500:] + ri)
 
