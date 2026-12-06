@@ -9,6 +9,7 @@ import sys, os, re, glob, json, base64, hashlib, email
 from email import policy
 sys.path.insert(0, os.path.dirname(__file__))
 from recover import transcript_paths, iter_results
+import recipient
 
 
 def find_raw(message_id):
@@ -40,7 +41,10 @@ def main():
     msg = email.message_from_bytes(b, policy=policy.default)
     tos = (msg.get("to") or "") + (msg.get("cc") or "") + (msg.get("bcc") or "")
     addrs = set(a.lower() for a in re.findall(r"[\w.+-]+@[\w.-]+", tos))
-    if addrs != {"chriselhadi@gmail.com"}:
+    want, why = recipient.allowed(recipient.run_dir_of_outdir(out))
+    if why:
+        print("part%d MISMATCH (%s)" % (n, why)); return 1
+    if addrs != {want.lower()}:
         print("part%d MISMATCH (recipients %s)" % (n, sorted(addrs))); return 1
     found = None
     for p in msg.walk():

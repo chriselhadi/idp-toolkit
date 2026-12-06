@@ -18,6 +18,7 @@ from email import policy
 from html import unescape
 sys.path.insert(0, os.path.dirname(__file__))
 from verify_part import find_raw
+import recipient
 
 
 def visible(html_text):
@@ -44,7 +45,10 @@ def main():
         base64.urlsafe_b64decode(raw["raw"] + "=" * (-len(raw["raw"]) % 4)), policy=policy.default)
     to = (msg.get("To") or "") + (msg.get("Cc") or "") + (msg.get("Bcc") or "")
     addrs = re.findall(r"[\w.+-]+@[\w.-]+", to)
-    if set(addrs) != {"chriselhadi@gmail.com"}:
+    want, why = recipient.allowed(recipient.run_dir_of_outdir(out))
+    if why:
+        print("handout MISMATCH: %s" % why); sys.exit(1)
+    if set(addrs) != {want}:
         print("handout MISMATCH: recipients %r" % addrs); sys.exit(1)
     got = None
     for part in msg.walk():

@@ -23,8 +23,9 @@ import sys, os, re, glob, json, base64, hashlib, email
 from email import policy
 sys.path.insert(0, os.path.dirname(__file__))
 from recover import transcript_paths, iter_results
+import recipient
 
-ONLY_RECIPIENT = "chriselhadi@gmail.com"
+ONLY_RECIPIENT = None   # the configured recipient (recipient.py), set in main(); never written in this repo
 
 
 def find_raw(kind, ident):
@@ -66,7 +67,7 @@ def parse(obj):
 def check_recipients(msg):
     tos = (msg.get("to") or "") + (msg.get("cc") or "") + (msg.get("bcc") or "")
     addrs = set(a.lower() for a in re.findall(r"[\w.+-]+@[\w.-]+", tos))
-    return addrs == {ONLY_RECIPIENT}, sorted(addrs)
+    return ONLY_RECIPIENT is not None and addrs == {ONLY_RECIPIENT.lower()}, sorted(addrs)
 
 
 def first_diff(a, b):
@@ -95,6 +96,11 @@ def main():
               % (ident, "draft" if kind == "draft" else "message"))
         return 1
     msg = parse(obj)
+    global ONLY_RECIPIENT
+    ONLY_RECIPIENT, why = recipient.allowed(recipient.run_dir_of_file(local))
+    if why:
+        print("MISMATCH (%s)" % why)
+        return 1
     ok, addrs = check_recipients(msg)
     if not ok:
         print("MISMATCH (recipients %s, expected only %s)" % (addrs, ONLY_RECIPIENT))
