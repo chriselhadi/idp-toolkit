@@ -19,6 +19,10 @@ bullets, dashes and typographic signs folded, accents dropped, ASCII, trailing s
 same. Nothing is
 removed from the text: numbers, doses, dates and labs stay as written. It is a source: the output rules (no dose, no
 dash, no invention) and their checks (validate_synth, checks_R) apply to what the synthesis writes from it.
+On a marked clash with another source the fellow's edit wins as the patient's value and a conflicts entry names what
+disagrees; the AS list (restricted antimicrobials, admission dates) and Daily Cultures (culture results) keep their
+authority, and for those facts the edit only raises the conflicts entry (Chris, 06.12.2026). This module only writes
+the block; the rule is applied by the synthesis.
 `removed[]` entries are never read. Writes, only when at least one patient has such text:
   out/fellow_edits.txt   one block per patient: '=== <pid> | <room> | <name> | source: Service list, fellow edited
                          <updated_at>' and the lines (the file the synthesis reads, beside out/app_handoffs.txt)
@@ -174,7 +178,9 @@ def extract(svc, census):
 
 def render(blocks):
     L = ["# Fellow-edited service list text: the team's update or correction to what the run raised. Declare what it",
-         "# changes in CHANGES like any other update; a marked clash with another source is a conflicts entry.", ""]
+         "# changes in CHANGES like any other update. On a marked clash with another source the fellow's edit wins and a",
+         "# conflicts entry names what disagrees; for restricted antimicrobials and admission dates (AS list) and culture",
+         "# results (Daily Cultures) the source keeps its value and the edit only raises the conflicts entry.", ""]
     for b in blocks:
         L.append("=== %s | %s | %s | source: %s %s" % (b["pid"], b["room"], b["name"], LABEL, b["updated_at"]))
         L += [("  " + l) if l.strip() else "" for l in b["lines"]]

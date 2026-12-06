@@ -213,8 +213,10 @@ run raised, and it is a source; a write-up they did not edit is the app's copy o
 - The synthesis reads `out/fellow_edits.txt` with the day's updates. What an edit changes is declared in CHANGES like
   any other update (source: the block's label), or waived when it changes nothing: a WAIVED entry with an empty item
   and a reason starting "fellow edit: ..." (the coverage gate ignores a waiver with an empty item). On a marked clash with another
-  source the entry keeps that source's value and gets a `conflicts` entry naming both (build renders it as a "!!"
-  line on the next Recap); nothing is overwritten until the clash is resolved.
+  source the fellow's edit wins as the patient's value, and a `conflicts` entry names what disagrees (build renders
+  it as a "!!" line on the next Recap). Exception: the AS list keeps its authority for restricted antimicrobials and
+  admission dates, and Daily Cultures for culture results; for those facts a fellow edit only raises the
+  `conflicts` entry and changes nothing (Chris, 06.12.2026).
 - build, after evolve: `fellow_edits.py check synth_delta.py out/fellow_edits.json` lists fellow-edited patients with
   neither a CHANGES entry whose source carries "Service list, fellow edited" nor a WAIVED entry whose reason contains
   "fellow edit" (its item is not read; the synth_delta DELTA and NEW dicts alone do not count). A warning, never a gate: each becomes a `[note]` run item in `out/run_items_build.txt`.
