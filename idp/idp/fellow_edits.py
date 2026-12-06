@@ -10,20 +10,22 @@ synthesis, read like the other day updates. Text not edited by a fellow is the a
 is not a source. Membership is not touched: the service list still drives it in match.py only.
 
 For each census patient, linked to a `patients[]` entry by pid, else by MRN (digits only), whose entry is
-fellow_edited (true, 1, "true", "1") with a non-empty handoff: the lines of the text, the Plan block first (a line
-starting 'Plan' with the bullet or indented lines under it, up to the next heading or blank line), then the others in
-their order; doses stripped (strip_fellow: an allowlist, every number goes but dates, day counters, clock times
-and lab or vital values) and the
-text, header fields included, made ASCII with no en/em dash (idp10.FOLD). `removed[]` entries are never read. Writes, only when at least one patient has such text:
+fellow_edited (true, 1, "true", "1") with a non-empty handoff: the fellow's text as written, in its lines, with the
+top-level Plan block first (a line starting 'Plan' with the bullet or indented lines under it, up to the next heading
+or blank line), then the others in their order. The only changes: CRLF read as LF, dashes and other typographic signs
+folded (idp10.FOLD, unicode minus, fractions as '1/2'), ASCII, whitespace trimmed; header fields the same. Nothing is
+removed from the text: numbers, doses, dates and labs stay as written. It is a source: the output rules (no dose, no
+dash, no invention) and their checks (validate_synth, checks_R) apply to what the synthesis writes from it.
+`removed[]` entries are never read. Writes, only when at least one patient has such text:
   out/fellow_edits.txt   one block per patient: '=== <pid> | <room> | <name> | source: Service list, fellow edited
                          <updated_at>' and the lines (the file the synthesis reads, beside out/app_handoffs.txt)
   out/fellow_edits.json  [{pid, mrn, room, name, updated_at, lines}] (the build check reads it)
 and removes both files otherwise. Prints 'FELLOW EDITS OK: ...' then a counts-only PROBE line (last).
 
 `check`: census patients with fellow-edited text that synth_delta.py does not declare: declared means a CHANGES
-entry for the pid whose source carries "Service list, fellow edited", or a WAIVED entry for the pid whose item is
-found in the patient's fellow text (letters only, case-insensitive) or whose reason names the fellow edit (the
-synth_delta DELTA and NEW dicts alone do not count). Prints one line per such pid and "FELLOW CHECK: n of m not declared"; always exits 0.
+entry for the pid whose source carries "Service list, fellow edited", or a WAIVED entry for the pid whose item (8 or
+more characters) is found as a whole-word match in the patient's fellow text (case-insensitive, spaces collapsed),
+or whose reason contains "fellow edit" (the synth_delta DELTA and NEW dicts alone do not count). Prints one line per such pid and "FELLOW CHECK: n of m not declared"; always exits 0.
 """
 import json, os, re, sys
 
@@ -48,84 +50,25 @@ def is_fellow(v):
     return str(v).strip().lower() in ("true", "1")
 
 
-# Doses never leave this step (06.12.2026 review: an ALLOWLIST, not a list of dose shapes). Every numeric expression
-# (digits, written-out numbers, decimals, fractions, ranges, ratios, 'x2') goes, whole, with the unit and frequency
-# words attached after it, a leading 'x', a 'then' or 'of' joining it, EXCEPT a number that is
-#   (a) part of a date dd/mm or dd/mm/yy(yy) (day 1-31, month 1-12);
-#   (b) a day counter: D3, d3, day 3, 'D7 of 14', 'day 3 of 7', 'D3/7';
-#   (c) a clock time: 06:00, 6am, 6 pm;
-#   (d) right after a lab or vital keyword below (never an antimicrobial name), with its natural unit.
-# Lossy on purpose: the processed block is intermediate; the raw text stays in out/app_handoffs.txt.
-_W = (r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
-      r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|"
-      r"half|quarter)")
-NUMW = r"(?:%s(?:[\s-]+(?:and\s+|a\s+)?%s)*)" % (_W, _W)
-NUMD = r"(?:\d+(?:[.,]\d+)*|[.,]\d+|½|¼|¾)"
-NUM1 = r"(?:%s|%s)" % (NUMD, NUMW)
-# the numeric expression: x2 / 2x / ranges / ratios / '24 million' / '50 000'
-NUMX = (r"(?:x\s*)?%s(?:\s*x(?:\s*%s)?)?(?:\s*(?:-|to|/|\\)\s*(?:x\s*)?%s(?:\s*x(?:\s*%s)?)?)*(?:\s+(?:million|thousand|mega))?"
-        % (NUM1, NUM1, NUM1, NUM1))
-UNITW = (r"(?:milligrams?|micrograms?|grams?|grammes?|kilograms?|mgs?|mcgs?|ugs?|µg|gms?|g|gr|"
-         r"international\s+units?|IU|MIU|MU|units?|U|meq|mmol|milli(?:liters?|litres?)|mls?|mL|cc|"
-         r"tabs?|tablets?|caps?|capsules?|vials?|amps?|ampoules?|sachets?|puffs?|drops?|doses?|DS|SS|"
-         r"kg|kilos?|kilograms?|m2|"
-         r"bid|b\.i\.d|tid|t\.i\.d|tds|qid|q\.i\.d|qds|od|o\.d|bd|daily|nocte|mane|stat|once|twice|prn|"
-         r"q\s*\d+\s*h(?:rs?|ours?)?|every\s+\d+\s*h(?:rs?|ours?)?|hourly|weekly|"
-         r"IV|PO|IM|SC|neb|inh|of|a|days?|d|h|hr|hrs|hours?|weeks?|wks?|months?)")
-ATTACH = r"(?:\s*(?:/|\bper\b|\ba\b)?\s*%s\b(?!\s*\d))*" % UNITW   # words after the number, glued by '/', 'per' or a space
-LABKW = (r"(?:CRP|WBC|Hb|Hgb|HB|PCT|procalcitonin|creatinine|creat|Cr|CrCl|eGFR|GFR|platelets?|plt|PLT|lactate|"
-         r"(?-i:K)|(?-i:Na)|bili(?:rubin)?|temp(?:erature)?|Tmax|(?-i:T)|BP|HR|RR|SpO2|sats?|FiO2|UOP|U/O|urine\s+output|"
-         r"trough|AUC|INR|glucose|albumin|ANC|neut(?:rophils?)?|ESR|ferritin|ALT|AST|urea|BUN|pH|MAP)")
-LABUNIT = (r"(?:\s*(?:mg/L|mmol/L|g/dL|mg/dL|g/L|umol/L|ml/min(?:/1\.73\s*m2)?|mL/min|mL/h|ml/h|cc/kg/h(?:r)?|ml/kg/h(?:r)?|"
-           r"bpm|/min|%|C|deg\s*C|x\s*10\^?9(?:/L)?|K/uL|mmHg|ng/mL|ug/mL|mg\.h/L))?")
-LAB = re.compile(r"(?i)(?<![A-Za-z])%s\s*(?:[:=]|\bof\b|\bis\b|\bwas\b|\blevel\b)?\s*[<>~]?\s*%s%s"
-                 r"(?:\s*(?:->|>|\bto\b|\bthen\b|,)\s*%s%s)*" % (LABKW, NUMX, LABUNIT, NUMX, LABUNIT))
-DATE_F = re.compile(r"(?<![\d/.])(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])(?:/(?:\d{4}|\d{2}))?(?![\d/])")
-DAYC_F = re.compile(r"(?i)(?<![A-Za-z])(?:day|D)\s?(?:\d{1,3}|%s)(?:\s*(?:of|/)\s*\d{1,3})?(?![\d.])" % _W)
-CLOCK = re.compile(r"(?i)(?<!\d)(?:[01]?\d|2[0-3])[:h][0-5]\d(?:\s?[ap]m)?(?!\d)|(?<![\d.])(?:1[0-2]|0?[1-9])\s?[ap]\.?m\b\.?")
-NUMBER = re.compile(r"(?i)(?<![A-Za-z0-9])(?<![A-Za-z]-)(?:\bthen\s+|\band\s+then\s+)?%s%s" % (NUMX, ATTACH))
-NUMW_LONE = re.compile(r"(?i)\b%s\b" % NUMW)
-NOT_ABX_KW = None
-EXTRA_ABX = re.compile(r"\b(?:co-?trimoxazole|trimoxazole|cotrim)\b", re.I)   # kept for callers; the allowlist needs no names
-
-
-def strip_fellow(s):
-    """Doses out of a fellow-edited line by the allowlist above: a number survives only inside a date, a day counter,
-    a clock time or a lab/vital value; every other numeric expression goes whole with its attached words."""
-    s = s or ""
-    keep = []
-
-    def hold(m):
-        keep.append(m.group(0))
-        return "\x01%s\x01" % chr(0xE000 + len(keep) - 1)  # no digit in a placeholder: NUMBER would take it
-    for rx in (CLOCK, DAYC_F, DATE_F, LAB):
-        s = rx.sub(hold, s)
-    s = NUMBER.sub(" ", s)
-    s = re.sub(r"(?i)(?<![A-Za-z])x\s*(?=[\s,;.)]|$)", " ", s)        # a lone 'x' left by 'x2' forms
-    s = re.sub(r"(?i)\s*\b(?:then|and then)\s*(?=$|[,;.)])", "", s)  # 'then' whose number went
-    s = re.sub(r"(?i)\b(?:of|per)\s*(?=$|[,;.)])", "", s)
-    s = re.sub(r"\(\s*[,;/]*\s*\)", "", s)
-    s = re.sub(r"\s+([,;.)])", r"\1", s)
-    s = re.sub(r"([,;])(?:\s*[,;])+", r"\1", s)
-    s = re.sub("\x01(.)\x01", lambda m: keep[ord(m.group(1)) - 0xE000], s)
-    return re.sub(r"\s{2,}", " ", s).strip(" ,;/")
+FRACTIONS = {"\u00bd": "1/2", "\u00bc": "1/4", "\u00be": "3/4", "\u2153": "1/3", "\u2154": "2/3", "\u215b": "1/8"}
+DASHES = {"\u2212": "-", "\u2010": "-", "\u2011": "-", "\u2012": "-", "\u2015": "-", "\u00a0": " ", "\u202f": " "}
 
 
 def fold_ascii(s):
-    """en/em dash and the other typographic signs folded (idp10.FOLD), then ASCII only; no dose rule here."""
+    """Dashes and other typographic signs folded (idp10.FOLD, unicode minus, non-breaking spaces), fractions written
+    as '1/2' ('1\u00bd' -> '1 1/2'), then ASCII only. Nothing else is changed."""
     from idp10 import FOLD
     s = str(s or "")
-    for k, v in (("\u00bd", " 0.5 "), ("\u00bc", " 0.25 "), ("\u00be", " 0.75 "), ("\u2153", " 0.33 "), ("\u2154", " 0.67 ")):
-        s = s.replace(k, v)  # a fraction sign becomes a number the dose rules see (never '?')
-    for k, v in FOLD.items():
+    for k, v in FRACTIONS.items():
+        s = re.sub(r"(?<=\d)" + k, " " + v, s).replace(k, v)
+    for k, v in list(DASHES.items()) + list(FOLD.items()):
         s = s.replace(k, v)
     return s.encode("ascii", "replace").decode("ascii")
 
 
 def clean_line(s):
-    """No dose, no en/em dash, ASCII only."""
-    s = fold_ascii(strip_fellow(fold_ascii(s)))
-    return re.sub(r"\s{2,}", " ", s).strip(" ,;")
+    """The line as written: folded to ASCII, whitespace trimmed (runs of spaces made one)."""
+    return re.sub(r"[ \t]{2,}", " ", fold_ascii(s)).strip()
 
 
 def clean_field(s):
@@ -221,14 +164,15 @@ def write(svc_p, census_p, out):
 
 def undeclared(delta_mod, blocks):
     """pids with fellow-edited text that synth_delta.py does not declare: a CHANGES entry whose source carries the
-    label, or a WAIVED entry, declares it; DELTA and NEW alone do not."""
+    label declares it; so does a WAIVED entry whose item (8+ characters) is a whole-word match in the patient's fellow
+    text, or whose reason contains 'fellow edit'. The DELTA and NEW dicts alone do not."""
     ch = getattr(delta_mod, "CHANGES", None) or {}
     wv = getattr(delta_mod, "WAIVED", None) or {}
     ch = ch if isinstance(ch, dict) else {}
     wv = wv if isinstance(wv, dict) else {}
 
     def norm(t):
-        return re.sub(r"\s+", " ", re.sub(r"[^a-z]+", " ", str(t or "").lower())).strip()
+        return re.sub(r"\s+", " ", fold_ascii(t).lower()).strip()
 
     texts = {b.get("pid"): norm(" ".join(b.get("lines") or [])) for b in blocks}
 
@@ -238,7 +182,9 @@ def undeclared(delta_mod, blocks):
             if not isinstance(w, dict):
                 continue
             it = norm(w.get("item"))
-            if (it and it in texts.get(pid, "")) or "fellow" in str(w.get("reason") or "").lower():
+            if len(it) >= 8 and re.search(r"(?<!\w)%s(?!\w)" % re.escape(it), texts.get(pid, "")):
+                return True
+            if "fellow edit" in str(w.get("reason") or "").lower():
                 return True
         es = ch.get(pid) or []
         return any(isinstance(e, dict) and LABEL.lower() in str(e.get("source") or "").lower() for e in es)

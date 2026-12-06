@@ -198,11 +198,12 @@ run raised, and it is a source; a write-up they did not edit is the app's copy o
 - prep, after `out/app_handoffs.txt`: `fellow_edits.py in/service_list.json out/census.json out` links each census
   patient to its service list entry by pid, else by MRN; `removed[]` entries are never read. For each fellow-edited
   entry (true, 1, "true") with text it writes a block to `out/fellow_edits.txt` (`=== <pid> | <room> | <name> |
-  source: Service list, fellow edited <updated_at>`, then the lines, the top-level Plan block first; every number
-  removed except dates, day counters, clock times and lab or vital values (an allowlist, lossy on purpose: the raw
-  text stays in `out/app_handoffs.txt`); no en/em dash, ASCII, header fields included) and the same in
-  `out/fellow_edits.json`; with none, or
-  with no service list, neither file exists (yesterday's are removed). The step line is a counts-only PROBE line.
+  source: Service list, fellow edited <updated_at>`, then the fellow's text as written, the top-level Plan block
+  first; the only changes are CRLF to LF, dashes and typographic signs folded, ASCII, whitespace trimmed, header
+  fields included) and the same in `out/fellow_edits.json`. Nothing is removed from the text: doses, dates and labs
+  stay as written. It is a source: the output rules (no dose, no dash, no invention) apply to everything the
+  synthesis writes from it, and validate_synth and checks_R stay the gate. With no such text, or with no service
+  list, neither file exists (yesterday's are removed). The step line is a counts-only PROBE line.
   Membership is not touched: the service list still drives it in match.py, as before. `out/app_handoffs.txt` is
   unchanged: it still shows every entry's raw text.
 - The synthesis reads `out/fellow_edits.txt` with the day's updates. What an edit changes is declared in CHANGES like
@@ -210,9 +211,9 @@ run raised, and it is a source; a write-up they did not edit is the app's copy o
   source the entry keeps that source's value and gets a `conflicts` entry naming both (build renders it as a "!!"
   line on the next Recap); nothing is overwritten until the clash is resolved.
 - build, after evolve: `fellow_edits.py check synth_delta.py out/fellow_edits.json` lists fellow-edited patients with
-  neither a CHANGES entry whose source carries "Service list, fellow edited" nor a WAIVED entry whose item is in the
-  patient's fellow text or whose reason names the fellow edit (the synth_delta DELTA and NEW dicts alone do not
-  count). A warning, never a gate: each becomes a `[note]` run item in `out/run_items_build.txt`.
+  neither a CHANGES entry whose source carries "Service list, fellow edited" nor a WAIVED entry whose item (8 or more
+  characters) is a whole-word match in the patient's fellow text or whose reason contains "fellow edit" (the
+  synth_delta DELTA and NEW dicts alone do not count). A warning, never a gate: each becomes a `[note]` run item in `out/run_items_build.txt`.
 
 ## Emails (up to four, in this order)
 

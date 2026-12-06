@@ -49,7 +49,8 @@ prep (after the morning gather; inputs under in/):
                  Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt
   fellow edits   in/service_list.json + out/census.json -> out/fellow_edits.txt/.json: fellow-edited write-ups of census
-                 patients (pid, else MRN), Plan block first, no doses, labelled "Service list, fellow edited <updated_at>";
+                 patients (pid, else MRN), the text as written (ASCII folded), Plan block first, labelled "Service list,
+                 fellow edited <updated_at>"; a source only (the output rules and their checks apply to the synthesis);
                  no service list: yesterday's out/fellow_edits.* removed
   cultures       in/cultures.txt (--archive in/cx_archive.json) -> out/cultures.json, out/cultures_packets.txt
   base           idp10 base -> synth_base.py
