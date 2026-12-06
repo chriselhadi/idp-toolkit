@@ -11,7 +11,7 @@ Runs in a fresh cloud container each morning: `bash bootstrap.sh <repo_url> /tmp
 | `recover.py` | Pull an inline tool result out of the session transcript (`--needle`, `--gmail-raw`) so nothing is retyped |
 | `parse_as.py` | Pharmacy AS list email (RAW) -> patients + orders; reads attachments and inline HTML tables |
 | `parse_wards.py` | Ward handoff Google Docs and the Pediatrics Handoff .docx (`read_file_content` spills) -> patient rows with HDR/MEDS/PENDINGS/SYNTHESIS cells; `--probe` shows shape |
-| `fellow_edits.py` | Fellow-edited service list write-ups of census patients -> out/fellow_edits.txt (labelled source, Plan lines first, no doses); `check`: fellow-edited patients with no labelled CHANGES entry and no WAIVED entry |
+| `fellow_edits.py` | Fellow-edited service list write-ups of census patients -> out/fellow_edits.txt (labelled source, Plan block first, numbers kept only in dates, day counters, times and lab values); `check`: fellow-edited patients with no labelled CHANGES entry and no WAIVED entry |
 | `parse_ams.py` | AMS workbook xlsx (`download_file_content` spill) -> archive blocks with fellow, last date, to-dos; `--probe` shows sheets |
 | `match.py` | Membership, stable `pid`, room resolution, AMS audit, AS delta; writes `census.json`, `delta.json`, `flags.txt`, `packets.txt` |
 | `validate_synth.py` | Grammar and voice checks on the hand-written `synth.py`; errors block the build |

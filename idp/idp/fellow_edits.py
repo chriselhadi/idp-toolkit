@@ -12,7 +12,8 @@ is not a source. Membership is not touched: the service list still drives it in 
 For each census patient, linked to a `patients[]` entry by pid, else by MRN (digits only), whose entry is
 fellow_edited (true, 1, "true", "1") with a non-empty handoff: the lines of the text, the Plan block first (a line
 starting 'Plan' with the bullet or indented lines under it, up to the next heading or blank line), then the others in
-their order; doses stripped (strip_fellow: stricter than the ward docs' stripper, written-out numbers too) and the
+their order; doses stripped (strip_fellow: an allowlist, every number goes but dates, day counters, clock times
+and lab or vital values) and the
 text, header fields included, made ASCII with no en/em dash (idp10.FOLD). `removed[]` entries are never read. Writes, only when at least one patient has such text:
   out/fellow_edits.txt   one block per patient: '=== <pid> | <room> | <name> | source: Service list, fellow edited
                          <updated_at>' and the lines (the file the synthesis reads, beside out/app_handoffs.txt)
@@ -20,15 +21,16 @@ text, header fields included, made ASCII with no en/em dash (idp10.FOLD). `remov
 and removes both files otherwise. Prints 'FELLOW EDITS OK: ...' then a counts-only PROBE line (last).
 
 `check`: census patients with fellow-edited text that synth_delta.py does not declare: declared means a CHANGES
-entry for the pid whose source carries "Service list, fellow edited", or a WAIVED entry for the pid (DELTA and NEW
-alone do not count). Prints one line per such pid and "FELLOW CHECK: n of m not declared"; always exits 0.
+entry for the pid whose source carries "Service list, fellow edited", or a WAIVED entry for the pid whose item is
+found in the patient's fellow text (letters only, case-insensitive) or whose reason names the fellow edit (the
+synth_delta DELTA and NEW dicts alone do not count). Prints one line per such pid and "FELLOW CHECK: n of m not declared"; always exits 0.
 """
 import json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 LABEL = "Service list, fellow edited"
-PLAN = re.compile(r"^\W*plan\b", re.I)
+PLAN = re.compile(r"^(?:\*\*|#+\s*)?plan\b", re.I)   # a Plan heading at top level: no indent, no bullet
 
 
 def mrn_key(v):
@@ -46,57 +48,75 @@ def is_fellow(v):
     return str(v).strip().lower() in ("true", "1")
 
 
-# Doses never leave this step. Stricter than the ward docs' stripper: a number written out counts, and any number
-# attached to an antimicrobial name, to a unit, or a 'then N' after a dose goes. Day counters (D3, day 3, d3) and
-# dd/mm dates stay.
+# Doses never leave this step (06.12.2026 review: an ALLOWLIST, not a list of dose shapes). Every numeric expression
+# (digits, written-out numbers, decimals, fractions, ranges, ratios, 'x2') goes, whole, with the unit and frequency
+# words attached after it, a leading 'x', a 'then' or 'of' joining it, EXCEPT a number that is
+#   (a) part of a date dd/mm or dd/mm/yy(yy) (day 1-31, month 1-12);
+#   (b) a day counter: D3, d3, day 3, 'D7 of 14', 'day 3 of 7', 'D3/7';
+#   (c) a clock time: 06:00, 6am, 6 pm;
+#   (d) right after a lab or vital keyword below (never an antimicrobial name), with its natural unit.
+# Lossy on purpose: the processed block is intermediate; the raw text stays in out/app_handoffs.txt.
 _W = (r"(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|"
-      r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|half|a)")
-NUMW = r"(?:%s(?:[\s-]+(?:and\s+)?%s)*)" % (_W, _W)
-NUMD = r"(?:\d{1,3}(?:[ ,]\d{3})+|\d+(?:\.\d+)?)"
-NUM = r"(?:%s|%s)(?:\s*(?:-|to)\s*(?:%s|%s))?(?:\s*(?:million|thousand|mega))?" % (NUMD, NUMW, NUMD, NUMW)
-UNIT = (r"(?:milligrams?|micrograms?|grams?|grammes?|kilograms?|mgs?|mcgs?|ugs?|\u00b5g|gms?|g|gr|"
-        r"international\s+units?|IU|MIU|MU|units?|U|meq|mmol|milli(?:liters?|litres?)|mls?|cc)")
-PER = r"(?:\s*(?:/|\bper\b)\s*(?:kg|kilo(?:gram)?s?|day|d|dose|h|hr|hours?|24\s?h|m2))*"
-DOSE_F = re.compile(r"(?<![\w.])%s\s*%s\b%s(?:\s*x\s*\d+)?(?:\s+of\b)?(?!\s*/\s*d?[lL](?![a-z]))" % (NUM, UNIT, PER), re.I)
-THEN_N = re.compile(r"\s*,?\s*\bthen\s+%s(?:\s*%s\b%s)?(?!\s*(?:days?|weeks?|wks?|months?|hours?|times|doses?)\b)(?=\s|$|[.,;)])"
-                    % (NUM, UNIT, PER), re.I)
-EXTRA_ABX = re.compile(r"\b(?:co-?trimoxazole|trimoxazole|cotrim)\b", re.I)   # local to this step (not in the ward vocabulary)
-UOP = re.compile(r"(?i)\b(?:UOP|U/O|urine output|diuresis)\s*[:=]?\s*\d+(?:\.\d+)?\s*(?:cc|mls?)\s*/\s*kg\s*/\s*h(?:r|our)?\b")
-DAYC = re.compile(r"^(?:D|d|day\s?|Day\s?)\d{1,3}\b")
+      r"seventeen|eighteen|nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundred|thousand|million|"
+      r"half|quarter)")
+NUMW = r"(?:%s(?:[\s-]+(?:and\s+|a\s+)?%s)*)" % (_W, _W)
+NUMD = r"(?:\d+(?:[.,]\d+)*|[.,]\d+|½|¼|¾)"
+NUM1 = r"(?:%s|%s)" % (NUMD, NUMW)
+# the numeric expression: x2 / 2x / ranges / ratios / '24 million' / '50 000'
+NUMX = (r"(?:x\s*)?%s(?:\s*x(?:\s*%s)?)?(?:\s*(?:-|to|/|\\)\s*(?:x\s*)?%s(?:\s*x(?:\s*%s)?)?)*(?:\s+(?:million|thousand|mega))?"
+        % (NUM1, NUM1, NUM1, NUM1))
+UNITW = (r"(?:milligrams?|micrograms?|grams?|grammes?|kilograms?|mgs?|mcgs?|ugs?|µg|gms?|g|gr|"
+         r"international\s+units?|IU|MIU|MU|units?|U|meq|mmol|milli(?:liters?|litres?)|mls?|mL|cc|"
+         r"tabs?|tablets?|caps?|capsules?|vials?|amps?|ampoules?|sachets?|puffs?|drops?|doses?|DS|SS|"
+         r"kg|kilos?|kilograms?|m2|"
+         r"bid|b\.i\.d|tid|t\.i\.d|tds|qid|q\.i\.d|qds|od|o\.d|bd|daily|nocte|mane|stat|once|twice|prn|"
+         r"q\s*\d+\s*h(?:rs?|ours?)?|every\s+\d+\s*h(?:rs?|ours?)?|hourly|weekly|"
+         r"IV|PO|IM|SC|neb|inh|of|a|days?|d|h|hr|hrs|hours?|weeks?|wks?|months?)")
+ATTACH = r"(?:\s*(?:/|\bper\b|\ba\b)?\s*%s\b(?!\s*\d))*" % UNITW   # words after the number, glued by '/', 'per' or a space
+LABKW = (r"(?:CRP|WBC|Hb|Hgb|HB|PCT|procalcitonin|creatinine|creat|Cr|CrCl|eGFR|GFR|platelets?|plt|PLT|lactate|"
+         r"(?-i:K)|(?-i:Na)|bili(?:rubin)?|temp(?:erature)?|Tmax|(?-i:T)|BP|HR|RR|SpO2|sats?|FiO2|UOP|U/O|urine\s+output|"
+         r"trough|AUC|INR|glucose|albumin|ANC|neut(?:rophils?)?|ESR|ferritin|ALT|AST|urea|BUN|pH|MAP)")
+LABUNIT = (r"(?:\s*(?:mg/L|mmol/L|g/dL|mg/dL|g/L|umol/L|ml/min(?:/1\.73\s*m2)?|mL/min|mL/h|ml/h|cc/kg/h(?:r)?|ml/kg/h(?:r)?|"
+           r"bpm|/min|%|C|deg\s*C|x\s*10\^?9(?:/L)?|K/uL|mmHg|ng/mL|ug/mL|mg\.h/L))?")
+LAB = re.compile(r"(?i)(?<![A-Za-z])%s\s*(?:[:=]|\bof\b|\bis\b|\bwas\b|\blevel\b)?\s*[<>~]?\s*%s%s"
+                 r"(?:\s*(?:->|>|\bto\b|\bthen\b|,)\s*%s%s)*" % (LABKW, NUMX, LABUNIT, NUMX, LABUNIT))
+DATE_F = re.compile(r"(?<![\d/.])(?:0?[1-9]|[12]\d|3[01])/(?:0?[1-9]|1[0-2])(?:/(?:\d{4}|\d{2}))?(?![\d/])")
+DAYC_F = re.compile(r"(?i)(?<![A-Za-z])(?:day|D)\s?(?:\d{1,3}|%s)(?:\s*(?:of|/)\s*\d{1,3})?(?![\d.])" % _W)
+CLOCK = re.compile(r"(?i)(?<!\d)(?:[01]?\d|2[0-3])[:h][0-5]\d(?:\s?[ap]m)?(?!\d)|(?<![\d.])(?:1[0-2]|0?[1-9])\s?[ap]\.?m\b\.?")
+NUMBER = re.compile(r"(?i)(?<![A-Za-z0-9])(?<![A-Za-z]-)(?:\bthen\s+|\band\s+then\s+)?%s%s" % (NUMX, ATTACH))
+NUMW_LONE = re.compile(r"(?i)\b%s\b" % NUMW)
+NOT_ABX_KW = None
+EXTRA_ABX = re.compile(r"\b(?:co-?trimoxazole|trimoxazole|cotrim)\b", re.I)   # kept for callers; the allowlist needs no names
 
 
 def strip_fellow(s):
-    """Doses out of a fellow-edited line (see above)."""
-    from parse_wards import peds_strip_doses, abx_starts
-    s0 = s = s or ""
+    """Doses out of a fellow-edited line by the allowlist above: a number survives only inside a date, a day counter,
+    a clock time or a lab/vital value; every other numeric expression goes whole with its attached words."""
+    s = s or ""
     keep = []
 
     def hold(m):
         keep.append(m.group(0))
-        return "\x01%d\x01" % (len(keep) - 1)  # not the ward stripper's \x00 sentinel
-    s = UOP.sub(hold, s)  # urine output is a measurement, not a dose
-    s = DOSE_F.sub(" ", s)
-    # a number right after an antimicrobial name ('cotrimoxazole 960', 'pip/tazo 4.5', 'Mero 1', '875/125'); a dd/mm
-    # date and a day counter stay
-    starts = sorted(set(abx_starts(s)) | {m.start() for m in EXTRA_ABX.finditer(s)})
-    for k in reversed(starts):
-        m = re.match(r"[A-Za-z][A-Za-z-]*(?:\s?/\s?[A-Za-z]+)?(?:[ /-]?(?:G|tazo|SMX)\b)?", s[k:])
-        e = k + (m.end() if m else 0)
-        r = re.match(r"\s+(?!\d{1,2}/\d{1,2}\b)(%s(?:\s*/\s*%s)?)(?![\w/])" % (NUM, NUMD), s[e:], re.I)
-        if r and not DAYC.match(s[e:].lstrip()):
-            s = s[:e] + s[e + r.end():]
-    s = peds_strip_doses(s)
-    if re.sub(r"\s+", "", s) != re.sub(r"\s+", "", s0):   # a dose went: a bare 'then N' after it is its next dose
-        s = THEN_N.sub("", s)
-        s = re.sub(r"\s*,?\s*\bthen\s*(?=$|[.,;)])", "", s)   # 'loading then <dose>': the dose went, 'then' too
-    s = re.sub(r"\x01(\d+)\x01", lambda m: keep[int(m.group(1))], s)
-    return re.sub(r"\s{2,}", " ", s).strip(" ,;")
+        return "\x01%s\x01" % chr(0xE000 + len(keep) - 1)  # no digit in a placeholder: NUMBER would take it
+    for rx in (CLOCK, DAYC_F, DATE_F, LAB):
+        s = rx.sub(hold, s)
+    s = NUMBER.sub(" ", s)
+    s = re.sub(r"(?i)(?<![A-Za-z])x\s*(?=[\s,;.)]|$)", " ", s)        # a lone 'x' left by 'x2' forms
+    s = re.sub(r"(?i)\s*\b(?:then|and then)\s*(?=$|[,;.)])", "", s)  # 'then' whose number went
+    s = re.sub(r"(?i)\b(?:of|per)\s*(?=$|[,;.)])", "", s)
+    s = re.sub(r"\(\s*[,;/]*\s*\)", "", s)
+    s = re.sub(r"\s+([,;.)])", r"\1", s)
+    s = re.sub(r"([,;])(?:\s*[,;])+", r"\1", s)
+    s = re.sub("\x01(.)\x01", lambda m: keep[ord(m.group(1)) - 0xE000], s)
+    return re.sub(r"\s{2,}", " ", s).strip(" ,;/")
 
 
 def fold_ascii(s):
     """en/em dash and the other typographic signs folded (idp10.FOLD), then ASCII only; no dose rule here."""
     from idp10 import FOLD
     s = str(s or "")
+    for k, v in (("\u00bd", " 0.5 "), ("\u00bc", " 0.25 "), ("\u00be", " 0.75 "), ("\u2153", " 0.33 "), ("\u2154", " 0.67 ")):
+        s = s.replace(k, v)  # a fraction sign becomes a number the dose rules see (never '?')
     for k, v in FOLD.items():
         s = s.replace(k, v)
     return s.encode("ascii", "replace").decode("ascii")
@@ -120,11 +140,11 @@ BULLET = re.compile(r"^(?:\s+\S|\s*(?:[-*\u2022\u2013\u2014>]|\d{1,2}[.)])\s*\S)
 def ordered_lines(text):
     """The text's lines (blank ones dropped), Plan blocks first: a 'Plan' line with the bullet or indented lines
     under it, up to the next heading or blank line, moved as a unit; the other lines after, in their order."""
-    raw = str(text or "").replace("\r", "\n").split("\n")
+    raw = str(text or "").replace("\r\n", "\n").replace("\r", "\n").split("\n")  # CRLF first: no false blank line
     plan, rest, i = [], [], 0
     while i < len(raw):
         l = raw[i]
-        if PLAN.match(l):
+        if PLAN.match(l):  # the raw line: an indented or bulleted 'Plan' inside another list stays where it is
             plan.append(l.strip()); i += 1
             while i < len(raw) and raw[i].strip() and BULLET.match(raw[i]) and not (HEADING.match(raw[i]) and not raw[i][:1].isspace()):
                 plan.append(raw[i].strip()); i += 1
@@ -159,7 +179,7 @@ def extract(svc, census):
             n["empty"] += 1
             continue
         n[how] += 1
-        n["plan"] += sum(1 for l in lines if PLAN.match(l))  # Plan heading lines
+        n["plan"] += sum(1 for l in lines if PLAN.match(l))  # Plan heading lines (top level, first in the block)
         n["lines"] += len(lines)
         blocks.append({"pid": clean_field(c.get("pid")), "mrn": clean_field(c.get("mrn") or q.get("mrn")),
                        "room": clean_field(c.get("room") or q.get("room")) or "?", "name": clean_field(c.get("name") or q.get("name")),
@@ -207,9 +227,19 @@ def undeclared(delta_mod, blocks):
     ch = ch if isinstance(ch, dict) else {}
     wv = wv if isinstance(wv, dict) else {}
 
+    def norm(t):
+        return re.sub(r"\s+", " ", re.sub(r"[^a-z]+", " ", str(t or "").lower())).strip()
+
+    texts = {b.get("pid"): norm(" ".join(b.get("lines") or [])) for b in blocks}
+
     def declared(pid):
-        if wv.get(pid):
-            return True
+        # a waiver declares the edit only when its item is in the patient's fellow text, or its reason names the edit
+        for w in wv.get(pid) or []:
+            if not isinstance(w, dict):
+                continue
+            it = norm(w.get("item"))
+            if (it and it in texts.get(pid, "")) or "fellow" in str(w.get("reason") or "").lower():
+                return True
         es = ch.get(pid) or []
         return any(isinstance(e, dict) and LABEL.lower() in str(e.get("source") or "").lower() for e in es)
     return [b for b in blocks if not declared(b.get("pid"))]

@@ -8,15 +8,17 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FELLOW TESTS O
       a missing or empty handoff gives nothing; Plan first; no dose, no en/em dash, ASCII
   F2  CLI: out/fellow_edits.txt and .json with the label and updated_at, a counts-only PROBE line; no fellow-edited
       text: no files (stale ones removed)
-  F3  check: declared = a CHANGES entry with the label as source, or WAIVED; DELTA, NEW, an unlabelled CHANGES entry
-      do not count; always exit 0
+  F3  check: declared = a CHANGES entry with the label as source, or a WAIVED entry whose item is in the fellow text
+      or whose reason names the fellow edit; the synth_delta DELTA and NEW dicts and an unlabelled CHANGES entry do not
+      count; always exit 0
   F4  run.py prep on the stage: the fellow edits step, its PROBE line, the files; a patient the fellow removed in the
       service list is off the census and has no block
   F5  run.py build: a census pid whose DELTA is a plain update and CHANGES is empty is undeclared: a [note] run item;
       a WAIVED pid is declared; the build still passes
-  F6  doses: written-out numbers, ranges, units, numbers after an antimicrobial name, 'then N' after a dose; day
-      counters, dates and lab values stay (the review's strings and an adversarial set)
-  F7  the Plan block moves as a unit (heading plus bullet or indented lines up to the next heading or blank line)
+  F6  doses by allowlist: every number goes whole with its attached words except dates, day counters, clock times and
+      lab or vital values (both reviews' strings, a keep set, and a seeded fuzz of 3000 dose phrases)
+  F7  the Plan block moves as a unit (heading plus bullet or indented lines up to the next heading or blank line);
+      CRLF read as one line break; only a top-level Plan heading moves
   F8  header fields (room, name, updated_at) ASCII with no en/em dash in the txt and the json
   F9  run.py prep with no service list removes yesterday's out/fellow_edits.*
   D1  run.py prep and build against main's code: byte-identical outputs when no service list entry is fellow edited,
@@ -104,7 +106,8 @@ ok("f1_plan_first", B["P1"]["lines"][0].startswith("Plan: narrow to ceftriaxone"
 allt = " ".join(l for b in blocks for l in b["lines"])
 ok("f1_no_dose_no_dash", not find_doses(allt) and not re.search(r"\d\s?(?:g|mg)\b|\d\s?mg/kg", allt) and "–" not in allt
    and "—" not in allt and all(ord(ch) < 128 for ch in allt)
-   and "Meropenem IV q8h D4 - Vanco q12h stopped" in B["P1"]["lines"], B["P1"]["lines"])
+   and "Meropenem D4 - Vanco stopped" in B["P1"]["lines"]
+   and B["P1"]["lines"][0] == "Plan: narrow to ceftriaxone if the culture allows, stop day 7", B["P1"]["lines"])
 ok("f1_fields", B["P1"]["updated_at"] == "2026-09-07T07:10:00Z" and B["P3"]["pid"] == "P3" and B["P3"]["mrn"] == "900103"
    and B["P1"]["room"] == "401")
 ok("f1_dates_kept", "cultures 05/09 pending" in allt)
@@ -136,38 +139,77 @@ open(dp, "w").write("DELTA = {'P1': {'updates': ['no change']}}\nNEW = {'P6': {}
                      "CHANGES = {'P2': [{'field': 'id_plan', 'kind': 'AMENDED', 'old': 'a', 'new': 'b', "
                      "'source': 'Service list, fellow edited 2026-09-07T07:10:00Z'}], "
                      "'P4': [{'field': 'id_plan', 'kind': 'AMENDED', 'old': 'a', 'new': 'b', 'source': 'ward doc'}]}\n"
-                     "WAIVED = {'P5': [{'item': 'Plan: x', 'reason': 'changes nothing'}]}\n")
+                     "WAIVED = {'P5': [{'item': 'PLAN:  keep  as is', 'reason': 'changes nothing'}], "
+                     "'P7': [{'item': 'Blood culture 05/09', 'reason': 'not relevant'}], "
+                     "'P8': [{'item': 'other text', 'reason': 'the fellow edit adds nothing new'}]}\n")
 jp = os.path.join(W, "fe.json")
-json.dump([{"pid": p_, "room": "40" + p_[1], "updated_at": "t"} for p_ in ("P1", "P2", "P3", "P4", "P5", "P6")], open(jp, "w"))
+json.dump([{"pid": p_, "room": "40" + p_[1], "updated_at": "t", "lines": ["Plan: keep as is", "Second line"]}
+           for p_ in ("P1", "P2", "P3", "P4", "P5", "P6", "P7", "P8")], open(jp, "w"))
 rc, o = run(os.path.join(I, "fellow_edits.py"), "check", dp, jp)
-ok("f3_changes_or_waived_only", rc == 0 and [l.split()[2] for l in o.splitlines() if l.startswith("FELLOW UNDECLARED")] == ["P1", "P3", "P4", "P6"]
-   and "FELLOW CHECK: 4 of 6 not declared" in o, o)
+ok("f3_changes_or_matching_waiver", rc == 0 and [l.split()[2] for l in o.splitlines() if l.startswith("FELLOW UNDECLARED")]
+   == ["P1", "P3", "P4", "P6", "P7"] and "FELLOW CHECK: 5 of 8 not declared" in o, o)
 
-# ======================================================================= F6 doses
-DOSES = {"pip/tazo 4.5 q6h": "pip/tazo q6h", "cotrimoxazole 960 BID": "cotrimoxazole BID", "Penicillin 24 million IU/day": "Penicillin",
-         "Vanco fifteen mg/kg q6h": "Vanco q6h", "one gram IV ceftriaxone": "IV ceftriaxone", "two grams of ceftriaxone OD": "ceftriaxone OD",
+# ======================================================================= F6 doses (allowlist)
+DOSES = {"pip/tazo 4.5 q6h": "pip/tazo", "cotrimoxazole 960 BID": "cotrimoxazole", "Penicillin 24 million IU/day": "Penicillin",
+         "Vanco fifteen mg/kg q6h": "Vanco", "one gram IV ceftriaxone": "ceftriaxone", "two grams of ceftriaxone OD": "ceftriaxone OD",
          "five milligrams per kilo": "", "azithro 10 mg/kg day 1 then 5": "azithro day 1", "voriconazole 6 mg/kg x2 then 4": "voriconazole",
-         "Gent 7mg/kg OD D2": "Gent OD D2", "Amikacin 15 mg per kg once daily": "Amikacin once daily", "Augmentin 1.2g TDS": "Augmentin TDS",
-         "Meropenem 2 grams every 8 hours": "Meropenem every 8 hours", "Ceftriaxone 100mg/kg/day max 4g": "Ceftriaxone max",
-         "fluconazole 12mg/kg loading then 6mg/kg": "fluconazole loading", "Ampicillin 200 mg/kg/day divided q6h": "Ampicillin divided q6h",
-         "Cefazolin 2g x1 pre-op": "Cefazolin pre-op", "TMP-SMX 160/800 BID": "TMP-SMX BID", "Acyclovir 10mg/kg q8h D5": "Acyclovir q8h D5",
-         "Mero 1 g q8h d3": "Mero q8h d3", "Co-trimoxazole 480 mg OD": "Co-trimoxazole OD", "half a gram of vanco": "vanco",
-         "Pen G 2.4 MU q4h": "Pen G q4h", "Ceftriaxone 50-75 mg/kg OD": "Ceftriaxone OD", "vanco 1g IV q12h day 1 IV": "vanco IV q12h day 1 IV",
-         "Meropenem 1 g IV q8h D4 – Vanco 15mg/kg q12h stopped": "Meropenem IV q8h D4 - Vanco q12h stopped",
-         "Vanco twenty five mg/kg load": "Vanco load", "Mero 1": "Mero"}
-KEEP = ["day 3 of 7", "D3/7 ceftriaxone", "Ceftriaxone started 03/12", "CRP 40 mg/L, then 12", "Plan: stop day 7, then 5 days oral",
-        "Vanco trough 15-20", "Albumin 30 g/L", "UOP 3 cc/kg/h"]
+         "fluc 400 day 3": "fluc day 3", "Cipro 400 IV, 500 PO": "Cipro", "Amoxiclav 875/125 bid": "Amoxiclav", "SMX-TMP 800/160": "SMX-TMP",
+         "Bactrim DS 2 tabs bid": "Bactrim DS", "Gentamicin x2 then 4": "Gentamicin", "teicoplanin 6/kg x3 then 6/kg": "teicoplanin",
+         "Flagyl 7.5/kg": "Flagyl", "Isavuconazole 200 x6 then 200 daily": "Isavuconazole", "mero 40 mg per kilo per dose": "mero",
+         "Mero 1 g q8h d3": "Mero d3", "Meropenem 1 g IV q8h D4 – Vanco 15mg/kg q12h stopped": "Meropenem D4 - Vanco stopped",
+         "half a gram of vanco": "vanco", "Pen G 2.4 MU q4h": "Pen G", "Ceftriaxone 50-75 mg/kg OD": "Ceftriaxone", "2x1g vanco": "vanco",
+         "Gent 7mg/kg OD D2": "Gent D2", "Augmentin 1.2g TDS": "Augmentin", "Mero 1": "Mero", "Co-trimoxazole 480 mg OD": "Co-trimoxazole",
+         "Plan: stop day 7, then 5 days oral": "Plan: stop day 7, oral"}
+KEEP = {"HB 9 g/dL": "HB 9 g/dL", "glucose 180 mg/dL": "glucose 180 mg/dL", "eGFR 45 ml/min": "eGFR 45 ml/min", "day 3 of 7": "day 3 of 7",
+        "D7 of 14": "D7 of 14", "D3/7 ceftriaxone": "D3/7 ceftriaxone", "Ceftriaxone started 03/12": "Ceftriaxone started 03/12",
+        "CRP 40 mg/L, then 12": "CRP 40 mg/L", "Vanco trough 15-20": "Vanco trough 15-20", "AUC 400-600": "AUC 400-600",
+        "UOP 3 cc/kg/h": "UOP 3 cc/kg/h", "BCx 05/09 at 06:00 neg": "BCx 05/09 at 06:00 neg", "T 38.5 at 6pm": "T 38.5 at 6pm",
+        "BP 120/80, HR 110 bpm, SpO2 95%": "BP 120/80, HR 110 bpm, SpO2 95%", "K 4.5 Na 135": "K 4.5 Na 135",
+        "COVID-19 negative, B12 low": "COVID-19 negative, B12 low", "Albumin 30 g/L": "Albumin 30 g/L", "CRP 80 -> 40 mg/L": "CRP 80 -> 40 mg/L"}
 got6 = {k: FE.clean_line(k) for k in DOSES}
-ok("f6_review_and_adversarial_doses", got6 == DOSES, {k: v for k, v in got6.items() if v != DOSES[k]})
-OWN = re.compile(r"(?i)\b(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|ten|twelve|fifteen|twenty)\s*(?:mg|g|grams?|milligrams?|IU|MU|units?|mcg)\b"
-                 r"|\bthen\s+\d+\s*$|\d+\s*/\s*\d{3,}|\d{3,}\s*/\s*\d+|\b(?:cotrimoxazole|tazo|mero|pip/tazo)\s+\d")
-ok("f6_no_dose_left", not any(find_doses(v) or OWN.search(v) for v in got6.values()), [v for v in got6.values() if find_doses(v) or OWN.search(v)])
-ok("f6_kept", [FE.clean_line(k) for k in KEEP] == KEEP, [FE.clean_line(k) for k in KEEP])
+ok("f6_doses_go_whole", got6 == DOSES, {k: v for k, v in got6.items() if v != DOSES[k]})
+gotk = {k: FE.clean_line(k) for k in KEEP}
+ok("f6_labs_dates_counters_kept", gotk == KEEP, {k: v for k, v in gotk.items() if v != KEEP[k]})
+PROTECT = re.compile(r"(?i)(?<![\d/])\d{1,2}/\d{1,2}(?:/\d{2,4})?(?![\d/])|(?<![A-Za-z])(?:day|D)\s?\d{1,3}(?:\s*(?:of|/)\s*\d{1,3})?"
+                     r"|\d{1,2}[:h]\d\d|\d{1,2}\s?[ap]m|(?:COVID-19|B12|SpO2|CD4|H1N1)")
+
+
+def leftovers(o):
+    """digits outside a date, a day counter, a clock time or a named code (independent of find_doses)."""
+    return re.findall(r"\d", PROTECT.sub(" ", o))
+
+
+ok("f6_no_digit_left", not any(leftovers(v) or find_doses(v) for v in got6.values()), {k: v for k, v in got6.items() if leftovers(v)})
+import random  # noqa: E402
+rnd = random.Random(20261206)
+DRUGS = ["Vancomycin", "Vanco", "Meropenem", "Mero", "pip/tazo", "Piperacillin-Tazobactam", "Ceftriaxone", "Cefotaxime", "Ampicillin",
+         "Gentamicin", "Gent", "Amikacin", "Cipro", "Levofloxacin", "Fluconazole", "fluc", "Voriconazole", "Isavuconazole", "Acyclovir",
+         "Cotrimoxazole", "Bactrim DS", "SMX-TMP", "Amoxiclav", "Augmentin", "Clindamycin", "Flagyl", "Azithro", "Teicoplanin",
+         "Linezolid", "Colistin", "Caspofungin", "Pen G", "Doxy", "Rifampicin", "Ertapenem", "Cefazolin", "Oseltamivir"]
+NUMS = ["1", "2", "4.5", "1.2", "0.5", "15", "40", "100", "400", "500", "875/125", "800/160", "50-75", "10 to 20", "50 000", "24 million",
+        "fifteen", "one", "two", "half a", "twenty five", "½", "7.5", "960", "6", "3"]
+UNITS = ["mg", "g", "grams", "gram", "mg/kg", "mg/kg/day", "mg per kilo per dose", "/kg", "IU", "MU", "units", "IU/kg", "mcg", "ml",
+         "tabs", "caps", "vial", "mg/kg/dose", "", "g IV", "mg PO"]
+FREQ = ["bid", "tid", "qid", "q6h", "q8h", "q12h", "daily", "OD", "x2", "x3 then 6/kg", "then 5", "then 200 daily", "every 8 hours",
+        "TDS", "", "once", "stat"]
+CTX = [("", ""), ("D3 ", "D3"), ("day 2 ", "day 2"), ("from 05/09 ", "05/09"), ("", "")]
+bad = []
+for _ in range(3000):
+    pre, must = rnd.choice(CTX)
+    ph = "%s%s %s %s %s" % (pre, rnd.choice(DRUGS), rnd.choice(NUMS), rnd.choice(UNITS), rnd.choice(FREQ))
+    o = FE.clean_line(ph)
+    if leftovers(o) or find_doses(o) or (must and must not in o) or re.search(
+            r"(?i)(?<![A-Za-z])(?:mg|mcg|IU|MU|units?|grams?|gram|tabs|caps|vial|ml)\b|/kg|\bthen\b|\bx\d", o):
+        bad.append((ph, o))
+ok("f6_fuzz_3000_phrases", not bad, bad[:8])
 
 # ======================================================================= F7 Plan block
 T7 = "Hx: fever\nPlan:\n - stop vanco\n - narrow to ceftriaxone\nMicro: BCx 05/09 neg\n  indented note\n\nPlan: second block\n- with a bullet\nCovid: neg"
 ok("f7_plan_block_unit", FE.ordered_lines(T7) == ["Plan:", "- stop vanco", "- narrow to ceftriaxone", "Plan: second block", "- with a bullet",
                                                  "Hx: fever", "Micro: BCx 05/09 neg", "indented note", "Covid: neg"], FE.ordered_lines(T7))
+ok("f7_crlf_and_top_level_only", FE.ordered_lines("A\r\nPlan:\r\n - x\r\n - y\r\nB: z") == ["Plan:", "- x", "- y", "A", "B: z"]
+   and FE.ordered_lines("Hx:\n- Plan: old plan inside a list\n  Plan: indented\nPlan: real\n- a")
+   == ["Plan: real", "- a", "Hx:", "- Plan: old plan inside a list", "Plan: indented"])
 ok("f7_block_ends_at_blank_and_heading", FE.ordered_lines("A\nPlan: x\n  y\n\n  z\nB: w") == ["Plan: x", "y", "A", "z", "B: w"]
    and FE.ordered_lines("Plan: x\nNext line plain\n- bullet") == ["Plan: x", "Next line plain", "- bullet"])
 
@@ -206,7 +248,8 @@ if STAGE and os.path.isdir(STAGE):
     shutil.copytree(STAGE, S5)
     sd5 = open(os.path.join(S5, "synth_delta.py"), encoding="utf-8").read()
     ok("f5_fixture_shape", "'P0002'" in sd5 and "CHANGES = {}" in sd5 and "WAIVED = {'P0001'" in sd5.replace('"', "'"))
-    fe5 = [{"pid": "P0001", "room": "708B", "name": "x", "updated_at": "2026-09-07T07:10:00Z", "lines": ["Plan: x"]},
+    fe5 = [{"pid": "P0001", "room": "708B", "name": "x", "updated_at": "2026-09-07T07:10:00Z",
+            "lines": ["Plan: x", "Blood I: Klebsiella pneumoniae, narrow when sensitivities are back"]},
            {"pid": "P0002", "room": "ICU4B", "name": "y", "updated_at": "2026-09-07T07:12:00Z", "lines": ["Plan: y"]}]
     json.dump(fe5, open(os.path.join(S5, "out", "fellow_edits.json"), "w", encoding="utf-8"))
     rc, o = run(os.path.join(I, "run.py"), "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S5)
