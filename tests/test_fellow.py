@@ -4,16 +4,23 @@
 Usage: test_fellow.py <toolkit idp/idp dir> <workdir> [<stage dir left by test_stages.py>]
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FELLOW TESTS OK" at the end.
 
-  F1  extract: fellow_edited true linked by pid, else by MRN; fellow_edited false and removed[] entries give nothing;
-      a missing or empty handoff gives nothing; Plan lines first; no dose, no en/em dash, ASCII
+  F1  extract: fellow_edited (true, 1, "true") linked by pid, else by MRN; false and removed[] entries give nothing;
+      a missing or empty handoff gives nothing; Plan first; no dose, no en/em dash, ASCII
   F2  CLI: out/fellow_edits.txt and .json with the label and updated_at, a counts-only PROBE line; no fellow-edited
       text: no files (stale ones removed)
-  F3  check: pids with fellow-edited text in none of DELTA, NEW, CHANGES, WAIVED; always exit 0
+  F3  check: declared = a CHANGES entry with the label as source, or WAIVED; DELTA, NEW, an unlabelled CHANGES entry
+      do not count; always exit 0
   F4  run.py prep on the stage: the fellow edits step, its PROBE line, the files; a patient the fellow removed in the
       service list is off the census and has no block
-  F5  run.py build: an undeclared fellow-edited pid becomes a [note] run item; the build still passes
-  D1  run.py prep against main's code: byte-identical outputs when no service list entry is fellow edited, and
-      when there is no service list; match.py unchanged
+  F5  run.py build: a census pid whose DELTA is a plain update and CHANGES is empty is undeclared: a [note] run item;
+      a WAIVED pid is declared; the build still passes
+  F6  doses: written-out numbers, ranges, units, numbers after an antimicrobial name, 'then N' after a dose; day
+      counters, dates and lab values stay (the review's strings and an adversarial set)
+  F7  the Plan block moves as a unit (heading plus bullet or indented lines up to the next heading or blank line)
+  F8  header fields (room, name, updated_at) ASCII with no en/em dash in the txt and the json
+  F9  run.py prep with no service list removes yesterday's out/fellow_edits.*
+  D1  run.py prep and build against main's code: byte-identical outputs when no service list entry is fellow edited,
+      and when there is no service list; match.py unchanged
 """
 import json, os, re, shutil, subprocess, sys
 
@@ -76,16 +83,21 @@ def service_list(census_pids):
 # ======================================================================= F1 extract
 CEN = [{"pid": "P1", "mrn": "900101", "room": "401", "name": "Ann Example"}, {"pid": "P2", "mrn": "900102", "room": "402", "name": "Ben Example"},
        {"pid": "P3", "mrn": "900103", "room": "403", "name": "Cid Example"}, {"pid": "P4", "mrn": "", "room": "404", "name": "Dee Example"},
-       {"pid": "P5", "mrn": "900105", "room": "405", "name": "Eve Example"}, {"pid": "P6", "mrn": "900106", "room": "406", "name": "Fay Example"}]
+       {"pid": "P5", "mrn": "900105", "room": "405", "name": "Eve Example"}, {"pid": "P6", "mrn": "900106", "room": "406", "name": "Fay Example"},
+       {"pid": "P7", "mrn": "900107", "room": "407", "name": "Gus Example"}, {"pid": "P8", "mrn": "900108", "room": "408", "name": "Hal Example"}]
 SVC = {"patients": [entry("P1", "900101", "Ann Example", True, TEXT_A), entry("P2", "900102", "Ben Example", False, "Plan: auto"),
-                    entry("PX", "0900103", "Cid Example", True, "Plan: by MRN"), entry("P4", "", "Dee Example", True),
-                    entry("P5", "900105", "Eve Example", True, "   \n  "), entry("P9", "900109", "Not Oncensus", True, "Plan: x")],
+                    entry("PX", "0900103", "Cid Example", "true", "Plan: by MRN"), entry("P4", "", "Dee Example", True),
+                    entry("P5", "900105", "Eve Example", True, "   \n  "), entry("P9", "900109", "Not Oncensus", True, "Plan: x"),
+                    entry("P7", "900107", "Gus Example", 1, "Plan: one as a number"),
+                    entry("P8", "900108", "Hal Example", "false", "Plan: false as text")],
        "removed": [entry("P6", "900106", "Fay Example", True, "Plan: removed")]}
 blocks, n = FE.extract(SVC, CEN)
 B = {b["pid"]: b for b in blocks}
-ok("f1_linked", set(B) == {"P1", "P3"} and n["by_pid"] == 1 and n["by_mrn"] == 1 and n["linked"] == 2, (sorted(B), n))
-ok("f1_not_edited_removed_empty", "P2" not in B and "P6" not in B and "P4" not in B and "P5" not in B and n["empty"] == 2
-   and n["removed"] == 1 and n["not_on_census"] == 1 and n["fellow"] == 5, n)
+ok("f1_linked", set(B) == {"P1", "P3", "P7"} and n["by_pid"] == 2 and n["by_mrn"] == 1 and n["linked"] == 3, (sorted(B), n))
+ok("f1_not_edited_removed_empty", "P2" not in B and "P6" not in B and "P4" not in B and "P5" not in B and "P8" not in B
+   and n["empty"] == 2 and n["removed"] == 1 and n["not_on_census"] == 1 and n["fellow"] == 6 and n["fellow_loose"] == 2, n)
+ok("f1_truthiness", [FE.is_fellow(v) for v in (True, 1, "true", "True", "1", " TRUE ", False, 0, "false", "0", None, "", 2, "yes")]
+   == [True] * 6 + [False] * 8)
 ok("f1_plan_first", B["P1"]["lines"][0].startswith("Plan: narrow to ceftriaxone") and len(B["P1"]["lines"]) == 3
    and FE.ordered_lines(TEXT_C) == ["Plan: no antibiotics", "Plan: review 08/09", "Self-limiting rash", "Covid negative"],
    B["P1"]["lines"])
@@ -105,11 +117,11 @@ json.dump(SVC, open(sp, "w")); json.dump({"patients": CEN}, open(cp, "w"))
 rc, o = run(os.path.join(I, "fellow_edits.py"), sp, cp, od)
 txt = open(os.path.join(od, "fellow_edits.txt"), encoding="utf-8").read()
 ok("f2_files_and_label", rc == 0 and "=== P1 | 401 | Ann Example | source: Service list, fellow edited 2026-09-07T07:10:00Z" in txt
-   and "=== P3 |" in txt and len(json.load(open(os.path.join(od, "fellow_edits.json")))) == 2, o + txt)
+   and "=== P3 |" in txt and len(json.load(open(os.path.join(od, "fellow_edits.json")))) == 3, o + txt)
 pl = [l for l in o.splitlines() if l.startswith("PROBE fellow_edits:")]
-ok("f2_probe_counts_only", pl and pl[0] == ("PROBE fellow_edits: 6 service list entries, 5 fellow edited, 2 linked to census (1 by pid, "
-                                            "1 by MRN), 1 fellow edited not on census, 2 with empty text, 1 removed entries not read; "
-                                            "4 lines, 2 Plan lines") and o.strip().splitlines()[-1] == pl[0]
+ok("f2_probe_counts_only", pl and pl[0] == ("PROBE fellow_edits: 8 service list entries, 6 fellow edited (2 marked as text or number), "
+                                            "3 linked to census (2 by pid, 1 by MRN), 1 fellow edited not on census, 2 with empty text, "
+                                            "1 removed entries not read; 5 lines, 3 Plan lines") and o.strip().splitlines()[-1] == pl[0]
    and not any(x in o for x in ("Example", "900101", "ceftriaxone")), o)
 json.dump({"patients": [dict(q, fellow_edited=False) for q in SVC["patients"]]}, open(sp, "w"))
 rc, o = run(os.path.join(I, "fellow_edits.py"), sp, cp, od)
@@ -120,13 +132,54 @@ ok("f2_missing_service_list", rc == 0 and "0 service list entries" in o, o)
 
 # ======================================================================= F3 check
 dp = os.path.join(W, "synth_delta.py")
-open(dp, "w").write("DELTA = {'P1': {'updates': ['x']}}\nNEW = {}\nCHANGES = {'P2': []}\nWAIVED = {}\n")
+open(dp, "w").write("DELTA = {'P1': {'updates': ['no change']}}\nNEW = {'P6': {}}\n"
+                     "CHANGES = {'P2': [{'field': 'id_plan', 'kind': 'AMENDED', 'old': 'a', 'new': 'b', "
+                     "'source': 'Service list, fellow edited 2026-09-07T07:10:00Z'}], "
+                     "'P4': [{'field': 'id_plan', 'kind': 'AMENDED', 'old': 'a', 'new': 'b', 'source': 'ward doc'}]}\n"
+                     "WAIVED = {'P5': [{'item': 'Plan: x', 'reason': 'changes nothing'}]}\n")
 jp = os.path.join(W, "fe.json")
-json.dump([{"pid": "P1", "room": "401", "updated_at": "t"}, {"pid": "P2", "room": "402", "updated_at": "t"},
-           {"pid": "P3", "room": "403", "updated_at": "t"}], open(jp, "w"))
+json.dump([{"pid": p_, "room": "40" + p_[1], "updated_at": "t"} for p_ in ("P1", "P2", "P3", "P4", "P5", "P6")], open(jp, "w"))
 rc, o = run(os.path.join(I, "fellow_edits.py"), "check", dp, jp)
-ok("f3_undeclared", rc == 0 and [l.split()[2] for l in o.splitlines() if l.startswith("FELLOW UNDECLARED")] == ["P3"]
-   and "FELLOW CHECK: 1 of 3 not declared" in o, o)
+ok("f3_changes_or_waived_only", rc == 0 and [l.split()[2] for l in o.splitlines() if l.startswith("FELLOW UNDECLARED")] == ["P1", "P3", "P4", "P6"]
+   and "FELLOW CHECK: 4 of 6 not declared" in o, o)
+
+# ======================================================================= F6 doses
+DOSES = {"pip/tazo 4.5 q6h": "pip/tazo q6h", "cotrimoxazole 960 BID": "cotrimoxazole BID", "Penicillin 24 million IU/day": "Penicillin",
+         "Vanco fifteen mg/kg q6h": "Vanco q6h", "one gram IV ceftriaxone": "IV ceftriaxone", "two grams of ceftriaxone OD": "ceftriaxone OD",
+         "five milligrams per kilo": "", "azithro 10 mg/kg day 1 then 5": "azithro day 1", "voriconazole 6 mg/kg x2 then 4": "voriconazole",
+         "Gent 7mg/kg OD D2": "Gent OD D2", "Amikacin 15 mg per kg once daily": "Amikacin once daily", "Augmentin 1.2g TDS": "Augmentin TDS",
+         "Meropenem 2 grams every 8 hours": "Meropenem every 8 hours", "Ceftriaxone 100mg/kg/day max 4g": "Ceftriaxone max",
+         "fluconazole 12mg/kg loading then 6mg/kg": "fluconazole loading", "Ampicillin 200 mg/kg/day divided q6h": "Ampicillin divided q6h",
+         "Cefazolin 2g x1 pre-op": "Cefazolin pre-op", "TMP-SMX 160/800 BID": "TMP-SMX BID", "Acyclovir 10mg/kg q8h D5": "Acyclovir q8h D5",
+         "Mero 1 g q8h d3": "Mero q8h d3", "Co-trimoxazole 480 mg OD": "Co-trimoxazole OD", "half a gram of vanco": "vanco",
+         "Pen G 2.4 MU q4h": "Pen G q4h", "Ceftriaxone 50-75 mg/kg OD": "Ceftriaxone OD", "vanco 1g IV q12h day 1 IV": "vanco IV q12h day 1 IV",
+         "Meropenem 1 g IV q8h D4 – Vanco 15mg/kg q12h stopped": "Meropenem IV q8h D4 - Vanco q12h stopped",
+         "Vanco twenty five mg/kg load": "Vanco load", "Mero 1": "Mero"}
+KEEP = ["day 3 of 7", "D3/7 ceftriaxone", "Ceftriaxone started 03/12", "CRP 40 mg/L, then 12", "Plan: stop day 7, then 5 days oral",
+        "Vanco trough 15-20", "Albumin 30 g/L", "UOP 3 cc/kg/h"]
+got6 = {k: FE.clean_line(k) for k in DOSES}
+ok("f6_review_and_adversarial_doses", got6 == DOSES, {k: v for k, v in got6.items() if v != DOSES[k]})
+OWN = re.compile(r"(?i)\b(?:\d+(?:[.,]\d+)?|one|two|three|four|five|six|ten|twelve|fifteen|twenty)\s*(?:mg|g|grams?|milligrams?|IU|MU|units?|mcg)\b"
+                 r"|\bthen\s+\d+\s*$|\d+\s*/\s*\d{3,}|\d{3,}\s*/\s*\d+|\b(?:cotrimoxazole|tazo|mero|pip/tazo)\s+\d")
+ok("f6_no_dose_left", not any(find_doses(v) or OWN.search(v) for v in got6.values()), [v for v in got6.values() if find_doses(v) or OWN.search(v)])
+ok("f6_kept", [FE.clean_line(k) for k in KEEP] == KEEP, [FE.clean_line(k) for k in KEEP])
+
+# ======================================================================= F7 Plan block
+T7 = "Hx: fever\nPlan:\n - stop vanco\n - narrow to ceftriaxone\nMicro: BCx 05/09 neg\n  indented note\n\nPlan: second block\n- with a bullet\nCovid: neg"
+ok("f7_plan_block_unit", FE.ordered_lines(T7) == ["Plan:", "- stop vanco", "- narrow to ceftriaxone", "Plan: second block", "- with a bullet",
+                                                 "Hx: fever", "Micro: BCx 05/09 neg", "indented note", "Covid: neg"], FE.ordered_lines(T7))
+ok("f7_block_ends_at_blank_and_heading", FE.ordered_lines("A\nPlan: x\n  y\n\n  z\nB: w") == ["Plan: x", "y", "A", "z", "B: w"]
+   and FE.ordered_lines("Plan: x\nNext line plain\n- bullet") == ["Plan: x", "Next line plain", "- bullet"])
+
+# ======================================================================= F8 header fields
+SV8 = {"patients": [entry("P1", "900101", "Ann – Éxample", True, "Plan: x", room="4–1", updated="2026–09–07")]}
+b8, _ = FE.extract(SV8, [{"pid": "P1", "mrn": "900101", "room": "", "name": ""}])
+o8 = os.path.join(W, "out8"); os.makedirs(o8)
+json.dump(SV8, open(os.path.join(W, "sv8.json"), "w")); json.dump({"patients": [{"pid": "P1", "mrn": "900101"}]}, open(os.path.join(W, "c8.json"), "w"))
+rc, o = run(os.path.join(I, "fellow_edits.py"), os.path.join(W, "sv8.json"), os.path.join(W, "c8.json"), o8)
+raw8 = open(os.path.join(o8, "fellow_edits.txt"), "rb").read() + open(os.path.join(o8, "fellow_edits.json"), "rb").read()
+ok("f8_headers_ascii", b8[0]["name"] == "Ann - ?xample" and b8[0]["room"] == "4-1" and b8[0]["updated_at"] == "2026-09-07"
+   and all(c < 128 for c in raw8), (b8, raw8[:300]))
 
 # ======================================================================= F4/F5 prep and build on the stage
 if STAGE and os.path.isdir(STAGE):
@@ -138,7 +191,7 @@ if STAGE and os.path.isdir(STAGE):
     rc, o = run(os.path.join(I, "run.py"), "prep", "--date", "2026-09-07", "--work", S)
     ok("f4_prep_ok", rc == 0 and "STAGE OK: prep 2026-09-07" in o, o)
     fl = next((l for l in o.splitlines() if l.strip().startswith("fellow edits:")), "")
-    ok("f4_probe_line", "PROBE fellow_edits: 6 service list entries, 5 fellow edited, 3 linked to census (2 by pid, 1 by MRN)" in fl
+    ok("f4_probe_line", "PROBE fellow_edits: 6 service list entries, 5 fellow edited (0 marked as text or number), 3 linked to census (2 by pid, 1 by MRN)" in fl
        and "1 with empty text" in fl and "1 removed entries not read" in fl, o)
     cen2 = {c["pid"] for c in json.load(open(os.path.join(S, "out", "census.json"), encoding="utf-8"))["patients"]}
     fe = json.load(open(os.path.join(S, "out", "fellow_edits.json"), encoding="utf-8"))
@@ -151,27 +204,38 @@ if STAGE and os.path.isdir(STAGE):
     # delta names every census pid, so one undeclared pid is added to the file
     S5 = os.path.join(W, "stage_build")
     shutil.copytree(STAGE, S5)
-    fe.append({"pid": "P0042", "room": "499", "name": "Undeclared Example", "updated_at": "2026-09-07T07:12:00Z", "lines": ["Plan: x"]})
-    json.dump(fe, open(os.path.join(S5, "out", "fellow_edits.json"), "w", encoding="utf-8"))
+    sd5 = open(os.path.join(S5, "synth_delta.py"), encoding="utf-8").read()
+    ok("f5_fixture_shape", "'P0002'" in sd5 and "CHANGES = {}" in sd5 and "WAIVED = {'P0001'" in sd5.replace('"', "'"))
+    fe5 = [{"pid": "P0001", "room": "708B", "name": "x", "updated_at": "2026-09-07T07:10:00Z", "lines": ["Plan: x"]},
+           {"pid": "P0002", "room": "ICU4B", "name": "y", "updated_at": "2026-09-07T07:12:00Z", "lines": ["Plan: y"]}]
+    json.dump(fe5, open(os.path.join(S5, "out", "fellow_edits.json"), "w", encoding="utf-8"))
     rc, o = run(os.path.join(I, "run.py"), "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S5)
     rp = os.path.join(S5, "out", "run_items_build.txt")
     ri = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
-    ok("f5_build_warns_not_gates", rc == 0 and "STAGE OK: build 2026-09-07" in o and "FELLOW CHECK: 1 of 4 not declared" in o
-       and "[note] P0042 499: fellow-edited service list text (Service list, fellow edited 2026-09-07T07:12:00Z) is in none of "
-           "DELTA, NEW, CHANGES, WAIVED" in ri, o[-1500:] + ri)
+    ok("f5_build_warns_not_gates", rc == 0 and "STAGE OK: build 2026-09-07" in o and "FELLOW CHECK: 1 of 2 not declared" in o
+       and "[note] P0002 ICU4B: fellow-edited service list text (Service list, fellow edited 2026-09-07T07:12:00Z) has no CHANGES "
+           "entry with that source and no WAIVED entry" in ri and "P0001" not in ri.split("fellow-edited")[0], o[-1500:] + ri)
+
+    # F9: no service list today: yesterday's files go, through run.py prep
+    S9 = os.path.join(W, "stage_stale")
+    shutil.copytree(STAGE, S9)
+    for f in ("fellow_edits.txt", "fellow_edits.json"):
+        open(os.path.join(S9, "out", f), "w").write("stale")
+    rc, o = run(os.path.join(I, "run.py"), "prep", "--date", "2026-09-07", "--work", S9)
+    ok("f9_stale_removed", rc == 0 and not os.path.exists(os.path.join(S9, "out", "fellow_edits.txt"))
+       and not os.path.exists(os.path.join(S9, "out", "fellow_edits.json"))
+       and "no in/service_list.json: stale out/fellow_edits.txt, out/fellow_edits.json removed" in o, o[-800:])
 
     # ======================================================================= D1 differential against main
     def main_toolkit():
+        """main's whole tree (idp/idp and tools/) in W/main_tree, or (None, None) without git or a main ref."""
         for ref in ("main", "origin/main"):
-            r = subprocess.run(["git", "-C", _REPO, "ls-tree", "--name-only", ref, "idp/idp/"], capture_output=True, text=True)
-            if r.returncode == 0 and r.stdout.strip():
-                d = os.path.join(W, "main_idp")
-                os.makedirs(d, exist_ok=True)
-                for f in r.stdout.split():
-                    if f.endswith(".py"):
-                        open(os.path.join(d, os.path.basename(f)), "wb").write(
-                            subprocess.run(["git", "-C", _REPO, "show", "%s:%s" % (ref, f)], capture_output=True).stdout)
-                return d, ref
+            d = os.path.join(W, "main_tree")
+            os.makedirs(d, exist_ok=True)
+            a_ = subprocess.run(["git", "-C", _REPO, "archive", ref], capture_output=True)
+            if a_.returncode == 0 and a_.stdout:
+                subprocess.run(["tar", "-x", "-C", d], input=a_.stdout, check=True)
+                return os.path.join(d, "idp", "idp"), ref
         return None, None
 
     def outputs(d):
@@ -208,6 +272,20 @@ if STAGE and os.path.isdir(STAGE):
             print("DIFF vs %s (%s): %d files compared, %d time-stamped files left out, %d differences"
                   % (ref, v, len(set(m1[1]) - noisy), len(noisy), len(diff)))
         ok("d1_prep_byte_identical_vs_main", not bad, bad)
+        # build: the stage as test_stages left it (no fellow-edits file), main against the branch
+        resb = {}
+        for who, tk in (("main1", MAIN), ("main2", MAIN), ("branch", I)):
+            d = os.path.join(W, "diffb_%s" % who)
+            shutil.copytree(STAGE, d)
+            r = subprocess.run([PY, os.path.join(tk, "run.py"), "build", "--date", "2026-09-07", "--long-date", "07 September 2026",
+                                "--work", d], capture_output=True, text=True)
+            resb[who] = (r.returncode, outputs(d))
+        m1, m2, b = resb["main1"], resb["main2"], resb["branch"]
+        noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
+        diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))
+        print("DIFF vs %s (build): %d files compared, %d time-stamped files left out, %d differences"
+              % (ref, len(set(m1[1]) - noisy), len(noisy), len(diffb)))
+        ok("d1_build_byte_identical_vs_main", m1[0] == b[0] == 0 and not diffb, (m1[0], b[0], diffb))
     else:
         print("SKIP d1: no main ref")
 else:

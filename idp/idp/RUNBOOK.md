@@ -197,16 +197,19 @@ edited (`patients[].fellow_edited: true`) is the team's update or correction to 
 run raised, and it is a source; a write-up they did not edit is the app's copy of the run's own text and is not.
 - prep, after `out/app_handoffs.txt`: `fellow_edits.py in/service_list.json out/census.json out` links each census
   patient to its service list entry by pid, else by MRN; `removed[]` entries are never read. For each fellow-edited
-  entry with text it writes a block to `out/fellow_edits.txt` (`=== <pid> | <room> | <name> | source: Service list,
-  fellow edited <updated_at>`, then the lines, Plan lines first, no doses, no en/em dash, ASCII) and the same in
-  `out/fellow_edits.json`; with none, neither file exists. The step line is a counts-only PROBE line. Membership is
-  not touched: the service list still drives it in match.py, as before.
+  entry (true, 1, "true") with text it writes a block to `out/fellow_edits.txt` (`=== <pid> | <room> | <name> |
+  source: Service list, fellow edited <updated_at>`, then the lines, the Plan block first, no doses (written-out
+  numbers too), no en/em dash, ASCII, header fields included) and the same in `out/fellow_edits.json`; with none, or
+  with no service list, neither file exists (yesterday's are removed). The step line is a counts-only PROBE line.
+  Membership is not touched: the service list still drives it in match.py, as before. `out/app_handoffs.txt` is
+  unchanged: it still shows every entry's raw text.
 - The synthesis reads `out/fellow_edits.txt` with the day's updates. What an edit changes is declared in CHANGES like
-  any other update (source: the block's label); a marked clash with another source is a `conflicts` entry, which
-  build renders as a "!!" line on the next Recap.
-- build, after evolve: `fellow_edits.py check synth_delta.py out/fellow_edits.json` lists fellow-edited patients that
-  synth_delta.py names in none of DELTA, NEW, CHANGES, WAIVED. A warning, never a gate: each becomes a `[note]` run
-  item in `out/run_items_build.txt`.
+  any other update (source: the block's label), or waived when it changes nothing. On a marked clash with another
+  source the entry keeps that source's value and gets a `conflicts` entry naming both (build renders it as a "!!"
+  line on the next Recap); nothing is overwritten until the clash is resolved.
+- build, after evolve: `fellow_edits.py check synth_delta.py out/fellow_edits.json` lists fellow-edited patients with
+  neither a CHANGES entry whose source carries "Service list, fellow edited" nor a WAIVED entry (DELTA or NEW alone
+  do not count). A warning, never a gate: each becomes a `[note]` run item in `out/run_items_build.txt`.
 
 ## Emails (up to four, in this order)
 
