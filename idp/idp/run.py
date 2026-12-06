@@ -380,7 +380,9 @@ def write_day_updates(packets, out):
 
 
 def write_app_handoffs(svc_p, out):
-    """Spec 7.0 1a (was a python one-liner): every patient's service-list write-up, then the handoff text."""
+    """out/app_handoffs.txt, the App write-ups source: last_edit_at, every patients[] entry's write-up as written
+    (fellow edited or not; '(no write-up)' when empty), then the service list's handoff_text. Unchanged by the
+    fellow-edits step, which adds out/fellow_edits.txt for the fellow-edited entries only."""
     s = jload(svc_p, {}) or {}
     L = ["last_edit_at %s" % s.get("last_edit_at")]
     for q in s.get("patients") or []:

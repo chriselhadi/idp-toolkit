@@ -193,7 +193,8 @@ section wins.
 
 The service list export (`in/service_list.json`, the AMS app) holds one write-up per patient. A write-up the fellows
 edited (`patients[].fellow_edited: true`) is the team's update or correction to the alerts, conflicts and plan the
-run raised, and it is a source; a write-up they did not edit is the app's copy of the run's own text and is not.
+run raised: it gets its own labelled block and the clash rule below. A write-up they did not edit stays a source
+exactly as before (`out/app_handoffs.txt`, the coverage gate); it gets no block and no clash rule.
 - prep, after `out/app_handoffs.txt`: `fellow_edits.py in/service_list.json out/census.json out` links each census
   patient to its service list entry by pid (every patient first), else by MRN (only entries whose pid matches no
   census patient, and only when one census patient has that MRN; each entry used once); `removed[]` entries are
@@ -213,12 +214,14 @@ run raised, and it is a source; a write-up they did not edit is the app's copy o
   any other update (source: the block's label), or waived when it changes nothing: a WAIVED entry with an empty item
   and a reason starting "fellow edit: ..." (the coverage gate ignores a waiver with an empty item). On a marked clash with another
   source the fellow's edit wins as the patient's value, and a `conflicts` entry names what disagrees (build renders
-  it as a "!!" line on the next Recap). Exception: the AS list keeps its authority for restricted antimicrobials and
-  admission dates, and Daily Cultures for culture results; for those facts a fellow edit only raises the
-  `conflicts` entry and changes nothing (Chris, 06.12.2026).
+  it as a "!!" line on the next Recap). Not overridden: restricted and broad-spectrum antimicrobials (whether given,
+  per the AS list; drug dates follow section 2), the admission date, and culture results (Daily Cultures and the
+  Culture Digest); for those a fellow edit only raises the `conflicts` entry. Age, room, identity and membership are
+  outside the rule (no `conflicts` entry for them). A source received after the edit's `updated_at` that reports a
+  new event is a newer update, not a clash (Chris, 06.12.2026).
 - build, after evolve: `fellow_edits.py check synth_delta.py out/fellow_edits.json` lists fellow-edited patients with
   neither a CHANGES entry whose source carries "Service list, fellow edited" nor a WAIVED entry whose reason contains
-  "fellow edit" (its item is not read; the synth_delta DELTA and NEW dicts alone do not count). A warning, never a gate: each becomes a `[note]` run item in `out/run_items_build.txt`.
+  "fellow edit" (only the reason declares; the synth_delta DELTA and NEW dicts alone do not count). A warning, never a gate: each becomes a `[note]` run item in `out/run_items_build.txt`.
 
 ## Emails (up to four, in this order)
 

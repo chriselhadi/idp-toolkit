@@ -6,8 +6,9 @@
 
 The service list (the AMS app's export) carries one write-up per patient (`patients[].handoff`). When a fellow edited
 it (`fellow_edited: true`), the text is the team's update or correction to what the run raised: a source for the
-synthesis, read like the other day updates. Text not edited by a fellow is the app's own copy of the run's output and
-is not a source. Membership is not touched: the service list still drives it in match.py only.
+synthesis, read like the other day updates, and the only write-ups the clash rule below applies to. Write-ups not
+edited by a fellow stay sources exactly as before (out/app_handoffs.txt, the coverage gate); this step writes no block
+for them. Membership is not touched: the service list still drives it in match.py only.
 
 For each census patient, linked to a `patients[]` entry by pid (first, for every patient), else by MRN (digits
 only; only entries whose pid matches no census patient, and only when one unlinked census patient has that MRN;
@@ -20,9 +21,11 @@ same. Nothing is
 removed from the text: numbers, doses, dates and labs stay as written. It is a source: the output rules (no dose, no
 dash, no invention) and their checks (validate_synth, checks_R) apply to what the synthesis writes from it.
 On a marked clash with another source the fellow's edit wins as the patient's value and a conflicts entry names what
-disagrees; the AS list (restricted antimicrobials, admission dates) and Daily Cultures (culture results) keep their
-authority, and for those facts the edit only raises the conflicts entry (Chris, 06.12.2026). This module only writes
-the block; the rule is applied by the synthesis.
+disagrees. Not overridden: restricted and broad-spectrum antimicrobials (whether given, per the AS list; drug dates
+follow section 2), the admission date, and culture results (Daily Cultures and the Culture Digest); for those the edit
+only raises the conflicts entry. Age, room, identity and membership are outside the rule (no conflicts entry). A
+source received after the edit's updated_at that reports a new event is a newer update, not a clash (Chris,
+06.12.2026). This module only writes the block; the rule is applied by the synthesis.
 `removed[]` entries are never read. Writes, only when at least one patient has such text:
   out/fellow_edits.txt   one block per patient: '=== <pid> | <room> | <name> | source: Service list, fellow edited
                          <updated_at>' and the lines (the file the synthesis reads, beside out/app_handoffs.txt)
@@ -179,8 +182,11 @@ def extract(svc, census):
 def render(blocks):
     L = ["# Fellow-edited service list text: the team's update or correction to what the run raised. Declare what it",
          "# changes in CHANGES like any other update. On a marked clash with another source the fellow's edit wins and a",
-         "# conflicts entry names what disagrees; for restricted antimicrobials and admission dates (AS list) and culture",
-         "# results (Daily Cultures) the source keeps its value and the edit only raises the conflicts entry.", ""]
+         "# conflicts entry names what disagrees. Not overridden: restricted and broad-spectrum antimicrobials (whether",
+         "# given, per the AS list; drug dates follow section 2), the admission date, and culture results (Daily Cultures",
+         "# and the Culture Digest); for those the edit only raises the conflicts entry. Age, room, identity and",
+         "# membership are outside the rule (no conflicts entry). A source received after the edit's updated_at that",
+         "# reports a new event is a newer update, not a clash.", ""]
     for b in blocks:
         L.append("=== %s | %s | %s | source: %s %s" % (b["pid"], b["room"], b["name"], LABEL, b["updated_at"]))
         L += [("  " + l) if l.strip() else "" for l in b["lines"]]
@@ -210,17 +216,16 @@ def write(svc_p, census_p, out):
 
 def undeclared(delta_mod, blocks):
     """pids with fellow-edited text that synth_delta.py does not declare: a CHANGES entry whose source carries the
-    label declares it; so does a WAIVED entry whose reason contains 'fellow edit' (its item is not read: leave it
-    empty, so the coverage gate does not take it as one of its waivers). The DELTA and NEW dicts alone do not."""
+    label declares it; so does a WAIVED entry whose reason contains 'fellow edit' (its item plays no part here; written
+    empty, the coverage gate ignores it). The DELTA and NEW dicts alone do not."""
     ch = getattr(delta_mod, "CHANGES", None) or {}
     wv = getattr(delta_mod, "WAIVED", None) or {}
     ch = ch if isinstance(ch, dict) else {}
     wv = wv if isinstance(wv, dict) else {}
 
     def declared(pid):
-        # a waiver declares the edit only when its item is in the patient's fellow text, or its reason names the edit
+        # a waiver declares the edit only by a reason containing 'fellow edit'; its item is not looked at
         for w in wv.get(pid) or []:
-            # only by its reason: an item that matched text would also waive coverage-gate items (keep it empty)
             if isinstance(w, dict) and "fellow edit" in str(w.get("reason") or "").lower():
                 return True
         es = ch.get(pid) or []
