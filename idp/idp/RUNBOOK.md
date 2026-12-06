@@ -190,6 +190,35 @@ it into a warning (use it only when a miss is a toolkit fault, and say so in the
 The sections below are the older procedure and history; where they disagree with this section, this
 section wins.
 
+## Fellow-edited service list text (Chris, 06.12.2026)
+
+The service list export (`in/service_list.json`, the AMS app) holds one write-up per patient. A write-up the fellows
+edited (`patients[].fellow_edited: true`) is the team's update or correction to the alerts, conflicts and plan the
+run raised, and it is a source; a write-up they did not edit is the app's copy of the run's own text and is not.
+- prep, after `out/app_handoffs.txt`: `fellow_edits.py in/service_list.json out/census.json out` links each census
+  patient to its service list entry by pid (every patient first), else by MRN (only entries whose pid matches no
+  census patient, and only when one census patient has that MRN; each entry used once); `removed[]` entries are
+  never read. For each fellow-edited
+  entry (true, 1, "true") with text it writes a block to `out/fellow_edits.txt` (`=== <pid> | <room> | <name> |
+  source: Service list, fellow edited <updated_at>`, then the fellow's text as written, ASCII folded, with the
+  top-level Plan block first: the Plan heading and every line after it up to the next top-level heading or blank
+  line, moved together; other lines keep their order, indentation and blank lines. The only changes are CRLF to LF,
+  bullets, dashes and typographic signs folded, accents dropped, anything else non-ASCII dropped (never a '?'),
+  trailing spaces stripped, header fields included) and the same in `out/fellow_edits.json`. Nothing is removed from the text: doses, dates and labs
+  stay as written. It is a source: the output rules (no dose, no dash, no invention) apply to everything the
+  synthesis writes from it, and validate_synth and checks_R stay the gate. With no such text, or with no service
+  list, neither file exists (yesterday's are removed). The step line is a counts-only PROBE line.
+  Membership is not touched: the service list still drives it in match.py, as before. `out/app_handoffs.txt` is
+  unchanged: it still shows every entry's raw text.
+- The synthesis reads `out/fellow_edits.txt` with the day's updates. What an edit changes is declared in CHANGES like
+  any other update (source: the block's label), or waived when it changes nothing: a WAIVED entry with an empty item
+  and a reason starting "fellow edit: ..." (the coverage gate ignores a waiver with an empty item). On a marked clash with another
+  source the entry keeps that source's value and gets a `conflicts` entry naming both (build renders it as a "!!"
+  line on the next Recap); nothing is overwritten until the clash is resolved.
+- build, after evolve: `fellow_edits.py check synth_delta.py out/fellow_edits.json` lists fellow-edited patients with
+  neither a CHANGES entry whose source carries "Service list, fellow edited" nor a WAIVED entry whose reason contains
+  "fellow edit" (its item is not read; the synth_delta DELTA and NEW dicts alone do not count). A warning, never a gate: each becomes a `[note]` run item in `out/run_items_build.txt`.
+
 ## Emails (up to four, in this order)
 
 1. **AS List Delta Report** - `out/delta2.html` as htmlBody, `out/delta2.txt` as body.

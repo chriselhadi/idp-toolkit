@@ -369,4 +369,7 @@ python3 "$T/tests/test_age.py" "$I" "$W/age" "$D1" "$D2" || fail age "tests/test
 # ---------------- Pediatrics Handoff, the fifth ward doc (05.12.2026): parser rules, CLI, prep wiring ----------------
 python3 "$T/tests/test_peds.py" "$I" "$W/peds" "$W/stages/stage" "$D1" "$D2" || fail peds "tests/test_peds.py failed"
 
+# ---------------- Fellow-edited service list text as a source (06.12.2026): extract, prep, build warning, vs main ----------------
+python3 "$T/tests/test_fellow.py" "$I" "$W/fellow" "$W/stages/stage" || fail fellow "tests/test_fellow.py failed"
+
 echo "E2E OK: $W"
