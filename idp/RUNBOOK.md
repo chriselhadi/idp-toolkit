@@ -226,12 +226,15 @@ exactly as before (`out/app_handoffs.txt`, the coverage gate); it gets no block 
 ## The allowed recipient (Chris, 06.12.2026)
 
 The one address the run's emails may go to is configuration, never code (this repository is public). `recipient.py`
-reads it from the environment variable `IDP_RECIPIENT`, else from `in/recipient.txt` in the run dir; the run writes
-that file right after the spec step (step 2), with the one recipient address the spec names. The value must be one
-plain address (no comma, space or angle bracket). `draft_relay.py`, `verify_handout.py` and `verify_part.py` check
+reads it from the environment variable `IDP_RECIPIENT` and from `in/recipient.txt` in the run dir; the run writes
+that file right after the spec step (step 2), with the one recipient address the spec names. When both are set they
+must agree. The file is read only from the run dir of the files being checked (the parent of `out/`); the current
+folder and `IDP_RUN_DIR` (default `/tmp/idp`) are tried only when no run dir can be derived. Each value must be one
+plain address (no comma, space or angle bracket). Preflight's INFO line names the address and where it came from. `draft_relay.py`, `verify_handout.py` and `verify_part.py` check
 every sent message against it (To, Cc and Bcc: that address and nobody else), and `preflight.py` names it in its
-INFO line. Nothing configured, or a value that is not one plain address, fails closed: each check fails with "no
-recipient configured" and preflight prints a FAIL line and `PREFLIGHT FAILED`. There is no default address.
+INFO line. Fail closed, never a default: nothing configured, a value that is not one plain address (an empty
+`IDP_RECIPIENT` too), a recipient file that exists but cannot be read, or env and file that differ; each check
+then fails with "no recipient configured" and preflight prints a FAIL line and `PREFLIGHT FAILED`.
 
 ## Emails (up to four, in this order)
 

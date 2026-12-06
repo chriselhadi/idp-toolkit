@@ -60,11 +60,12 @@ def main():
     an = rd("archive_notes.txt")
     print("INFO archive_notes.txt: %s" % ("empty, nothing to upload" if not (an and an.strip()) else
           "%d chars: archive_split.py, then upload to ID_Archive_Notes; do NOT email (P2)" % len(an)))  # OVERLAY_6 4u
-    to, why = recipient.allowed(recipient.run_dir_of_outdir(out))
+    to, src, why = recipient.configured(recipient.run_dir_of_outdir(out))
     if why:
         check(False, why)  # fail closed: no default recipient
     else:
-        print("INFO recipients for delta, handout, recap (no archive email, P2): %s only (Chris, 02.11.2026); state goes to Drive only" % to)
+        print("INFO recipients for delta, handout, recap (no archive email, P2): %s only (from %s) (Chris, 02.11.2026); "
+              "state goes to Drive only" % (to, src))
     if fails:
         print("PREFLIGHT FAILED: %d check(s)" % len(fails)); sys.exit(1)
     print("PREFLIGHT OK")
