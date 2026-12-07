@@ -46,6 +46,9 @@ def main():
         print("part%d MISMATCH (%s)" % (n, why)); return 1
     if addrs != {want.lower()}:
         print("part%d MISMATCH (recipients %s)" % (n, sorted(addrs))); return 1
+    strict, why = recipient.message_recipients(msg, want, fold_case=True)   # every recipient header, one plain address
+    if not strict:
+        print("part%d MISMATCH (recipients %s; %s)" % (n, sorted(addrs), why)); return 1
     found = None
     for p in msg.walk():
         fn = p.get_filename() or ""

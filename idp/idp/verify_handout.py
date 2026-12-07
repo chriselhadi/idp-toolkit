@@ -50,6 +50,9 @@ def main():
         print("handout MISMATCH: %s" % why); sys.exit(1)
     if set(addrs) != {want}:
         print("handout MISMATCH: recipients %r" % addrs); sys.exit(1)
+    strict, why = recipient.message_recipients(msg, want, fold_case=False)   # every recipient header, one plain address
+    if not strict:
+        print("handout MISMATCH: recipients %r; %s" % (addrs, why)); sys.exit(1)
     got = None
     for part in msg.walk():
         if part.get_content_type() == "text/html":

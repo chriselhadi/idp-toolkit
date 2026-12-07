@@ -249,7 +249,7 @@ ok("r4_no_real_domain_address_in_tree", not hits, hits)
 # ======================================================================= D1 against main
 import io, tarfile  # noqa: E402
 MAIN, n = None, 0
-for ref in ("main", "origin/main"):
+for ref in ("origin/main", "main"):
     a_ = subprocess.run(["git", "-C", _REPO, "archive", ref, "idp/idp"], capture_output=True)
     if a_.returncode == 0 and a_.stdout:
         MAIN = os.path.join(W, "main_tree", "idp", "idp")
@@ -263,15 +263,18 @@ for ref in ("main", "origin/main"):
                     open(os.path.join(MAIN, m.name[8:]), "w", encoding="utf-8").write(t2)
         break
 if MAIN:
-    ok("d1_main_literal_replaced", n >= 3, n)
+    # main before PR 48 carried a literal (replaced above by the same synthetic address); main after it reads the
+    # configured recipient like this branch: either way both sides get IDP_RECIPIENT
+    print("main %s: %d file(s) with a literal replaced" % (ref, n))
     same = []
     for w in PASS:
         for k in ("ok", "wrong", "cc", "bcc"):
-            m = checker(MAIN, w, "synthmsg-%s-7f3a" % k)
+            m = checker(MAIN, w, "synthmsg-%s-7f3a" % k, {"IDP_RECIPIENT": ADDR})
             b = checker(I, w, "synthmsg-%s-7f3a" % k, {"IDP_RECIPIENT": ADDR})
             same.append((w, k, m == b, m, b))
-    pm, pb = preflight(MAIN), preflight(I, {"IDP_RECIPIENT": ADDR})
-    pb = (pb[0], pb[1].replace(" only (from IDP_RECIPIENT) (Chris", " only (Chris"))   # the source note is new on purpose
+    pm, pb = preflight(MAIN, {"IDP_RECIPIENT": ADDR}), preflight(I, {"IDP_RECIPIENT": ADDR})
+    pm = (pm[0], pm[1].replace(" only (from IDP_RECIPIENT) (Chris", " only (Chris"))   # the source note (PR 48) on either side
+    pb = (pb[0], pb[1].replace(" only (from IDP_RECIPIENT) (Chris", " only (Chris"))
     same.append(("preflight", "configured", pm == pb, pm, pb))
     bad = [x for x in same if not x[2]]
     print("DIFF vs %s: %d recipient checks compared, %d differences" % (ref, len(same), len(bad)))

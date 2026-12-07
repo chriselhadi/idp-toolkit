@@ -65,9 +65,13 @@ def parse(obj):
 
 
 def check_recipients(msg):
+    """(ok, addrs, why): addrs as the message shows them (for the line printed); ok only when the strict rule of
+    recipient.message_recipients also holds (every recipient header, every To header, one plain address)."""
     tos = (msg.get("to") or "") + (msg.get("cc") or "") + (msg.get("bcc") or "")
     addrs = set(a.lower() for a in re.findall(r"[\w.+-]+@[\w.-]+", tos))
-    return ONLY_RECIPIENT is not None and addrs == {ONLY_RECIPIENT.lower()}, sorted(addrs)
+    shown = ONLY_RECIPIENT is not None and addrs == {ONLY_RECIPIENT.lower()}
+    strict, why = recipient.message_recipients(msg, ONLY_RECIPIENT, fold_case=True)
+    return shown and strict, sorted(addrs), (None if strict or not shown else why)
 
 
 def first_diff(a, b):
@@ -101,9 +105,9 @@ def main():
     if why:
         print("MISMATCH (%s)" % why)
         return 1
-    ok, addrs = check_recipients(msg)
+    ok, addrs, why = check_recipients(msg)
     if not ok:
-        print("MISMATCH (recipients %s, expected only %s)" % (addrs, ONLY_RECIPIENT))
+        print("MISMATCH (recipients %s, expected only %s%s)" % (addrs, ONLY_RECIPIENT, ("; " + why) if why else ""))
         return 1
 
     if mode == "attach":
