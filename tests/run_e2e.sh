@@ -380,4 +380,7 @@ python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "test
 # ---------------- Recipient headers checked strictly: every recipient header, one plain address (07.12.2026) ----------------
 python3 "$T/tests/test_recipient_headers.py" "$I" "$W/recipient_headers" || fail recipient_headers "tests/test_recipient_headers.py failed"
 
+# ---------------- run.py sendcheck enforces the recipient rule on the sent-message readback (07.12.2026) ----------------
+python3 "$T/tests/test_sendcheck_recipient.py" "$I" "$W/sendcheck_recipient" || fail sendcheck_recipient "tests/test_sendcheck_recipient.py failed"
+
 echo "E2E OK: $W"

@@ -13,7 +13,7 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "RECIPIENT HEAD
       'To :'), parsed or in a built header list: all fail;
       uppercase passes only where the checker folds case
   H2  draft_relay.py, verify_handout.py, verify_part.py: the same cases end to end (exit code and message)
-  D1  against main: ordinary messages (right address, another address, cc, bcc, display name, uppercase) give the
+  D1  against the code before PR 49 (commit pinned in tests/pinned_tree.py): ordinary messages (right address, another address, cc, bcc, display name, uppercase) give the
       same stdout and exit code; the bypasses that main let through now fail
 """
 import base64, hashlib, json, os, shutil, subprocess, sys
@@ -163,21 +163,11 @@ for w, r in res.items():
     ok("h2_%s_ordinary_failures" % w, all(r[k][0] == 1 and MISM[w] in r[k][1] for k in ("ordinary_wrong", "ordinary_cc", "ordinary_bcc")),
        {k: r[k] for k in ("ordinary_wrong", "ordinary_cc", "ordinary_bcc")})
 
-# ======================================================================= D1 against main
-import io, re, tarfile  # noqa: E402
-MAIN = None
-for ref in ("origin/main", "main"):
-    a_ = subprocess.run(["git", "-C", _REPO, "archive", ref, "idp/idp"], capture_output=True)
-    if a_.returncode == 0 and a_.stdout:
-        MAIN = os.path.join(W, "main_tree", "idp", "idp")
-        os.makedirs(MAIN)
-        with tarfile.open(fileobj=io.BytesIO(a_.stdout)) as tf:
-            for m in tf.getmembers():
-                if m.isfile() and m.name.startswith("idp/idp/") and m.name.endswith(".py") and "/" not in m.name[8:]:
-                    t = tf.extractfile(m).read().decode("utf-8")
-                    t = re.sub(r"[A-Za-z0-9._%+-]+@gmail\.com", ADDR, t)   # an older main's literal, replaced in memory
-                    open(os.path.join(MAIN, m.name[8:]), "w", encoding="utf-8").write(t)
-        break
+# ======================================================================= D1 against the code before PR 49 (pinned)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pinned_tree  # noqa: E402
+ref = pinned_tree.BEFORE_RECIPIENT_HEADERS
+MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), synthetic=ADDR, only_py_top=True)
 if MAIN:
     diff, bypass = [], {}
     for w in MATCH:
@@ -186,12 +176,12 @@ if MAIN:
             if m != b:
                 diff.append((w, k, m, b))
         bypass[w] = sorted(k for k in FAIL if checker(MAIN, w, k)[0] == 0)
-    print("DIFF vs %s: %d ordinary checks compared, %d differences; bypasses main let through and now fail: %s"
-          % (ref, len(MATCH) * len(ORD), len(diff), {w: len(v) for w, v in bypass.items()}))
+    print("DIFF vs %s (before PR 49): %d ordinary checks compared, %d differences; bypasses it let through and now fail: %s"
+          % (ref[:7], len(MATCH) * len(ORD), len(diff), {w: len(v) for w, v in bypass.items()}))
     print("main let through: %s" % sorted(set().union(*bypass.values())))
     ok("d1_ordinary_identical_vs_main", not diff, diff[:3])
     ok("d1_known_bypasses_existed_on_main", all({"quoted_local", "ip_literal", "second_to"} <= set(v) for v in bypass.values()), bypass)
 else:
-    print("SKIP d1: no main ref")
+    print(pinned_tree.skip_note(ref, "d1"))
 
 print("RECIPIENT HEADERS TESTS OK")

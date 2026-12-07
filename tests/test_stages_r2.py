@@ -318,8 +318,9 @@ ok("t9_chkw_raw_apostrophe_mismatch", rc == 1 and "CHKW MISMATCH" in o and "row 
 # ======================================================================= T7 sendcheck
 body = open(P("out", "recon.txt"), encoding="utf-8").read()
 write(os.path.join(W, "subject.txt"), "ID Reconciliation 07.09.2026")
-msg = {"id": "m1", "payload": {"headers": [{"name": "From", "value": "me"}, {"name": "Subject", "value": "ID Reconciliation 07.09.2026"}]},
-       "plaintextBody": body}
+msg = {"id": "m1", "payload": {"headers": [{"name": "From", "value": "me"}, {"name": "Subject", "value": "ID Reconciliation 07.09.2026"},
+                                    {"name": "To", "value": os.environ.get("IDP_RECIPIENT", "user@example.invalid")}]},
+       "toRecipients": [os.environ.get("IDP_RECIPIENT", "user@example.invalid")], "plaintextBody": body}   # 07.12.2026: recipient rule
 J(os.path.join(W, "sent.json"), msg)
 rc, o = run(RUN, "sendcheck", os.path.join(W, "sent.json"), "subject=" + os.path.join(W, "subject.txt"), "plaintextBody=" + P("out", "recon.txt"))
 ok("t7_sendcheck_exact", rc == 0 and "subject: EXACT" in o and "plaintextBody: EXACT" in o and "SENDCHECK OK: 2 field(s)" in o, o)

@@ -607,20 +607,16 @@ def docs_from_rows(wrows):
     return {k: "\n".join(v) for k, v in out.items()}
 
 
-# ======================================================================= D1 differential against main (adult docs)
+# ======================================================================= D1 differential against the code before PR 43 (adult docs)
 def main_toolkit():
-    """main's idp/idp files in W/main_idp, or None when git or a main ref is not there."""
-    for ref in ("main", "origin/main"):
-        r = subprocess.run(["git", "-C", _REPO, "ls-tree", "--name-only", ref, "idp/idp/"], capture_output=True, text=True)
-        if r.returncode == 0 and r.stdout.strip():
-            d = os.path.join(W, "main_idp")
-            os.makedirs(d, exist_ok=True)
-            for f in r.stdout.split():
-                if f.endswith(".py"):
-                    b = subprocess.run(["git", "-C", _REPO, "show", "%s:%s" % (ref, f)], capture_output=True).stdout
-                    open(os.path.join(d, os.path.basename(f)), "wb").write(b)
-            return d
-    return None
+    """The idp/idp files before PR 43, pinned in tests/pinned_tree.py, in W/main_tree, or None when that commit is
+    not in the checkout (a SKIP note is printed)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import pinned_tree
+    d = pinned_tree.extract(_REPO, pinned_tree.BEFORE_PEDS, os.path.join(W, "main_tree"), only_py_top=True)
+    if d is None:
+        print(pinned_tree.skip_note(pinned_tree.BEFORE_PEDS, "d1"))
+    return d
 
 
 def outputs(d):
@@ -697,7 +693,7 @@ if MAIN:
         rows_all += json.load(open(os.path.join(pw, f), encoding="utf-8"))
     nd = sum(1 for r in rows_all for d in ("2026-12-05", "2026-09-07") if match.row_newest(r, d) != MM.row_newest(r, d))
     ok("d1_row_newest_vs_main", nd == 0, nd)
-    print("DIFF vs main: %d match cases byte-identical, %d adult rows read for dates, %d differences" % (same, len(rows_all), nd))
+    print("DIFF vs before PR 43 (pinned): %d match cases byte-identical, %d adult rows read for dates, %d differences" % (same, len(rows_all), nd))
 else:
     print("SKIP d1: no main ref or no e2e day dirs")
 
