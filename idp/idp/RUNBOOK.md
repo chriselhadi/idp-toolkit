@@ -611,23 +611,20 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
 
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)
 
-One module, `freq.py`, defines the
-frequency of an abx line; the renders are unchanged (the Recap still drops it, no dose rule changed). The synthesis
-writes the canonical token: `OD BID TID QID q4h q6h q8h q12h q18h q36h q48h q72h TIW BIW weekly x1 ?` (q24h is
-written OD, qod is written q48h; thrice weekly is `TIW`, twice weekly `BIW`, e.g. `Bactrim PO TIW 01/10-`).
-validate_synth accepts the old tokens plus TIW and BIW; any other `q<n>h` (q24h, q10h) is still accepted with the
-WARN `non-canonical frequency ...` (`write OD` for q24h), and becomes an error only in a later stage. datamodel reads
-every old token plus the aliases (MWF, M/W/F, Mon/Wed/Fri, 3x/wk, 3x/week, BIW, QW, qod, QD, once, q8hrs, postHD) and
-`freq.canon_token` gives the canonical spelling; `freq.freq_class` the class a regimen-day count compares (q12h = BID,
-q8h = TID, q6h = QID); parse_abx keeps the raw token as written. AS order frequencies: the old map first, exactly as
-before (its own readings are kept, wrong ones included: TWICE DAILY and THREE TIMES DAILY read OD, ONCE DAILY and ONCE
-WEEKLY read x1, TWICE and THREE TIMES WEEKLY read weekly); only where it found nothing, the normaliser reads the order
-tail after the "(GENERIC)" parenthesis, and only TIW, BIW, TID, BID, QID, OD, q48h or a canonical q<n>h is taken
-(x1 from STAT or LOADING DOSE, postHD, PRN, NOCTE stay "?"). When the tail holds two
-frequencies ("TDS RENAL THEN BD", "BD/TDS", "BD MWF") or an abbreviation that is not read as one, it stays "?". In free
-text the short abbreviations (TDS, BD, OD, QD, stat, once) count only as a clause end: followed by the end, punctuation,
-a digit, x<digit>, a dash or plus, or a word that continues the order (x, for, then, D<n>, day, renal, inf, neb, inh,
-started, w/, am, pm, at night, adj, dose ...), and never right after level(s), Dr, CD, Mr, Ms, Mrs: "tds level", "BD
-Vacutainer", "stat labs", "once resolved", "levels BD" read nothing.
-Not read on purpose: nocte and qhs (Chris has not decided Q5), a bare `q8` with no `h`. postHD is read but is not a
-canonical token until Q4 is decided.
+One module, `freq.py`, defines the frequency of an abx line; the renders are unchanged (the Recap still drops it, no
+dose rule changed). The synthesis writes the canonical token: `OD BID TID QID q4h q6h q8h q12h q18h q36h q48h q72h
+TIW BIW weekly x1 ?` (q24h is written OD, qod is written q48h; thrice weekly is `TIW`, twice weekly `BIW`, e.g.
+`Bactrim PO TIW 01/10-`). validate_synth accepts the old tokens plus TIW and BIW; any other `q<n>h` (q24h, q10h) is
+still accepted with the WARN `non-canonical frequency ...` (`write OD` for q24h), and becomes an error only in a later
+stage. datamodel reads every old token plus the aliases (MWF, M/W/F, Mon/Wed/Fri, 3x/wk, 3x/week, BIW, QW, qod, QD,
+once, q8hrs, postHD) and `freq.canon_token` gives the canonical spelling; `freq.freq_class` the class a regimen-day
+count compares (q12h = BID, q8h = TID, q6h = QID); parse_abx keeps the raw token as written. postHD is read but is not
+a canonical token until Q4 is decided.
+
+The AS order reader (`common.freq_short`) is unchanged in stage 1 (its old map only, wrong readings included: ONCE
+DAILY and ONCE WEEKLY read x1, TWICE DAILY and THREE TIMES DAILY read OD, TWICE and THREE TIMES WEEKLY read weekly).
+
+`freq.freq_free` and `freq.all_freqs` (free text of one drug clause) are library functions for stage 3, not used by
+any pipeline path in stage 1. Known limits: not read: "8 hourly", "T.D.S.", "every 2 days", "3 days/week", "1x3" forms,
+a bare `q8`; false positives: "CBC stat", "once 2 negative cultures", "OD" as the left or right eye, "BD 10ml syringe";
+nocte and qhs are not frequencies (Chris has not decided Q5).

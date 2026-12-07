@@ -4,13 +4,15 @@
 Usage: test_freq.py <toolkit idp/idp dir> <workdir> <stage dir of test_stages.py>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FREQ TESTS OK" at the end.
 
-  F1  the design's 107 vectors: free text (layer 2) and reader tokens (layer 1b), canonical tokens (layer 1a)
+  F1  the design's 107 vectors: free text (layer 2, a library function not used by any pipeline path in stage 1) and
+      reader tokens (layer 1b), canonical tokens (layer 1a)
   F2  must-not-match strings: dates, lab values, durations, words that start with q, nocte and qhs (Q5 undecided)
   F3  classes (q12h = BID ...), the validator: old tokens plus TIW and BIW accepted, non-canonical q<n>h a WARN
   D1  against the code before the change (commit pinned in tests/pinned_tree.py): datamodel's token regex accepts every
       token the old one accepted and only the new forms besides; parse_abx gives the same record for every old line;
-      validate_synth's ABX_RE accepts the same old lines; freq_short is unchanged wherever the old map found a
-      frequency; run.py prep and build on the stage give the same files
+      validate_synth's ABX_RE accepts the same old lines; the AS order reader (common.freq_short, common.py) is
+      byte identical to main and gives main's output on a corpus of over 2,000 descriptions; run.py prep and build on
+      the stage give the same files
 """
 import importlib.util, json, os, shutil, subprocess, sys
 
@@ -172,84 +174,31 @@ if MAIN:
     diff = [l for l in LINES if old_abx.match(l) and not validate_synth.ABX_RE.match(l)]
     newly = sorted({l.split()[2] for l in LINES + ok_lines if validate_synth.ABX_RE.match(l) and not old_abx.match(l)})
     ok("d1_validator_accepts_every_old_line", not diff and newly == ["BIW", "TIW"], (diff[:3], newly))
-    # freq_short: unchanged wherever the old map found a frequency; "?" may now read a new form
-    DESCS = ["MERONEM 1 g INJ, I-VENOUS, 1000 MG (MEROPENEM), Q8H5-13-21", "VANCOLON 500MG INJ, I-VENOUS, 1250 MG (VANCOMYCIN), ONCE",
-             "PIPERACILLIN 4 g /TAZOBACTAM 0.5g INJ, I-VENOUS, 4.5 G (PIPERACILLIN/TAZOBACTAM), Q6H", "INVANZ 1 g INJ (ERTAPENEM), Q24H(18)",
-             "CIPROFLOXACIN 400MG INJ (CIPROFLOXACIN), Q12H", "CEFTRIAXONE 2 g INJ (CEFTRIAXONE), Q24H", "X (FLUCONAZOLE), DAILY",
-             "X (FLUCONAZOLE), OD", "X (LINEZOLID), BID", "X (BACTRIM), TID", "X (CASPO), QID", "X (DAPTO), Q48H", "X (VANCO), Q72H",
-             "X (DOXY), WEEKLY", "X (Y), Q1W", "X (Y), Q7D", "X (Y), Q36H", "X (Y), Q18H", "X (Y), Q4H", "X (Y), Q10H",
-             "X (BACTRIM), THREE TIMES WEEKLY", "X (BACTRIM), MON/WED/FRI", "X (Y), EVERY OTHER DAY", "X (Y), TWICE WEEKLY",
-             "X (Y), STAT", "X (Y), PRN", "X (Y)", "X (Y), TDS", "X (Y), BD", "X (Y), Q3WK"]
-    diff = [(d, old_common.freq_short(d), common.freq_short(d)) for d in DESCS
-            if old_common.freq_short(d) != "?" and old_common.freq_short(d) != common.freq_short(d)]
-    newly = {d: common.freq_short(d) for d in DESCS if old_common.freq_short(d) == "?" and common.freq_short(d) != "?"}
-    ok("d1_freq_short_same_where_old_found_one", not diff, diff)
-    ok("d1_freq_short_reads_new_forms", newly == {"X (BACTRIM), MON/WED/FRI": "TIW", "X (Y), EVERY OTHER DAY": "q48h",
-                                                  "X (Y), TDS": "TID", "X (Y), BD": "BID"}, newly)
-    # the reviewers' AS style corpus (11 heads x 62 tails = 682, synthetic): no change where the old map found a
-    # frequency; from "?" only to an allowed token, read from the order tail after "(GENERIC)" only
+    # the AS order reader is unchanged in stage 1: common.freq_short gives main's output for every description of a
+    # large synthetic corpus (heads x tails, the reviews' forms, two-frequency tails)
     HEADS = ["VANCOLON 500MG INJ, I-VENOUS, 1250 MG (VANCOMYCIN)", "ZAVICEFTA 2.5 G INJECTABLE, I-VENOUS, 2.5 G (CEFTAZIDIME/AVIBACTAM)",
              "BACTRIM FORTE TAB, ORAL, 1 X 1 TAB (SULFAMETHOXAZOLE/TRIMETHOPRIM)", "FLUCAN 150MG CAP, ORAL, 150 MG (FLUCONAZOLE)",
              "TARGOCID 400MG VIAL SINGLE DOSE, I-VENOUS, 400 MG (TEICOPLANIN)", "AMIKIN 500MG/2ML INJ, I-VENOUS, 1000 MG (AMIKACIN)",
              "COLIMYCIN 1MIU INJ, INHALATION, 2 MIU (COLISTIMETHATE)", "TAVANIC 500MG TAB, ORAL, 500 MG (LEVOFLOXACIN)",
-             "MERONEM 1G INJ, I-VENOUS, 1 G (MEROPENEM)", "OD-DRUG 10MG ODT, ORAL, 10 MG (ACYCLOVIR)", "BD CEFAZOLIN 1G, I-VENOUS, 1 G (CEFAZOLIN)"]
+             "MERONEM 1G INJ, I-VENOUS, 1 G (MEROPENEM)", "OD-DRUG 10MG ODT, ORAL, 10 MG (ACYCLOVIR)", "BD CEFAZOLIN 1G, I-VENOUS, 1 G (CEFAZOLIN)",
+             "NO GENERIC PARENTHESIS INJ, I-VENOUS, 1 G"]
     TAILS = ["Q8H", "Q12H", "Q24H", "Q6H", "Q8H6-14-22", "Q24H(18)", "Q12H(10-22)", "ONCE", "DAILY", "OD", "BID", "TID", "QID", "WEEKLY",
              "Q1W", "Q7D", "Q36H", "Q48H", "Q72H", "TDS", "BD", "QDS", "STAT", "X1", "MON/WED/FRI", "MON-WED-FRI", "MWF", "TIW", "BIW",
-             "3 TIMES WEEKLY", "THREE TIMES WEEKLY", "TWICE WEEKLY", "ONCE WEEKLY", "ONCE DAILY", "TWICE DAILY", "THREE TIMES DAILY",
-             "EVERY OTHER DAY", "QOD", "Q3D", "EVERY 12 HOURS", "Q 8 H", "Q8HRS", "PRN", "NOCTE", "AT BEDTIME", "QHS", "AFTER DIALYSIS",
-             "POST HD", "LOADING DOSE", "CONTINUOUS", "AS DIRECTED", "", "EVERY 2 WEEKS", "BIWEEKLY", "Q2W", "12 HOURLY", "2X/DAY",
-             "DAILY X 7 DAYS", "X 7 DAYS", "FOR 14 DAYS", "1 X 1", "SINGLE DOSE"]
-    CORPUS = [h + ", " + t if t else h for h in HEADS for t in TAILS]
-    ch = [(d, old_common.freq_short(d), common.freq_short(d)) for d in CORPUS if old_common.freq_short(d) != common.freq_short(d)]
-    bad = [c for c in ch if c[1] != "?" or c[2] not in freq.AS_TAIL_ALLOWED]
-    print("freq_short corpus: %d descriptions, %d changed from ?: %s" % (len(CORPUS), len(ch), sorted({c[2] for c in ch})))
-    ok("d1_freq_short_corpus_only_allowed_changes", len(CORPUS) == 682 and not bad, bad[:5])
-    # two frequencies in one tail: the fallback never picks one (reviewer's list, and every pair with every separator)
-    TWO = ["TDS RENAL THEN BD", "TDS - REVIEW THEN BD", "QDS REDUCE TO BD", "TDS ADJUST TO BD", "BD/TDS", "BD-TDS", "BD OR TDS",
-           "TDS/QDS", "TDS-QDS", "BD MWF", "BD ON MON/WED/FRI", "TDS M/W/F", "BD EVERY OTHER DAY", "BD 3X/WEEK", "STAT THEN TDS"]
-    T0 = "TARGOCID 400MG VIAL SINGLE DOSE, I-VENOUS, 400 MG (TEICOPLANIN), "
-    ok("d1_fallback_two_frequencies_give_none", all(common.freq_short(T0 + x) == "?" for x in TWO)
-       and [common.freq_short(T0 + x) for x in ("TDS", "BD", "TIW", "MWF", "3X/WEEK", "QDS", "EVERY OTHER DAY")]
-       == ["TID", "BID", "TIW", "TIW", "TIW", "QID", "q48h"], [x for x in TWO if common.freq_short(T0 + x) != "?"])
-    WORDS = ["TID", "TDS", "BID", "BD", "QID", "QDS", "OD", "QD", "TIW", "MWF", "M/W/F", "MON/WED/FRI", "3X/WEEK", "BIW",
-             "TWICE WEEKLY", "Q8H", "Q 8 H", "Q12H", "EVERY 12 HOURS", "Q6H", "Q48H", "QOD", "EVERY OTHER DAY", "STAT", "ONCE",
-             "DAILY", "WEEKLY", "Q72H", "EVERY 3 DAYS", "POST HD"]
-    SEPS = [" ", "/", "-", " THEN ", " OR ", " TO ", " ON ", ", "]
-    PAIRS = [a + sp + b for a in WORDS for b in WORDS if a != b for sp in SEPS]
-    wrong = []
-    for h in HEADS:
-        for t in PAIRS:
-            d = h + ", " + t
-            o, n = old_common.freq_short(d), common.freq_short(d)
-            one = {freq.freq_free(x) for x in t.replace(" THEN ", "|").replace(" OR ", "|").replace(" TO ", "|").replace(" ON ", "|")
-                   .replace(", ", "|").split("|")}
-            if o != "?":
-                if n != o:
-                    wrong.append((d, o, n))
-            elif n != "?" and not (len(one) == 1 and n in one):
-                wrong.append((d, o, n))
-    print("freq_short pair corpus: %d descriptions (%d heads x %d tails), %d wrong" % (len(HEADS) * len(PAIRS), len(HEADS), len(PAIRS),
-                                                                                       len(wrong)))
-    ok("d1_fallback_pair_corpus_no_wrong_token", not wrong, wrong[:5])
-    ok("d1_freq_short_never_x1_or_posthd_from_fallback", all(common.freq_short(d) == old_common.freq_short(d) for d in CORPUS
-                                                             if d.endswith(("STAT", "X1", "LOADING DOSE", "SINGLE DOSE", "1 X 1",
-                                                                            "POST HD", "AFTER DIALYSIS", "PRN", "NOCTE", "CONTINUOUS",
-                                                                            "QHS", "AT BEDTIME", "AS DIRECTED"))))
-    T = "TARGOCID 400MG VIAL SINGLE DOSE, I-VENOUS, 400 MG (TEICOPLANIN)"
-    ok("d1_freq_short_reviewer_heads", common.freq_short(T + ", TDS") == "TID"
-       and all(common.freq_short(T + x) == "?" for x in (", PRN", ", NOCTE", ", CONTINUOUS", ""))
-       and common.freq_short("BD CEFAZOLIN 1G, I-VENOUS, 1 G (CEFAZOLIN), AS DIRECTED") == "?"
-       and common.freq_short("BACTRIM FORTE TAB, ORAL, 1 X 1 TAB (SULFAMETHOXAZOLE/TRIMETHOPRIM), TDS") == "TID"
-       and common.freq_short("NO GENERIC PARENTHESIS, TDS") == "?"
-       and common.freq_short("VANCOLON 500MG INJ, I-VENOUS, 1250 MG (VANCOMYCIN), STAT THEN Q12H") == "q12h"
-       == old_common.freq_short("VANCOLON 500MG INJ, I-VENOUS, 1250 MG (VANCOMYCIN), STAT THEN Q12H"))
-    # the old map's own readings are kept in stage 1 (byte identical), even where the normaliser reads otherwise:
-    # listed for the app and for a later, decided change
-    KEPT = {"X, THREE TIMES WEEKLY": ("weekly", "TIW"), "X, TWICE WEEKLY": ("weekly", "BIW"), "X, ONCE DAILY": ("x1", "OD"),
-            "X, ONCE WEEKLY": ("x1", "weekly"), "X, ONCE A WEEK": ("x1", "weekly"), "X, LOADING DOSE THEN Q12H": ("q12h", "x1"),
-            "X, TWICE DAILY": ("OD", "BID"), "X, THREE TIMES DAILY": ("OD", "TID"), "X, 3 TIMES WEEKLY": ("weekly", "TIW")}
-    got = {d: (common.freq_short(d), freq.freq_free(d)) for d in KEPT}
-    ok("d1_freq_short_old_readings_kept", got == KEPT and all(old_common.freq_short(d) == KEPT[d][0] for d in KEPT), got)
+             "3 TIMES WEEKLY", "THREE TIMES WEEKLY", "TWICE WEEKLY", "ONCE WEEKLY", "ONCE A WEEK", "ONCE DAILY", "TWICE DAILY",
+             "THREE TIMES DAILY", "EVERY OTHER DAY", "QOD", "Q3D", "EVERY 12 HOURS", "Q 8 H", "Q8HRS", "PRN", "NOCTE", "AT BEDTIME", "QHS",
+             "AFTER DIALYSIS", "POST HD", "LOADING DOSE", "LOADING DOSE THEN Q12H", "STAT THEN Q12H", "CONTINUOUS", "AS DIRECTED", "",
+             "EVERY 2 WEEKS", "BIWEEKLY", "Q2W", "12 HOURLY", "2X/DAY", "DAILY X 7 DAYS", "X 7 DAYS", "FOR 14 DAYS", "1 X 1", "SINGLE DOSE",
+             "TDS RENAL THEN BD", "TDS - REVIEW THEN BD", "QDS REDUCE TO BD", "TDS ADJUST TO BD", "BD/TDS", "BD-TDS", "BD OR TDS",
+             "TDS/QDS", "TDS-QDS", "BD MWF", "BD ON MON/WED/FRI", "TDS M/W/F", "BD EVERY OTHER DAY", "BD 3X/WEEK", "STAT THEN TDS",
+             "8 HOURLY THEN BD", "T.D.S. THEN BD", "EVERY 2 DAYS THEN BD", "BD 3 DAYS/WEEK", "1X3 THEN BD", "BD 50ML", "LEVELS  BD",
+             "STAT OR TDS", "Q2H", "Q100H", "3X/WEEK", "TWICE WEEKLY ON MON/THU"]
+    WORDS = ["TDS", "BD", "QDS", "OD", "TIW", "MWF", "3X/WEEK", "Q8H", "Q12H", "EVERY OTHER DAY", "STAT", "DAILY", "8 HOURLY", "T.D.S."]
+    PAIRS = [a + sp + b for a in WORDS for b in WORDS if a != b for sp in (" ", "/", " THEN ", " OR ")]
+    CORPUS = [h + ", " + t if t else h for h in HEADS for t in TAILS + PAIRS]
+    diff = [(d, old_common.freq_short(d), common.freq_short(d)) for d in CORPUS if old_common.freq_short(d) != common.freq_short(d)]
+    print("freq_short corpus: %d descriptions, %d differ from %s" % (len(CORPUS), len(diff), ref[:7]))
+    ok("d1_as_order_reader_unchanged", len(CORPUS) >= 2000 and not diff, diff[:5])
+    ok("d1_common_py_identical_to_main", open(os.path.join(I, "common.py"), "rb").read() == open(os.path.join(MAIN, "common.py"), "rb").read())
     # the pipelines on the stage: prep and build give the same files (two runs of the pinned code for time stamps)
     def outputs(d):
         res = {}

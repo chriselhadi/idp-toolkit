@@ -1,6 +1,5 @@
 """Shared helpers for the ID service pipeline (no patient data in this file)."""
 import re, json, unicodedata, datetime as dt
-from freq import as_order_tail_freq   # freq.py (same folder) imports only re
 
 WARD_ORDER = ["7th floor", "ICU#B", "4th floor", "ICU#D", "3rd floor", "2nd floor", "ER IN", "Paeds", "Other"]
 
@@ -45,15 +44,12 @@ def drug_short(desc):
 
 
 def freq_short(desc):
-    """The frequency of an AS order description. FREQ_MAP first, exactly as before (its own readings are kept, see
-    freq.py); only where it finds nothing, freq.as_order_tail_freq reads the order tail after "(GENERIC)" (07.12.2026:
-    TIW, BIW, TDS, BD, QDS, every other day ... now read instead of "?"; never x1 or postHD)."""
     u = desc.upper()
     for pat, short in FREQ_MAP:
         m = re.search(pat, u)
         if m:
             return short if short else "q%sh" % m.group(1)
-    return as_order_tail_freq(desc) or "?"
+    return "?"
 
 
 def parse_bed(bed):

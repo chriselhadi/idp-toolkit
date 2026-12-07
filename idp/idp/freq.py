@@ -1,26 +1,32 @@
 #!/usr/bin/env python3
 """Frequencies of antimicrobial lines: the one module (stage 1 of the dose and frequency design, Chris 07.12.2026).
 
-Three layers, one source of truth (the AMS app ports FREQ_RE, canon_token and freq_class line for line):
+Used by the pipeline in stage 1 (the AMS app ports FREQ_RE, the alias table of canon_token and freq_class line for line):
 
   FREQ_CANON_RE   the canonical token the synthesis writes: OD BID TID QID q4h q6h q8h q12h q18h q36h q48h q72h TIW
                   BIW weekly x1 ?   (case-sensitive; q24h is written OD, qod is written q48h: one spelling each)
-  VALIDATOR_FREQ  what validate_synth accepts in an abx line today: the old tokens (OD BID TID QID q<n>h x1 weekly ?)
-                  plus TIW and BIW. It does not narrow in stage 1: a q<n>h outside the canonical list (q24h, q2h, q10h)
-                  is still accepted with a WARN (validator_warning); canonical-only becomes an error in a later stage.
-  FREQ_RE         the reader token (datamodel.parse_abx, the AMS app): every token the old datamodel regex read
-                  (OD BID TID QID q<n>h x<n> weekly daily ?) plus the single-token aliases TIW MWF M/W/F Mon/Wed/Fri
-                  3x/wk 3x/week 3xweek BIW QW qwk qod QD once q<n>hrs postHD; case-insensitive. canon_token() maps a
-                  reader token to its canonical spelling (q24h, daily, QD -> OD; MWF ... -> TIW; qod -> q48h; once -> x1).
-  freq_free()     free text of ONE drug clause (an AS order description, a ward-doc drug clause, an AMS cell) -> the
-                  canonical token of the first frequency in it, "?" when ambiguous (biweekly, every 2 weeks, q3wk),
-                  None when there is none. Never run it on whole notes.
+  VALIDATOR_FREQ  what validate_synth accepts in an abx line: the old tokens (OD BID TID QID q<n>h x1 weekly ?) plus
+                  TIW and BIW. It does not narrow in stage 1: a q<n>h outside the canonical list (q24h, q2h, q10h) is
+                  still accepted with a WARN (validator_warning); canonical-only becomes an error in a later stage.
+  FREQ_RE         the reader token (datamodel.parse_abx): every token the old datamodel regex read (OD BID TID QID
+                  q<n>h x<n> weekly daily ?) plus the single-token aliases TIW MWF M/W/F Mon/Wed/Fri 3x/wk 3x/week
+                  3xweek BIW QW qwk qod QD once q<n>hrs postHD; case-insensitive. canon_token() maps a reader token to
+                  its canonical spelling (q24h, daily, QD -> OD; MWF ... -> TIW; qod -> q48h; once -> x1). parse_abx
+                  stores the raw token; compare by class.
   freq_class()    the class a regimen-day count compares (design 3.5): q12h and BID one class, q8h and TID, q6h and
                   QID; x1 and ? have none.
 
-Not mapped on purpose: nocte and qhs (Chris has not decided Q5): they are not frequencies here. postHD (Q4 open): read
-by FREQ_RE and freq_free as the design's tests say, but not canonical and not accepted by the validator until Q4 is
-answered. A bare "q8" with no "h" is not read (q2 and the like are too risky).
+NOT USED BY ANY PIPELINE PATH IN STAGE 1 (library functions for stage 3; the AS order reader common.freq_short is
+unchanged, its old map only):
+
+  freq_free()     free text of ONE drug clause -> the canonical token of the first frequency in it, "?" when
+                  ambiguous (biweekly, every 2 weeks, q3wk, a q<n>h outside the canonical set), None when there is none.
+  all_freqs()     every frequency read in a text, in order.
+  Known limits, to settle before stage 3 uses them: not read: "8 hourly", "T.D.S.", "every 2 days", "3 days/week",
+  "1x3" forms, a bare "q8"; false positives: "CBC stat", "once 2 negative cultures", "OD" as the left or right eye,
+  "BD 10ml syringe"; nocte and qhs are not frequencies (Chris has not decided Q5).
+
+postHD (Q4 open): read by FREQ_RE as the design's tests say, but not canonical and not accepted by the validator.
 """
 import re
 
@@ -144,13 +150,6 @@ def freq_free(text):
     return best[1] if best else None
 
 
-# The AS order reader's fallback (common.freq_short, only where its old map found nothing): the order tail after the
-# "(GENERIC)" parenthesis only, and only these results; anything else (x1, postHD, a q<n>h outside CANON, ?) stays "?"
-# as before (x1 and postHD are for a later stage).
-AS_TAIL_ALLOWED = ("TIW", "BIW", "TID", "BID", "QID", "OD", "q48h", "q4h", "q6h", "q8h", "q12h", "q18h", "q36h", "q72h")
-_GENERIC = re.compile(r"\([A-Za-z][A-Za-z /\-]*\)")
-
-
 def all_freqs(text):
     """Every frequency read in a text (not only the first): the non-overlapping matches of all FREQ_FREE rules, the one
     that starts first winning an overlap (as freq_free), as canonical tokens in order; AMBIG adds "?"."""
@@ -172,30 +171,6 @@ def all_freqs(text):
     if AMBIG.search(text):
         out.append("?")
     return out
-
-
-_ABBREV = re.compile(r"\b(?:TID|TDS|BID|BD|QID|QDS|OD|QD|STAT|ONCE)\b", re.I)
-
-
-def as_order_tail_freq(desc):
-    """The frequency the AS order fallback may read, or None ("?"): the order tail after the first "(GENERIC)"
-    parenthesis only (no parenthesis: nothing); None when a whole-word TID TDS BID BD QID QDS OD QD STAT ONCE in the tail is not
-    read as a frequency (it fails the clause-end rule), or when the tail holds more than one distinct frequency
-    ("TDS RENAL THEN BD", "BD/TDS", "BD MWF", "STAT THEN TDS"); else the one frequency, if in AS_TAIL_ALLOWED."""
-    m = _GENERIC.search(desc or "")
-    if not m:
-        return None
-    tail = desc[m.end():]
-    got = all_freqs(tail)
-    spans = []
-    for c, rx in FREQ_FREE:
-        spans += [(x.start(), x.end()) for x in rx.finditer(tail)]
-    for a in _ABBREV.finditer(tail):
-        if not any(s <= a.start() and a.end() <= e for s, e in spans):
-            return None
-    if len(set(got)) != 1:
-        return None
-    return got[0] if got[0] in AS_TAIL_ALLOWED else None
 
 
 if __name__ == "__main__":
