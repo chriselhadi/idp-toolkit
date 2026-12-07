@@ -143,14 +143,17 @@ write(os.path.join(S, "synth_delta.py"), sd.replace("DELTA = {", "DELTA = {%r: {
 rc, o2 = run(RUN, "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S)
 ok("build_stops_at_first_failed_gate", rc == 1 and "STAGE FAIL: " in o2 and "STAGE OK" not in o2 and "BUILD OK" not in o2, o2)
 write(os.path.join(S, "synth_delta.py"), sd)
-# 29.11.2026: a culture not on file (step 20 judgment file) reaches both cards as a "!!" line, never the email
+# 07.12.2026: a culture not on file (step 20 judgment file) is a culture alert in out/culture_alerts.txt, never a card
+# line (Recap text and html, WhatsApp Handout) and never the email; the clinical "!!" lines stay on the cards
 write(os.path.join(S, "out", "missing_cultures.txt"), "ICU4B Bravo Tester Two | BCx 1 set | 05/09 | the ICU Handoff | reported positive\n")
 rc, o = run(RUN, "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S)
 ok("build_again_ok", rc == 0, o)
-CL = "!! Culture not on file: BCx 1 set 05/09 (reported in the ICU Handoff, reported positive)"
-ok("card_culture_line_both_cards", all(CL in open(os.path.join(S, "out", f), encoding="utf-8").read()
-                                       for f in ("recap_email.txt", "wa_handout.txt"))
-   and CL in open(os.path.join(S, "out", "recap_email.html"), encoding="utf-8").read().replace("&quot;", '"'), o)
+CARDS = {f: open(os.path.join(S, "out", f), encoding="utf-8").read() for f in ("recap_email.txt", "wa_handout.txt", "recap_email.html")}
+ok("no_culture_line_on_the_cards", not any(re.search(r"!! (Culture|Test) not", t) or "BCx 1 set" in t for t in CARDS.values())
+   and all("!! Conflict: " in t or "!! ID rec not applied" in t for t in CARDS.values()), o)
+CA = open(os.path.join(S, "out", "culture_alerts.txt"), encoding="utf-8").read()
+ok("culture_alerts_file_written", "ICU4B | Bravo Tester Two | Culture not on file | BCx 1 set | collected 05/09 | d2 | "
+   "reported in the ICU Handoff, reported positive\n" in CA, CA + o)
 
 ar = J(os.path.join(S, "out", "answered_rows.json"))
 ar[0][4] = "noted, no change"
@@ -168,9 +171,9 @@ rlog = open(os.path.join(S, "out", "run_log.txt")).read()
 st_new = J(os.path.join(S, "out", "state_new.json"))
 ok("post_routes_out_of_email", "markdown export" not in recon and "Mero start disputed" not in recon and "BCx 1 set" not in recon
    and "Run: Neurology handoff: read from a markdown export" in rlog.split("RUN NOTES", 1)[1]
-   and "Run: Alpha Tester One 708B: Mero start disputed" in rlog.split("CLINICAL", 1)[1].split("CULTURES", 1)[0]
+   and "Run: Alpha Tester One 708B: Mero start disputed" in rlog.split("CLINICAL", 1)[1].split("CULTURE ALERTS", 1)[0]
    and re.search(r"\d+\. Run: Bravo Tester Two ICU4B: Floors doc and ICU doc disagree on the line date \[k", rneed0 := recon.split("SETTLED")[0])
-   and "Possible missing culture: ICU4B Bravo Tester Two | BCx 1 set" in rlog
+   and "Possible missing culture: ICU4B Bravo Tester Two | BCx 1 set" in rlog.split("CULTURE ALERTS", 1)[1].split("HELD WITH GEMINI", 1)[0]
    and st_new.get("recon", {}).get("date") == "2026-09-07" and len(st_new["recon"]["log"]) >= 6, recon + rlog)
 ok("post_state_carries_recon", any('"recon"' in open(f, encoding="utf-8").read()
                                    for d in ("patch_parts", "state_parts") if os.path.isdir(os.path.join(S, "out", d))
@@ -184,8 +187,13 @@ ok("recon_answered_not_repeated", "k1234abcd]" not in recon.split("SETTLED")[0],
 idx = open(os.path.join(S, "out", "post_ops", "INDEX.txt")).read()
 names = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
 ok("post_ops_files", names[0].startswith("01_feed_ops") and "INDEX.txt" in names
-   and [n.split("_", 1)[1] for n in names if n != "INDEX.txt"][-5:] == ["answered_rows.json", "rule_rows.json", "undo_ops.json",
-                                                                       "rule_promote.json", "state_parts.json"], names)
+   and [n.split("_", 1)[1] for n in names if n != "INDEX.txt"][-6:] == ["answered_rows.json", "rule_rows.json", "undo_ops.json",
+                                                                       "rule_promote.json", "state_parts.json", "culture_alerts.json"], names)
+CAO = J(os.path.join(S, "out", "post_ops", [n for n in names if n.endswith("_culture_alerts.json")][0]))
+ok("post_culture_alerts_file", CAO == [{"title": "IDP Culture Alerts 2026-09-07", "path": "out/culture_alerts.txt",
+                                        "bytes": os.path.getsize(os.path.join(S, "out", "culture_alerts.txt"))}]
+   and re.search(r"\d\d \| \d\d_culture_alerts\.json \| IDP_State folder <id: spec section 2> \| 1 file\(s\) \| create_file .*"
+                 r"disableConversionToGoogleType true.*cmp in/readback/culture_alerts\.txt <path>", idx), (CAO, idx))
 ok("post_ops_index", idx.startswith("POST OPS 2026-09-07") and "NN | file | target | calls | verify" in idx and "feedcheck" in idx
    and "drive part MATCH" in idx and "IDP Feed <id: spec section 2>" in idx, idx)
 ok("post_ops_keep_per_op_files", os.path.exists(os.path.join(S, "out", "feed", "ops.json")))
@@ -199,6 +207,16 @@ ok("chkw_match", rc == 0 and o.startswith("CHKW MATCH"), o)
 bad = J(os.path.join(W, "rb.json")); bad["values"][1][2] = "changed"; J(os.path.join(W, "rb_bad.json"), bad)
 rc, o = run(RUN, "chkw", f1, 1, os.path.join(W, "rb_bad.json"))
 ok("chkw_mismatch", rc == 1 and "CHKW MISMATCH" in o and "row 2 col 3" in o, o)
+
+# no culture alert today: the Drive file holds the single line "no culture alerts"
+_ca_keep = open(os.path.join(S, "out", "culture_alerts.txt"), encoding="utf-8").read()
+open(os.path.join(S, "out", "culture_alerts.txt"), "w").close()
+rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+names2 = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
+CAO2 = J(os.path.join(S, "out", "post_ops", [n for n in names2 if n.endswith("_culture_alerts.json")][0]))
+ok("post_culture_alerts_none", rc == 0 and CAO2[0]["path"] == "out/post_ops/culture_alerts_none.txt" and CAO2[0]["bytes"] == 18
+   and open(os.path.join(S, "out", "post_ops", "culture_alerts_none.txt")).read() == "no culture alerts\n", (o[-500:], CAO2))
+open(os.path.join(S, "out", "culture_alerts.txt"), "w", encoding="utf-8").write(_ca_keep)
 
 # ======================================================================= B. membership
 M = os.path.join(W, "member")

@@ -361,6 +361,7 @@ python3 "$T/tests/test_stages_r2.py" "$I" "$W/stages_r2" "$W/stages/stage" "$D1"
 
 # ---------------- Reconciliation routing (29.11.2026): four routes out of the email, Gemini hold counter, card culture lines ----------------
 python3 "$T/tests/test_recon_routing.py" "$I" "$W/recon_routing" "$W/stages/stage" || fail recon_routing "tests/test_recon_routing.py failed"
+python3 "$T/tests/test_culture_alerts.py" "$I" "$W/culture_alerts" "$W/stages/stage" || fail culture_alerts "tests/test_culture_alerts.py failed"
 
 # ---------------- Run speedups (29.11.2026): ward rows link to their patient; coalesced Sheets ops, chkw-range ----------------
 python3 "$T/tests/test_speedups.py" "$I" "$W/speedups" || fail speedups "tests/test_speedups.py failed"

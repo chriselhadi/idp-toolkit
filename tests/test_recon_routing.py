@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Reconciliation routing (Chris, 29.11.2026), fictional data only:
-  A. the four routes out of the ID Reconciliation email (cards clinical, cards culture, Gemini, run notes), the run log,
-     route tags on run items, keys unchanged by the routing;
+  A. the four routes out of the ID Reconciliation email (cards clinical, culture alerts, Gemini, run notes), the run
+     log, route tags on run items, keys unchanged by the routing; culture items (missing cultures, [culture] and "no
+     record after 5 d" run items) go to the run log only, never NEEDS YOU or the cards (Chris 07.12.2026);
   B. Gemini items reach NEEDS YOU only once unsolved for 3 runs (hold counter in the state's "recon" block);
-  C. the card "!!" lines for cultures not on file or not updated, in the Recap and the WhatsApp Handout, checked by
-     checks_R and never invented.
+  C. the culture alerts: none on the Recap or WhatsApp Handout cards (the clinical "!!" lines stay), every one, no
+     cap, in out/culture_alerts.txt, checked by checks_R and never invented.
 
 Usage: test_recon_routing.py <toolkit idp/idp dir> <workdir> <stage dir of test_stages.py>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "RECON ROUTING TESTS OK" at the end.
@@ -97,21 +98,19 @@ args = ["--state", P("state.json"), "--census", P("census.json"), "--missing", P
 rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-11-28", "--out", P("r.txt"), *args)
 t, j = open(P("r.txt")).read(), json.load(open(P("r.json")))
 need = section(t, "NEEDS YOU", "SETTLED BY THE RUN")
-ok("routing_runs", rc == 0 and "RECON OK: 11 need Chris" in o
-   and "routed out: 5 cards clinical, 2 cards culture, 3 held with Gemini, 2 run notes" in o, o)
+ok("routing_runs", rc == 0 and "RECON OK: 9 need Chris" in o
+   and "routed out: 5 cards clinical, 4 culture alerts (run log), 3 held with Gemini, 2 run notes" in o, o)
 ok("needs_you_decisions_and_items_on_no_card", [x["text"] for x in j["need"]] == [
-    "Possible missing culture: 999 Zulu Nobody: BCx collected 01/11, reported in the ER note",
     "Run: possibly gone: P9003 Oscar Example Three, not on the AS list since 26/11",
     "Run: Papa Example Four 412: the update email says she passed away 27/11, still on the AS list",
     "Run: merge P0001 into P0002",
     "Run: Mike Example One 708B: Floors doc and ICU doc disagree on the amputation side",
     "Run: Romeo Example Six 501: Daily Report row carries her name with a question mark; kept as to verify",
-    "Run: No record after 5 d, pending kept: Mike Example One 708B UCx (20/11)",
     "Run: Sierra Example Seven 302: re-entered, the ID list printed her twice",
     "Run: Something nobody wrote a rule for",
     "Run: State chain: chain: patch 2026-11-27 sha mismatch, chain stops at 2026-11-26",
     "Run: Recap header vs ID list header differ for Quebec Example Five"], j["need"])
-ok("email_without_routed_items", not re.search(r"AKA|plan not applied|Vanco|BCx \(20|Gemini|container|orphan", need), need)
+ok("email_without_routed_items", not re.search(r"AKA|plan not applied|Vanco|BCx|UCx|culture|no record|Gemini|container|orphan", need, re.I), need)
 R = {}
 for x in j["routed"]:
     R.setdefault(x["route"], []).append(x["text"])
@@ -121,9 +120,11 @@ ok("route_cards_clinical", R.get("cards_clinical") == [
     "Run: Mike Example One 708B: right AKA in the updates email vs left AKA in the Floors doc",
     "Run: Mike Example One 708B: Vanco not applied, still running",
     "Run: Mike Example One 708B: export header vs ward doc: right AKA against left AKA"], R)
-ok("route_cards_culture", R.get("cards_culture") == [
+ok("route_culture_run_log_only", R.get("culture") == [
     "Possible missing culture: 708B Mike Example One: BCx collected 20/11, reported positive in the ICU Handoff; no row in any Daily Cultures file",
-    "Run: No record after 5 d, pending kept: Mike Example One 708B BCx (20/11)"], R)
+    "Possible missing culture: 999 Zulu Nobody: BCx collected 01/11, reported in the ER note",
+    "Run: No record after 5 d, pending kept: Mike Example One 708B UCx (20/11)",
+    "Run: No record after 5 d, pending kept: Mike Example One 708B BCx (20/11)"] and "cards_culture" not in R, R)
 ok("route_gemini", len(R.get("gemini", [])) == 3 and R["gemini"][0].startswith("Gemini: register: 40 admissions")
    and any(x.startswith("Gemini review row 2 (P9001") for x in R["gemini"])
    and "Run: Gemini review row 7, Mike Example One courses (partly): Gemini reads Mero as continuous" in R["gemini"], R)
@@ -131,7 +132,8 @@ ok("route_notes", R.get("note") == ["Run: Quebec Example Five ICU6B: orphan, no 
                                     "Run: The container restarted this morning and delayed the run."], R)
 log = open(P("run_log.txt")).read()
 ok("run_log_written", all(h in log for h in ("CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout) (5)",
-                                             "CULTURES NOT ON FILE OR NOT UPDATED (\"!!\" lines) (2)",
+                                             "CULTURE ALERTS (Chris 07.12.2026: never in the email or on the cards; every alert is in "
+                                             "out/culture_alerts.txt, filed to Drive for the Culture Digest session) (4)",
                                              "HELD WITH GEMINI (in the email only once unsolved for 3 runs) (3)",
                                              "RUN NOTES (technical, no decision needed) (2)"))
    and all("[%s]" % x["key"] in log for x in j["routed"]) and "(raised 1 of the last 3 runs)" in log, log)
@@ -139,16 +141,21 @@ k = {x["text"]: x["key"] for x in j["routed"] + j["need"]}
 ok("keys_unchanged", k["Run: merge P0001 into P0002"] == recon.item_key("Run", "run_item", "Run: merge P0001 into P0002")
    and k["Mike Example One: conflict: right AKA (updates email) vs left AKA (Floors doc)"]
    == recon.item_key("Mike Example One", "conflict", "Mike Example One: conflict: right AKA (updates email) vs left AKA (Floors doc)")
-   and k[R["cards_culture"][0]] == recon.item_key("Cultures", "missing_culture", R["cards_culture"][0]), k)
+   and k[R["culture"][0]] == recon.item_key("Cultures", "missing_culture", R["culture"][0]), k)
 rc, o = run(os.path.join(I, "checks_R.py"), "text", P("r.txt"))
 ok("routing_checks_R", rc == 0, o)
+rc, o = run(os.path.join(I, "checks_R.py"), "recon", P("r.txt"))
+ok("routing_checks_R_recon_no_culture", rc == 0 and "CHECKS R OK" in o, o)
+write("r_bad.txt", t.replace("NEEDS YOU (9)\n", "NEEDS YOU (10)\n10. Possible missing culture: 999 Zulu Nobody: BCx [k00000000]\n", 1))
+rc, o = run(os.path.join(I, "checks_R.py"), "recon", P("r_bad.txt"))
+ok("checks_R_recon_catches_culture", rc == 1 and "culture alert in the reconciliation email" in o, o)
 # without build's cards_rendered.json of the day (missing, or another day's) nothing goes to the cards
 for tag, mk in (("missing", lambda: os.remove(P("cards_rendered.json"))),
                 ("other_day", lambda: J("cards_rendered.json", dict(CS, date="2026-11-27")))):
     mk()
     rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-11-28", "--out", P("r.txt"), *args)
     jx = json.load(open(P("r.json")))
-    ok("no_cards_file_" + tag, "RECON OK: 18 need Chris" in o and "0 cards clinical, 0 cards culture" in o
+    ok("no_cards_file_" + tag, "RECON OK: 14 need Chris" in o and "0 cards clinical, 4 culture alerts" in o
        and "WARN out/cards_rendered.json missing or not from today" in o
        and "cards_rendered.json missing or not from today" in open(P("run_log.txt")).read(), o)
 ROUTES = [
@@ -175,6 +182,12 @@ ROUTES = [
     # clinical and technical words together: the card check decides, never a run note
     ("Recap header vs ID list header differ for Hotel Example", "cards_clinical"),
     ("India Example 412: the export shows a conflict on the allergy", "cards_clinical"),
+    # culture items: the run log only, whatever else they say (Chris 07.12.2026)
+    ("[culture] Juliet Example 301: Rectal screen (24/11), no record after 5 d", "culture"),
+    ("No record after 5 d, pending kept: Kilo Example 302 UCx (20/11)", "culture"),
+    ("Possible missing culture: Lima Example ICU4B BCx 20/11", "culture"),
+    ("Cultures not updated for Mike Example, discharged per the AMS export", "culture"),
+    ("[culture] Culture not on file for November Example, remove from list?", "culture"),
 ]
 got = [recon.run_item_route(x)[0] for x, _ in ROUTES]
 ok("routes_of_lines", got == [r for _, r in ROUTES], [(x, g) for (x, r), g in zip(ROUTES, got) if g != r])
@@ -276,14 +289,19 @@ mine = [{"text": "Blood cx collected 20/11, reported negative in the ICU Handoff
 cu, te = cards.stale(e, "2026-11-29", [m["text"] for m in mine])
 ok("stale_cultures_and_tests", cu == [("Rectal screen", "24/11", 5), ("Wound swab", "02/09", 88)]
    and te == [("Flu PCR", "10/11", 19), ("HSV serology", "10/11", 19)], (cu, te))
-fl = cards.flags({"room": "ICU4B", "name": "Lima Tester"}, e, "2026-11-29", mine)
-ok("flags_labels", fl == ["!! Culture not on file: Blood cx collected 20/11, reported negative in the ICU Handoff",
-                          "!! Culture not updated, no record after 5 d: Rectal screen (24/11, d5); Wound swab (02/09, d88)",
-                          "!! Test not updated, no record after 5 d: Flu PCR (10/11, d19); HSV serology (10/11, d19)"], fl)
-many = {"pendings": ["BCx %d (0%d/11)" % (i, i) for i in range(1, 6)]}
-ov = []
-fl = cards.flags({"room": "301", "name": "Juliet Example"}, many, "2026-11-29", [], ov)
-ok("cap_three_then_more", len(fl) == 1 and fl[0].count("(0") == 3 and fl[0].endswith("; +2 more (run log)") and len(ov) == 2, (fl, ov))
+ok("flags_clinical_only", cards.flags({"room": "ICU4B", "name": "Lima Tester"}, e) == [], cards.flags({"room": "ICU4B"}, e))
+mine = [{"text": "Blood cx collected 20/11, reported negative in the ICU Handoff", "what": "Blood cx", "date": "20/11",
+         "where": "reported in the ICU Handoff, reported negative"}]
+al = cards.alerts({"room": "ICU4B", "name": "Lima Tester"}, e, "2026-11-29", mine)
+ok("alert_lines", al == [
+    "ICU4B | Lima Tester | Culture not on file | Blood cx | collected 20/11 | d9 | reported in the ICU Handoff, reported negative",
+    "ICU4B | Lima Tester | Culture not updated, no record after 5 d | Rectal screen | collected 24/11 | d5 | synth pending",
+    "ICU4B | Lima Tester | Culture not updated, no record after 5 d | Wound swab | collected 02/09 | d88 | synth pending",
+    "ICU4B | Lima Tester | Test not updated, no record after 5 d | Flu PCR | collected 10/11 | d19 | synth pending",
+    "ICU4B | Lima Tester | Test not updated, no record after 5 d | HSV serology | collected 10/11 | d19 | synth pending"], al)
+many = {"pendings": ["BCx %d (0%d/11)" % (i, i) for i in range(1, 6)] + ["Flu PCR %d (0%d/11)" % (i, i) for i in range(1, 6)]}
+al = cards.alerts({"room": "301", "name": "Juliet Example"}, many, "2026-11-29", [])
+ok("alerts_no_cap", len(al) == 10 and sum("Culture not updated" in x for x in al) == 5 and not any("more (run log)" in x for x in al), al)
 import datetime as _dt  # noqa: E402
 ok("leap_day", cards._age("29/02", "2027-03-01") == (_dt.date(2027, 3, 1) - _dt.date(2024, 2, 29)).days
    and cards._age("29/02", "2028-03-01") == 1)
@@ -314,7 +332,8 @@ def render_both():
 
 
 rc1, o1, rc2, o2 = render_both()
-ok("both_cards_render", rc1 == 0 and "WARN 3 line(s) of out/missing_cultures.txt on no card" in o1 and rc2 == 0 and "WA OK" in o2, o1 + o2)
+ok("both_cards_render", rc1 == 0 and "WARN 3 line(s) of out/missing_cultures.txt match no patient" in o1
+   and "culture alerts: 6 line(s) in out/culture_alerts.txt" in o1 and rc2 == 0 and "WA OK" in o2, o1 + o2)
 
 
 def card(path, head):
@@ -325,43 +344,52 @@ def card(path, head):
 for f in ("whatsapp.txt", "wa_handout.txt"):
     p = os.path.join(O, f)
     b2, c3, a1 = card(p, "ICU4B Bravo Tester Two"), card(p, "425 Charlie Tester Three"), card(p, "708B Alpha Tester One")
-    ok("card_structured_line_" + f, "\n!! Culture not on file: BCx 1 set 05/09 (reported in the ICU Handoff, reported positive)" in b2, b2)
-    ok("card_free_form_line_" + f, "\n!! Culture not on file: UCx collected 04/09, reported negative in the Floors Handoff" in c3
-       and "no row in" not in c3, c3)
+    ok("card_no_culture_line_" + f, not re.search(r"!! (Culture|Test) not", open(p).read())
+       and "BCx 1 set" not in b2 and "UCx collected 04/09" not in c3, open(p).read())
     ok("card_clinical_lines_" + f, "\n!! ID rec not applied, Piptazo: " in b2 and "\n!! Conflict: Mero start: ward doc 03/09, AMS sheet 02/09" in a1, b2 + a1)
     ok("card_uc_no_rec_not_applied_" + f, "!! ID rec not applied" not in a1, a1)   # Alpha is UC (30.11.2026)
-    ok("card_not_updated_line_" + f, "!! Culture not updated, no record after 5 d: Wound swab (02/09, d5)" in open(p).read())
 ok("same_lines_both_cards", [l for l in open(os.path.join(O, "whatsapp.txt")).read().splitlines() if l.startswith("!!")]
    == [l for l in open(os.path.join(O, "wa_handout.txt")).read().splitlines() if l.startswith("!!")])
-un = open(os.path.join(O, "cards_unmatched.txt")).read()
-ok("unmatched_reported_not_rendered", all(x in un for x in ("999 Zulu Nobody", "Tester: BCx", "no colon and no pipe here"))
-   and not any(x in open(os.path.join(O, f)).read() for f in ("whatsapp.txt", "wa_handout.txt")
-               for x in ("Zulu", "collected 01/09", "no colon")), un)
+CA = open(os.path.join(O, "culture_alerts.txt"), encoding="utf-8").read().splitlines()
+ok("culture_alerts_all_kinds", CA == [
+    "311 | Mike Tester Eleven | Culture not updated, no record after 5 d | Wound swab | collected 02/09 | d5 | synth pending",
+    "425 | Charlie Tester Three | Culture not on file | UCx collected 04/09, reported negative in the Floors Handoff | collected 04/09 | d3 | out/missing_cultures.txt",
+    "ICU4B | Bravo Tester Two | Culture not on file | BCx 1 set | collected 05/09 | d2 | reported in the ICU Handoff, reported positive",
+    "999 | Zulu Nobody | Culture not on file, on no card: no card for this name | BCx collected 01/09, reported in the ER note | collected 01/09 | d6 | out/missing_cultures.txt",
+    "? | Tester | Culture not on file, on no card: the name matches 10 patients | BCx collected 01/09, reported in the ER note | collected 01/09 | d6 | out/missing_cultures.txt",
+    "? | ? | Culture not on file, line not read (neither form) | no colon and no pipe here | collected ? | d? | out/missing_cultures.txt"], CA)
+ok("not_on_cards_file_gone", not os.path.exists(os.path.join(O, "cards_unmatched.txt")))
 rc, o = run(os.path.join(I, "checks_R.py"), "text", os.path.join(O, "whatsapp.txt"), os.path.join(O, "wa_handout.txt"))
 ok("cards_checks_R", rc == 0 and "CHECKS R OK" in o, o)
+rc, o = run(os.path.join(I, "checks_R.py"), "text", os.path.join(O, "culture_alerts.txt"))
+ok("culture_alerts_checks_R", rc == 0 and "CHECKS R OK" in o, o)
 rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", os.path.join(O, "recon_t.txt"), "--missing", MC)
 jt = json.load(open(os.path.join(O, "recon_t.json")))
-ok("recon_routes_only_rendered_lines", [x["text"].split(": ", 1)[1][:12] for x in jt["need"]] == ["999 Zulu Nob", "Tester: BCx ", "no colon and"]
-   and len([x for x in jt["routed"] if x["route"] == "cards_culture"]) == 2, jt)
+ok("recon_culture_lines_run_log_only", not jt["need"] and len([x for x in jt["routed"] if x["route"] == "culture"]) == 5, jt)
 lg = open(os.path.join(O, "run_log.txt")).read()
-ok("run_log_lists_unmatched", "CULTURE LINES MATCHING NO CARD (3" in lg and "999 Zulu Nobody" in lg, lg)
+cl = lg.split("CULTURE ALERTS", 1)[1].split("HELD WITH GEMINI", 1)[0]
+ok("run_log_culture_section", ") (5)" in cl and "999 Zulu Nobody" in cl and "no colon and no pipe here" in cl
+   and "out/culture_alerts.txt: 6 culture alert(s)" in lg and "MATCHING NO CARD" not in lg and "PAST THE CAP" not in lg, lg)
 open(MC, "a", encoding="utf-8").write("ICU4B Bravo Tester Two: UCx collected 06/09, reported in the ICU Handoff\n")
 rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", os.path.join(O, "recon_t.txt"), "--missing", MC)
 jt = json.load(open(os.path.join(O, "recon_t.json")))
-ok("late_write_loud", "WARN out/missing_cultures.txt changed after build" in o
-   and any("UCx collected 06/09" in x["text"] for x in jt["need"]) and "changed after build" in open(os.path.join(O, "run_log.txt")).read(), o)
-# a dose written into out/missing_cultures.txt is caught on both cards
+ok("late_write_loud", "WARN out/missing_cultures.txt changed after build: out/culture_alerts.txt is out of date" in o
+   and not jt["need"] and any("UCx collected 06/09" in x["text"] and x["route"] == "culture" for x in jt["routed"])
+   and "changed after build" in open(os.path.join(O, "run_log.txt")).read(), o)
+# a dose written into out/missing_cultures.txt never reaches a card and is caught in out/culture_alerts.txt (a Drive file)
 DOSE = "Vanco %d %s" % (1, "g")   # built at run time so no dose is written in the repository
 open(MC, "a", encoding="utf-8").write("ICU4B Bravo Tester Two: BCx drawn on %s, reported in the ICU Handoff\n" % DOSE)
 rc1, o1, rc2, o2 = render_both()
-rc, o = run(os.path.join(I, "checks_R.py"), "text", os.path.join(O, "whatsapp.txt"))
-ok("card_dose_caught_recap", rc == 1 and "possible dose" in o, o)
-ok("card_dose_caught_wa", "WA ERROR" in o2 and "dose" in o2, o2)
+rc, o = run(os.path.join(I, "checks_R.py"), "text", os.path.join(O, "whatsapp.txt"), os.path.join(O, "wa_handout.txt"))
+ok("card_dose_not_on_cards", rc == 0 and "WA OK" in o2, o + o2)
+rc, o = run(os.path.join(I, "checks_R.py"), "text", os.path.join(O, "culture_alerts.txt"))
+ok("culture_alerts_dose_caught", rc == 1 and "possible dose" in o, o)
 # a day with no out/missing_cultures.txt: both cards render, no "not on file" line, nothing unmatched
 os.remove(MC)
 rc1, o1, rc2, o2 = render_both()
 both = open(os.path.join(O, "whatsapp.txt")).read() + open(os.path.join(O, "wa_handout.txt")).read()
-ok("no_missing_file_day", rc1 == 0 and "WA OK" in o2 and "Culture not on file" not in both
-   and open(os.path.join(O, "cards_unmatched.txt")).read() == "" and "Culture not updated" in both, o1 + o2)
+CA = open(os.path.join(O, "culture_alerts.txt")).read()
+ok("no_missing_file_day", rc1 == 0 and "WA OK" in o2 and not re.search(r"!! (Culture|Test) not", both)
+   and "Culture not on file" not in CA and "Culture not updated" in CA, o1 + o2)
 print("RECON CARDS TESTS OK")
 print("RECON ROUTING TESTS OK")

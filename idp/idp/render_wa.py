@@ -221,7 +221,7 @@ def block(c, e, today, dropped, flag_lines=None):
         L.append("Pending: " + "; ".join(pend_short(p) for p in e["pendings"]))
     L.append(idp9.plan_line(e))  # OVERLAY_9 AD3
     # Under our care (UC) the recs are ours to apply: cards.py leaves out the "rec not applied" line (Chris, 30.11.2026).
-    L += cards.clinical_flags(e, c) if flag_lines is None else flag_lines  # 29.11.2026: not applied, conflicts, cultures
+    L += cards.clinical_flags(e, c) if flag_lines is None else flag_lines  # not applied, conflicts (no culture line, 07.12.2026)
     for v in e["vitals"][1:] + e["micro"]:
         dropped.append("%s %s: [handout only] %s" % (c["room"], c["name"], v))
     return L
@@ -284,7 +284,8 @@ def main():
                 prev[pid] = rec["synth"]
 
     dropped, diffs, out_lines = [], [], []
-    # 29.11.2026: the "!!" lines of every card, computed once; tools/wa_handout.py reuses out/cards_rendered.json
+    # 29.11.2026: the "!!" lines of every card, computed once; tools/wa_handout.py reuses out/cards_rendered.json.
+    # 07.12.2026: the culture alerts go to out/culture_alerts.txt (every one, no cap), never on a card
     pooled = {c["pid"]: idp9.pooled_entry(S[c["pid"]], prev.get(c["pid"]), today) for c in census["patients"]}
     cs = cards.card_set(census["patients"], pooled.get, today, os.path.join(out, "missing_cultures.txt"))
     cs["date"] = today
@@ -326,11 +327,11 @@ def main():
         for o in off:
             out_lines.append("%s %s: %s" % (o["room"], o["name"], SO.get(o["pid"], "")))
         out_lines.append("")
-    un = ["%s  [not on a card: %s]" % (l, why) for l, why in cs["unmatched"]] + \
-         ["%s  [not on a card: neither form]" % l for l in cs["unparsed"]]
-    open(os.path.join(out, "cards_unmatched.txt"), "w", encoding="utf-8").write("\n".join(un) + ("\n" if un else ""))
+    al = cs["alerts"]
+    open(os.path.join(out, "culture_alerts.txt"), "w", encoding="utf-8").write("\n".join(al) + ("\n" if al else ""))
+    un = len(cs["unmatched"]) + len(cs["unparsed"])
     if un:
-        print("WARN %d line(s) of out/missing_cultures.txt on no card (out/cards_unmatched.txt; recon puts them under NEEDS YOU)" % len(un))
+        print("WARN %d line(s) of out/missing_cultures.txt match no patient (listed in out/culture_alerts.txt as on no card)" % un)
     txt = "\n".join(out_lines).rstrip() + "\n"
     assert "—" not in txt and "–" not in txt, "dash in whatsapp text"
     open(os.path.join(out, "whatsapp.txt"), "w", encoding="utf-8").write(txt)
@@ -339,6 +340,7 @@ def main():
     changed = sum(1 for l in diffs if l and not l.startswith("  "))
     print("whatsapp: %d chars, %d patients, %d with changes vs yesterday, %d non-ID lines dropped"
           % (len(txt), len(census["patients"]), changed, len(dropped)))
+    print("culture alerts: %d line(s) in out/culture_alerts.txt" % len(al))
 
 
 if __name__ == "__main__":

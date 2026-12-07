@@ -1,5 +1,7 @@
 # Spec text: sections 9.1 and 9.2 after the routing rule of 29.11.2026
 
+> Superseded for cultures by Chris 07.12.2026: no culture "!!" lines on the cards; culture items go to the run log only and every alert to out/culture_alerts.txt (Drive file IDP Culture Alerts). See the RUNBOOK, Culture alerts.
+
 Paste each block below in place of the whole section of the same number in the run spec. Toolkit side: branch
 `claude/recon-routing` (`recon.py`, `cards.py`, `render_wa.py`, `tools/wa_handout.py`, `run.py post`).
 

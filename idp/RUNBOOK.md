@@ -94,7 +94,7 @@ a request already open is not repeated; requests without a Verification read, or
 value_in_source, source or severity: STAGE FAIL), recon.py with every input (`--feed-dir in/feed_before`,
 `--resolved` and `--learned` = this morning's tabs plus today's rows, `--evolution`, `--review`, `--run-log
 out/run_log.txt --keep-state`; before the state patch since 29.11.2026, so its "recon" block travels with the state),
-checks_R text `out/recon.txt`, then drive_state patch or a full base (T5: post decides; a full base
+checks_R recon `out/recon.txt` (the text checks plus no culture alert in the email), then drive_state patch or a full base (T5: post decides; a full base
 on a cold start, PATCH LARGE, or from `in/chain.txt`: 6 or more patches already follow the base, the chain fell
 back to an older base (`chain: fallback to base X` / `chain: base X incomplete ... skipped`), or the chain's base
 is dated today; `state base: FULL BASE: <reasons>`). It then writes **`out/post_ops/`**: the Drive and
@@ -120,8 +120,28 @@ the apostrophe, i.e. a RAW write, is a CHKW MISMATCH) and `State: FULL BASE IDP 
 `State: patch IDP State Patch <date> on the morning's chain`; a full base's NN_state_parts.json entries carry the
 titles `IDP State <date> (part i of n)` and their bytes.
 
+**Culture alerts (Chris 07.12.2026: "stop sending alerts for non updated cultures; both kinds; the alerts go to the
+Culture Digest session, not to the run's emails").** build no longer renders a culture or test "!!" line on either card
+(Recap text and html, WhatsApp Handout); the clinical "!!" lines (conflicts, not applied) stay. render_wa writes every
+culture alert, both kinds, no cap, to `out/culture_alerts.txt`, one line per alert:
+`<room> | <name> | <kind> | <specimen or item> | collected <dd/mm> | d<n> | <source>`, kinds `Culture not on file`
+(a line of out/missing_cultures.txt; source: where it was reported), `Culture not updated, no record after 5 d` and
+`Test not updated, no record after 5 d` (pendings open 5 days or more; source: synth pending); a missing_cultures
+line that matches no patient or is in neither form is listed too (`Culture not on file, on no card: <reason>`,
+`Culture not on file, line not read (neither form)`). The file holds patient names: it stays on Drive, never in chat
+or the repo; build runs checks_R text on it (no dose, no dash). recon routes every culture item (missing_cultures
+lines, `[culture]` run items, lines starting "no record after N d", "possible missing culture", "culture(s) not on
+file" or "not updated") to `out/run_log.txt` under CULTURE ALERTS only, whatever else the line says: never NEEDS YOU,
+never the cards, never the email (`checks_R recon` fails a culture item under NEEDS YOU or SETTLED BY THE RUN). post
+adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>` after the state parts: `NN_culture_alerts.json` holds one
+`{title, path, bytes}` entry for the IDP_State folder (create_file, text/plain, disableConversionToGoogleType true,
+textContent = the file verbatim; fileSize == bytes; download_file_content it to `in/readback/culture_alerts.txt` and
+`cmp` it with the path: no output). With no alert that day the path is `out/post_ops/culture_alerts_none.txt`, the
+single line `no culture alerts`. Pruning lives in the spec (no pruning helper in code): add `IDP Culture Alerts` to
+the 14 day list there.
+
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
-answered_rows, rule_rows, undo_ops, rule_promote, state_parts (files with no op are left out). The ids
+answered_rows, rule_rows, undo_ops, rule_promote, state_parts, culture_alerts (files with no op are left out). The ids
 come from `in/targets.json` (`{"feed": ..., "register": ..., "state_folder": ...}`, written by the agent,
 never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/feed/ops.json`,
 `vrows_ops.json`, `vreq_ops.json`, ...) are still written.

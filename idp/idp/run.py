@@ -64,15 +64,17 @@ prep (after the morning gather; inputs under in/):
 build (after synth_delta.py and out/roster_out.txt are written):
   apply, validate_synth (0 errors; 'WARN [note] age:' lines -> out/run_items_build.txt), evolve (0 unexplained),
   fellow check (warning: fellow-edited patients with no labelled CHANGES entry and no WAIVED entry -> [note] run items), coverage gate (out/coverage_gate.txt; synth.py WAIVED),
-  id_list.py + checks_R idlist/text, build.py (PREFLIGHT OK and BUILD OK on its stdout), recap_html.py,
+  id_list.py + checks_R idlist/text, build.py (PREFLIGHT OK and BUILD OK on its stdout; render_wa writes the cards and
+  out/culture_alerts.txt, every culture alert, none on the cards since 07.12.2026), recap_html.py,
   wa_handout.py (out/census_wa.json when present), checks_R text on every output that is sent. No HTML handout.
 post (after the sends, out/feed/replies.json, out/review_replies.json and out/answered_rows.json "Applied as"):
   ams_blocks, idp11 final, idp10 watch, backfill key, idp11 feed (pre-write state in/feed_before), schema, checkreg,
   vwrite, reviewreply, recon.py (every input; --items out/run_items_all.txt when present; --run-log out/run_log.txt
-  --keep-state: routes items out of the email, hold counters into out/state_new.json), checks_R text out/recon.txt,
-  drive_state patch or full base; then
+  --keep-state: routes items out of the email, hold counters into out/state_new.json), checks_R recon out/recon.txt
+  (no culture alert in the email), drive_state patch or full base; then
   out/post_ops/NN_<what>.json and out/post_ops/INDEX.txt: the Drive/Sheets writes in order, their target and how to
-  verify each. Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
+  verify each; the last Drive file is IDP Culture Alerts <date> (out/culture_alerts.txt verbatim, or the single line
+  "no culture alerts"; Chris 07.12.2026). Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
 """
 import argparse, datetime as dt, glob, json, os, re, shutil, subprocess, sys
 
@@ -681,7 +683,7 @@ def build(a, S):
     S.run("wa_handout", [tool("wa_handout.py"), S.p("out", "id_list_email.txt"), cen, S.p("synth.py"), S.p("out", "wa_handout.txt"),
                          dmy(D)], ok="WA OK")
     sent = ["recap_email.txt", "recap_email.html", "wa_handout.txt", "delta2.html", "delta2.txt", "id_list_email.txt"]
-    S.run("checks_R text", [T("checks_R.py"), "text"] + [S.p("out", f) for f in sent], ok="CHECKS R OK")
+    S.run("checks_R text", [T("checks_R.py"), "text"] + [S.p("out", f) for f in sent + ["culture_alerts.txt"]], ok="CHECKS R OK")   # + the Drive file
     return "%s%s" % ("delta: AS list missing (one-line report) " if delta.get("as_missing") else "", "outputs to send: " + ", ".join("out/" + f for f in sent))
 
 
@@ -839,7 +841,7 @@ def post(a, S):
         argv += ["--items", S.p("out", "run_items_all.txt")]
     argv += ["--run-log", S.p("out", "run_log.txt"), "--keep-state"]   # 29.11.2026: routes, hold counters into the state
     S.run("recon", argv, ok="RECON OK")
-    S.run("checks_R recon", [T("checks_R.py"), "text", S.p("out", "recon.txt")], ok="CHECKS R OK")
+    S.run("checks_R recon", [T("checks_R.py"), "recon", S.p("out", "recon.txt")], ok="CHECKS R OK")
     # state for tomorrow: a patch on the morning's chain, or a full base (T5: post decides, the INDEX says why)
     a.full_reasons = full_base_reasons(S, D)
     shutil.rmtree(S.p("out", "patch_parts"), ignore_errors=True)
@@ -934,6 +936,20 @@ def write_post_ops(a, S):
     add("state_parts", "state", files, state_kind + "create_file per entry (title, parentId = target, text/plain, disableConversionToGoogleType "
         "true, textContent = the file verbatim); returned fileSize must equal bytes; download_file_content it and run "
         "drive_state.py verify <saved> <path>: drive part MATCH", kind="drive")
+    # culture alerts (Chris 07.12.2026): out/culture_alerts.txt of build, verbatim, to the IDP_State folder, where the
+    # Culture Digest session reads it; an empty file (no alert today) is filed as the single line "no culture alerts"
+    if os.path.exists(S.p("out", "culture_alerts.txt")):
+        src = S.p("out", "culture_alerts.txt")
+        if not open(src, encoding="utf-8").read().strip():
+            src = os.path.join(d, "culture_alerts_none.txt")
+            open(src, "w", encoding="utf-8").write("no culture alerts\n")
+        add("culture_alerts", "state", [{"title": "IDP Culture Alerts %s" % D, "path": os.path.relpath(src, S.work),
+                                         "bytes": os.path.getsize(src)}],
+            "create_file (title, parentId = target, text/plain, disableConversionToGoogleType true, textContent = the "
+            "file verbatim); returned fileSize must equal bytes; download_file_content it, save it as "
+            "in/readback/culture_alerts.txt and cmp in/readback/culture_alerts.txt <path>: no output (identical)", kind="drive")
+    else:
+        print("  post ops: WARN no out/culture_alerts.txt (build not run?): IDP Culture Alerts %s not written" % D)
     L = ["POST OPS %s: perform in this order, after every send. Sheets ops: one update_values call per op, range and values "
          "verbatim (print op k with: python3 $T/run.py op out/post_ops/<file> <k>; it prints range and values only). Ops are "
          "coalesced: adjacent ranges of one tab are merged into one op (under %d characters); rows of null between them "
