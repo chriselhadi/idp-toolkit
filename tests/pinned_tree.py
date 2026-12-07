@@ -1,0 +1,56 @@
+"""The toolkit as it was at a pinned commit, for the differential tests (07.12.2026).
+
+Each differential compares this branch with the code from before its own change, pinned by commit id, so the test
+gives the same answer before and after the change merges (comparing with 'main' stops proving anything, or fails,
+once main holds the change). Older commits carried a literal recipient address in the code: every address at the
+real domains is replaced, in memory, by the synthetic test address before a file is written, so it never lands on
+disk. When the commit is not in the checkout (a shallow clone), `extract` returns None and the caller prints a SKIP
+note: never a failure.
+"""
+import io, os, re, subprocess, tarfile
+
+# Pinned references: the main commit just before each change.
+BEFORE_PEDS = "73413b2"                                          # before PR 43 (Pediatrics Handoff)
+BEFORE_FELLOW = "b549088"                                        # before PR 45 (fellow-edited text)
+BEFORE_RECIPIENT_CONFIG = "14eb08f"                              # before PR 48 (recipient from configuration)
+BEFORE_RECIPIENT_HEADERS = "0d2a4a7ff01f2e9c1f7b9b420eed723b3f7ae1b6"   # before PR 49 (strict recipient headers)
+BEFORE_SENDCHECK_RECIPIENT = "8d53b121e0b2c05cd751f9268ffe4a1b19be95fc"  # before PR 50 (sendcheck recipient rule)
+
+REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
+
+
+def available(repo, commit):
+    return subprocess.run(["git", "-C", repo, "cat-file", "-e", "%s^{commit}" % commit],
+                          capture_output=True).returncode == 0
+
+
+def extract(repo, commit, dest, paths=("idp/idp",), synthetic="user@example.invalid", only_py_top=False):
+    """Write the commit's files under `paths` into `dest` (keeping their repo-relative layout) and return the
+    toolkit dir dest/idp/idp, or None when the commit is not available. Text files get every real-domain address
+    replaced by `synthetic` before they are written. `only_py_top`: only the .py files directly in idp/idp."""
+    if not available(repo, commit):
+        return None
+    a = subprocess.run(["git", "-C", repo, "archive", commit] + list(paths), capture_output=True)
+    if a.returncode != 0 or not a.stdout:
+        return None
+    with tarfile.open(fileobj=io.BytesIO(a.stdout)) as tf:
+        for m in tf.getmembers():
+            if not m.isfile():
+                continue
+            if only_py_top and not (m.name.startswith("idp/idp/") and m.name.endswith(".py") and "/" not in m.name[8:]):
+                continue
+            b = tf.extractfile(m).read()
+            try:
+                b = REAL.sub(synthetic, b.decode("utf-8")).encode("utf-8")
+            except UnicodeDecodeError:
+                if REAL.search(b.decode("latin-1")):
+                    continue                     # a binary file that names an address: left out
+            p = os.path.join(dest, m.name)
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            open(p, "wb").write(b)
+            os.chmod(p, m.mode & 0o777)
+    return os.path.join(dest, "idp", "idp")
+
+
+def skip_note(commit, what):
+    return "SKIP %s: pinned commit %s is not in this checkout (shallow clone?); comparison not made" % (what, commit[:12])

@@ -23,7 +23,7 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FELLOW TESTS O
   F9  run.py prep with no service list removes yesterday's out/fellow_edits.*
   F10 linking: pid first for every census patient; MRN only for entries whose pid matches no census patient and only
       when one unlinked census patient has it; each entry used once
-  D1  run.py prep and build against main's code: byte-identical outputs when no service list entry is fellow edited,
+  D1  run.py prep and build against the code before PR 45 (commit pinned in tests/pinned_tree.py): byte-identical outputs when no service list entry is fellow edited,
       and when there is no service list; match.py unchanged
 """
 import json, os, re, shutil, subprocess, sys
@@ -254,15 +254,12 @@ if STAGE and os.path.isdir(STAGE):
 
     # ======================================================================= D1 differential against main
     def main_toolkit():
-        """main's whole tree (idp/idp and tools/) in W/main_tree, or (None, None) without git or a main ref."""
-        for ref in ("main", "origin/main"):
-            d = os.path.join(W, "main_tree")
-            os.makedirs(d, exist_ok=True)
-            a_ = subprocess.run(["git", "-C", _REPO, "archive", ref], capture_output=True)
-            if a_.returncode == 0 and a_.stdout:
-                subprocess.run(["tar", "-x", "-C", d], input=a_.stdout, check=True)
-                return os.path.join(d, "idp", "idp"), ref
-        return None, None
+        """The whole tree (idp/idp and tools/) before PR 45, pinned in tests/pinned_tree.py, in W/main_tree, or
+        (None, ref) when that commit is not in the checkout."""
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import pinned_tree
+        ref = pinned_tree.BEFORE_FELLOW
+        return pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), paths=()), ref
 
     def outputs(d):
         res = {}
@@ -313,7 +310,8 @@ if STAGE and os.path.isdir(STAGE):
               % (ref, len(set(m1[1]) - noisy), len(noisy), len(diffb)))
         ok("d1_build_byte_identical_vs_main", m1[0] == b[0] == 0 and not diffb, (m1[0], b[0], diffb))
     else:
-        print("SKIP d1: no main ref")
+        import pinned_tree
+        print(pinned_tree.skip_note(ref, "d1"))
 else:
     print("SKIP f4/f5/d1: no stage dir given (tests/run_e2e.sh passes it)")
 

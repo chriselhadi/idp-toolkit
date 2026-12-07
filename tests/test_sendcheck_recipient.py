@@ -17,9 +17,9 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SENDCHECK RECI
       (isReply: false), addressDisplayNames shapes (address/email keys, dict, string, no address) and the sender's
       own entry (a sender different from the recipient)
   S6  --recipient-only: parsed and RAW (base64url) readbacks, missing fields, unconfigured recipient, usage
-  D1  against main: a passing message prints exactly what main prints; a field DIFF with the right recipient too
+  D1  against the code before PR 50 (pinned in tests/pinned_tree.py): a passing message prints exactly what main prints; a field DIFF with the right recipient too
 """
-import base64, io, json, os, re, shutil, subprocess, sys, tarfile
+import base64, json, os, re, shutil, subprocess, sys
 from email.message import EmailMessage
 from email import policy
 
@@ -229,27 +229,19 @@ ok("s6_unconfigured_fails", r6[0] == 1 and r6[1].startswith("SENDCHECK FAIL: rec
 r6 = rconly(I, parsed(), extra=["subject=" + SUBJ])
 ok("s6_with_field_arguments_is_usage", r6[0] == 2 and "usage" in r6[1], r6)
 
-# ======================================================================= D1 against main
-MAIN = None
-for ref in ("origin/main", "main"):
-    a_ = subprocess.run(["git", "-C", _REPO, "archive", ref, "idp/idp"], capture_output=True)
-    if a_.returncode == 0 and a_.stdout:
-        MAIN = os.path.join(W, "main_tree", "idp", "idp")
-        os.makedirs(MAIN)
-        with tarfile.open(fileobj=io.BytesIO(a_.stdout)) as tf:
-            for m in tf.getmembers():
-                if m.isfile() and m.name.startswith("idp/idp/") and m.name.endswith(".py") and "/" not in m.name[8:]:
-                    t = re.sub(r"[A-Za-z0-9._%+-]+@gmail\.com", ADDR, tf.extractfile(m).read().decode("utf-8"))
-                    open(os.path.join(MAIN, m.name[8:]), "w", encoding="utf-8").write(t)
-        break
+# ======================================================================= D1 against the code before PR 50 (pinned)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pinned_tree  # noqa: E402
+ref = pinned_tree.BEFORE_SENDCHECK_RECIPIENT
+MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), synthetic=ADDR, only_py_top=True)
 if MAIN:
     cases = {"pass": parsed(), "pass_raw": raw("To: %s" % ADDR),
              "field_diff": parsed(plaintextBody="line one\nline 2 edited\n"), "missing_field": parsed(subject=None)}
     diff = [(k, sendcheck(MAIN, m), sendcheck(I, m)) for k, m in cases.items()]
     bad = [d for d in diff if d[1] != d[2]]
-    print("DIFF vs %s: %d sendcheck cases compared, %d differences" % (ref, len(diff), len(bad)))
+    print("DIFF vs %s (before PR 50): %d sendcheck cases compared, %d differences" % (ref[:7], len(diff), len(bad)))
     ok("d1_same_as_main_with_the_right_recipient", not bad, bad)
 else:
-    print("SKIP d1: no main ref")
+    print(pinned_tree.skip_note(ref, "d1"))
 
 print("SENDCHECK RECIPIENT TESTS OK")

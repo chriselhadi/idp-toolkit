@@ -246,26 +246,13 @@ for root, dirs, files in os.walk(_REPO):
             hits.append(os.path.relpath(p, _REPO))
 ok("r4_no_real_domain_address_in_tree", not hits, hits)
 
-# ======================================================================= D1 against main
-import io, tarfile  # noqa: E402
-MAIN, n = None, 0
-for ref in ("origin/main", "main"):
-    a_ = subprocess.run(["git", "-C", _REPO, "archive", ref, "idp/idp"], capture_output=True)
-    if a_.returncode == 0 and a_.stdout:
-        MAIN = os.path.join(W, "main_tree", "idp", "idp")
-        os.makedirs(MAIN)
-        with tarfile.open(fileobj=io.BytesIO(a_.stdout)) as tf:
-            for m in tf.getmembers():
-                if m.isfile() and m.name.startswith("idp/idp/") and m.name.endswith(".py") and "/" not in m.name[8:]:
-                    t = tf.extractfile(m).read().decode("utf-8")
-                    t2 = re.sub(r"[A-Za-z0-9._%+-]+@gmail\.com", ADDR, t)   # main's literal replaced in memory: never on disk
-                    n += t != t2
-                    open(os.path.join(MAIN, m.name[8:]), "w", encoding="utf-8").write(t2)
-        break
+# ======================================================================= D1 against the code before PR 48 (pinned)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pinned_tree  # noqa: E402
+ref = pinned_tree.BEFORE_RECIPIENT_CONFIG
+MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), synthetic=ADDR, only_py_top=True)
 if MAIN:
-    # main before PR 48 carried a literal (replaced above by the same synthetic address); main after it reads the
-    # configured recipient like this branch: either way both sides get IDP_RECIPIENT
-    print("main %s: %d file(s) with a literal replaced" % (ref, n))
+    # the code before PR 48 carried a literal (replaced in memory by the same synthetic address); both sides get IDP_RECIPIENT
     same = []
     for w in PASS:
         for k in ("ok", "wrong", "cc", "bcc"):
@@ -277,9 +264,9 @@ if MAIN:
     pb = (pb[0], pb[1].replace(" only (from IDP_RECIPIENT) (Chris", " only (Chris"))
     same.append(("preflight", "configured", pm == pb, pm, pb))
     bad = [x for x in same if not x[2]]
-    print("DIFF vs %s: %d recipient checks compared, %d differences" % (ref, len(same), len(bad)))
+    print("DIFF vs %s (before PR 48): %d recipient checks compared, %d differences" % (ref[:7], len(same), len(bad)))
     ok("d1_identical_vs_main_when_configured", not bad, bad[:3])
 else:
-    print("SKIP d1: no main ref")
+    print(pinned_tree.skip_note(ref, "d1"))
 
 print("RECIPIENT TESTS OK")
