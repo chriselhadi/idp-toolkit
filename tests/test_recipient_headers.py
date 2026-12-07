@@ -8,7 +8,9 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "RECIPIENT HEAD
   H1  recipient.message_recipients: plain, display-name, encoded-word display name, folded and commented forms of the
       one address pass; a quoted local part, an IP literal, a second To header (even identical), any Cc, Bcc,
       Resent-To/-Cc/-Bcc, Reply-To or Apparently-To, a folded second address, an address hidden in a comment or an
-      encoded word, group syntax, a trailing dot, a null byte, a long list, an empty address, no To: all fail;
+      encoded word, group syntax, a trailing dot, a null byte, a long list, an empty address, no To, and header names
+      with whitespace or a control character before the colon ('Cc : x', 'Bcc<TAB>: x', 'Resent-To : x', a second
+      'To :'), parsed or in a built header list: all fail;
       uppercase passes only where the checker folds case
   H2  draft_relay.py, verify_handout.py, verify_part.py: the same cases end to end (exit code and message)
   D1  against main: ordinary messages (right address, another address, cc, bcc, display name, uppercase) give the
@@ -73,7 +75,13 @@ FAIL = {"quoted_local": 'To: <%s>, "x y"@evil.example.invalid' % ADDR, "ip_liter
         "comment_hides": "To: %s (%s)" % (ADDR, EVIL), "encoded_hides": "To: =?utf-8?q?evil=40example=2Einvalid?= <%s>" % ADDR,
         "at_in_name": 'To: "x@" <%s>' % ADDR, "group": "To: undisclosed-recipients:;", "bcc_group": "To: %s\r\nBcc: undisclosed-recipients:;" % ADDR,
         "trailing_dot": "To: %s." % ADDR, "null_byte": "To: %s\x00%s" % (ADDR, EVIL), "long_list": "To: %s, %s" % (ADDR, L),
-        "empty_address": "To: <>", "no_to": "From: sender@example.invalid", "cc_upper_same": "To: %s\r\nCC: %s" % (ADDR, ADDR.upper())}
+        "empty_address": "To: <>", "no_to": "From: sender@example.invalid", "cc_upper_same": "To: %s\r\nCC: %s" % (ADDR, ADDR.upper()),
+        # header names with whitespace before the colon (the parser leaves these lines in the body; fail closed)
+        "ws_cc": "To: %s\r\nCc : %s" % (ADDR, EVIL), "ws_bcc_tab": "To: %s\r\nBcc\t: %s" % (ADDR, EVIL),
+        "ws_resent_to": "To: %s\r\nResent-To : %s" % (ADDR, EVIL), "ws_resent_cc": "To: %s\r\nResent-Cc\t: %s" % (ADDR, EVIL),
+        "ws_resent_bcc": "To: %s\r\nResent-Bcc : %s" % (ADDR, EVIL), "ws_second_to": "To: %s\r\nTo : %s" % (ADDR, EVIL),
+        "ws_second_to_same": "To: %s\r\nTo : %s" % (ADDR, ADDR), "ws_first_to": "To : %s" % ADDR,
+        "ctl_name": "To: %s\r\nC\x01c: %s" % (ADDR, EVIL)}
 UPPER = "To: %s" % ADDR.upper()
 
 # ======================================================================= H1 the rule
@@ -88,6 +96,25 @@ ok("h1_bypasses_and_odd_forms_fail", all(v[0] is False and v[1] for v in g.value
 ok("h1_uppercase_follows_case_handling", recipient.message_recipients(parsed(UPPER), ADDR, True) == (True, None)
    and recipient.message_recipients(parsed(UPPER), ADDR, False)[0] is False)
 ok("h1_no_recipient_fails", recipient.message_recipients(parsed(PASS["plain"]), None)[0] is False)
+
+
+def built(names):
+    """A message whose header list holds these (name, value) pairs as given (names with whitespace or control
+    characters included), as a header list rebuilt from another source could."""
+    m = EmailMessage(policy=policy.default)
+    m._headers.extend(names)
+    return m
+
+
+WS = {"cc": [("To", ADDR), ("Cc ", EVIL)], "bcc_tab": [("To", ADDR), ("Bcc\t", EVIL)], "resent_to": [("To", ADDR), (" Resent-To", EVIL)],
+      "resent_cc": [("To", ADDR), ("Resent-Cc ", EVIL)], "resent_bcc": [("To", ADDR), ("Resent-Bcc\t", EVIL)],
+      "second_to": [("To", ADDR), ("To ", EVIL)], "second_to_same": [("To", ADDR), ("To ", ADDR)], "only_to": [("To ", ADDR)],
+      "other_name": [("To", ADDR), ("X-Note ", "x")], "ctl": [("To", ADDR), ("C\x01c", EVIL)]}
+g = {k: recipient.message_recipients(built(v), ADDR, True) for k, v in WS.items()}
+ok("h1_header_names_with_whitespace_fail_closed", all(v[0] is False and "header name" in v[1] for v in g.values()), g)
+ok("h1_built_plain_passes", recipient.message_recipients(built([("To", ADDR), ("Subject", "s")]), ADDR, True) == (True, None))
+g = {k: recipient.message_recipients(parsed(FAIL[k]), ADDR, True)[1] for k in FAIL if k.startswith(("ws_", "ctl_"))}
+ok("h1_parsed_whitespace_names_fail_as_malformed", all(v and "malformed header line" in v for v in g.values()), g)
 
 # ======================================================================= H2 end to end
 HOME = os.path.join(W, "home")
