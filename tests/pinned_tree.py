@@ -58,7 +58,8 @@ def skip_note(commit, what):
 
 
 CULTURE_CARD_LINE = re.compile(rb'^(?:<div style="color:#c00000">)?!! (?:Culture|Test) not')
-CULTURE_FILES = ("cards_rendered.json", "cards_unmatched.txt", "culture_alerts.txt")   # cards_unmatched.txt: written
+CULTURE_FILES = ("cards_rendered.json", "cards_unmatched.txt", "culture_alerts.txt", "culture_alerts_build.txt",
+                 "culture_alerts_post.txt", "run_items_post.txt")   # cards_unmatched.txt: written
 # before the change only (its lines are culture alerts since), culture_alerts.txt: after it only
 
 

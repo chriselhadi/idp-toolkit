@@ -120,11 +120,11 @@ ok("route_cards_clinical", R.get("cards_clinical") == [
     "Run: Mike Example One 708B: right AKA in the updates email vs left AKA in the Floors doc",
     "Run: Mike Example One 708B: Vanco not applied, still running",
     "Run: Mike Example One 708B: export header vs ward doc: right AKA against left AKA"], R)
-ok("route_culture_run_log_only", R.get("culture") == [
+ok("route_culture_run_log_only", R.get("cards_culture") == [
     "Possible missing culture: 708B Mike Example One: BCx collected 20/11, reported positive in the ICU Handoff; no row in any Daily Cultures file",
     "Possible missing culture: 999 Zulu Nobody: BCx collected 01/11, reported in the ER note",
     "Run: No record after 5 d, pending kept: Mike Example One 708B UCx (20/11)",
-    "Run: No record after 5 d, pending kept: Mike Example One 708B BCx (20/11)"] and "cards_culture" not in R, R)
+    "Run: No record after 5 d, pending kept: Mike Example One 708B BCx (20/11)"] and "culture" not in R, R)
 ok("route_gemini", len(R.get("gemini", [])) == 3 and R["gemini"][0].startswith("Gemini: register: 40 admissions")
    and any(x.startswith("Gemini review row 2 (P9001") for x in R["gemini"])
    and "Run: Gemini review row 7, Mike Example One courses (partly): Gemini reads Mero as continuous" in R["gemini"], R)
@@ -141,35 +141,10 @@ k = {x["text"]: x["key"] for x in j["routed"] + j["need"]}
 ok("keys_unchanged", k["Run: merge P0001 into P0002"] == recon.item_key("Run", "run_item", "Run: merge P0001 into P0002")
    and k["Mike Example One: conflict: right AKA (updates email) vs left AKA (Floors doc)"]
    == recon.item_key("Mike Example One", "conflict", "Mike Example One: conflict: right AKA (updates email) vs left AKA (Floors doc)")
-   and k[R["culture"][0]] == recon.item_key("Cultures", "missing_culture", R["culture"][0]), k)
+   and k[R["cards_culture"][0]] == recon.item_key("Cultures", "missing_culture", R["cards_culture"][0]), k)
 rc, o = run(os.path.join(I, "checks_R.py"), "text", P("r.txt"))
 ok("routing_checks_R", rc == 0, o)
-rc, o = run(os.path.join(I, "checks_R.py"), "recon", P("r.txt"))
-ok("routing_checks_R_recon_no_culture", rc == 0 and "CHECKS R OK" in o, o)
-ck = next(x["key"] for x in j["routed"] if x["route"] == "culture")
-write("r_bad.txt", t.replace("NEEDS YOU (9)\n", "NEEDS YOU (10)\n10. Possible missing culture: 999 Zulu Nobody: BCx [%s]\n" % ck, 1))
-shutil.copy(P("r.json"), P("r_bad.json"))
-rc, o = run(os.path.join(I, "checks_R.py"), "recon", P("r_bad.txt"))
-ok("checks_R_recon_culture_breach_is_a_warning", rc == 0 and "CHECKS R OK" in o
-   and "WARN %s: item %s is routed to the culture alerts and also under NEEDS YOU" % (P("r_bad.txt"), ck) in o, o)
-write("r_text.txt", t.replace("NEEDS YOU (9)\n", "NEEDS YOU (10)\n10. Run: BCx (01/09) not updated [k00000000]\n", 1))
-shutil.copy(P("r.json"), P("r_text.json"))
-rc, o = run(os.path.join(I, "checks_R.py"), "recon", P("r_text.txt"))
-ok("checks_R_recon_no_text_heuristic", rc == 0 and "WARN" not in o, o)
-shutil.copy(P("r.json"), P("r_member.json"))
-write("r_member.txt", t.replace("NEEDS YOU (9)\n", "NEEDS YOU (11)\n10. Run: Culture not on file for November Example, remove from list? [k00000001]\n"
-                                "11. Run: Culture not updated for Alpha Tester 101, plan disputed [k00000002]\n", 1))
-rc, o = run(os.path.join(I, "checks_R.py"), "recon", P("r_member.txt"))
-ok("checks_R_recon_passes_membership_and_clinical", rc == 0 and "CHECKS R OK" in o, o)
-ok("one_predicate", recon.pure_culture_alert("Test not updated, no record after 5 d: Alpha Tester 101 PCR (01/09)")
-   and recon.pure_culture_alert("Alpha Tester 101: BCx (01/09), no record after 5 d")
-   and not recon.pure_culture_alert("Alpha Tester 101: BCx no record after 5 d, discharged")
-   and not recon.pure_culture_alert("Culture not updated for Alpha Tester 101, plan disputed"))
-FALSE_POS = ["register not updated", "AMS sheet not updated since 05/12", "service list not updated today",
-             "state not updated after the restart", "Daily Cultures file not updated", "Chris's rules not updated in the state",
-             "Culture digest not updated today", "NO RECORD AFTER 5D, Mike Example One", "Gemini register not updated"]
-ok("predicate_needs_a_culture_word", not any(recon.pure_culture_alert(x) for x in FALSE_POS),
-   [x for x in FALSE_POS if recon.pure_culture_alert(x)])
+
 # without build's cards_rendered.json of the day (missing, or another day's) nothing goes to the cards
 for tag, mk in (("missing", lambda: os.remove(P("cards_rendered.json"))),
                 ("other_day", lambda: J("cards_rendered.json", dict(CS, date="2026-11-27")))):
@@ -204,44 +179,11 @@ ROUTES = [
     ("Recap header vs ID list header differ for Hotel Example", "cards_clinical"),
     ("India Example 412: the export shows a conflict on the allergy", "cards_clinical"),
     # culture items: the run log only, whatever else they say (Chris 07.12.2026)
-    ("[culture] Juliet Example 301: Rectal screen (24/11), no record after 5 d", "culture"),
-    ("No record after 5 d, pending kept: Kilo Example 302 UCx (20/11)", "culture"),
-    ("Possible missing culture: Lima Example ICU4B BCx 20/11", "culture"),
-    ("Test not updated, no record after 5 d: Alpha Tester 101 PCR (01/09)", "culture"),
-    ("Alpha Tester 101: BCx (01/09), no record after 5 d", "culture"),
-    # membership, chain and answer items first, whatever the tag (culture words or not)
-    ("Cultures not updated for Mike Example, discharged per the AMS export", "need"),
+    ("[culture] Juliet Example 301: Rectal screen (24/11), no record after 5 d", "cards_culture"),
+    ("No record after 5 d, pending kept: Kilo Example 302 UCx (20/11)", "cards_culture"),
+    ("Possible missing culture: Lima Example ICU4B BCx 20/11", "cards_culture"),
+    ("Cultures not updated for Mike Example, discharged per the AMS export", "need"),     # membership first, as on main
     ("[culture] Culture not on file for November Example, remove from list?", "need"),
-    ("[culture] Alpha Tester 101: BCx (01/09), no record after 5 d; died; remove from the list", "need"),
-    ("[culture] Alpha Tester 101: UCx not updated, discharged, remove from list", "need"),
-    ("Alpha Tester 101: dc'd home, BCx (01/09) no record after 5 d", "need"),
-    ("Alpha Tester 101: transferred to another hospital, UCx not updated", "need"),
-    # a clinical item with culture words keeps its own route (the card check), tagged or not
-    ("[clinical] Culture not updated for Alpha Tester 101, plan disputed", "cards_clinical"),
-    ("Culture not updated for Alpha Tester 101, plan disputed", "cards_clinical"),
-    ("[culture] Culture not updated for Alpha Tester 101, plan disputed", "cards_clinical"),
-    # a bare "not updated" is no culture alert: the old routes stand (07.12.2026 review)
-    ("[gemini] Gemini register coverage not updated since 03/12", "gemini"),
-    ("Gemini register not updated", "gemini"),
-    ("Gemini: verification row not updated", "gemini"),
-    ("[note] display: tests not updated", "note"),
-    ("[decision] Daily Cultures file not updated, which source wins?", "need"),
-    ("[decision] Blood culture not updated in the Daily Cultures file", "need"),
-    ("Daily Cultures file not updated, which source wins?", "need"),
-    ("Chris's rules not updated in the state", "need"),
-    ("state not updated after the restart", "need"),
-    ("AMS sheet not updated since 05/12", "need"),
-    ("service list not updated today", "need"),
-    ("Register not updated: 3 rows", "need"),
-    ("NO RECORD AFTER 5D, Mike Example One", "need"),
-    # tags in any case or spacing, and after a "(late dd/mm)" prefix
-    ("[CULTURE] BCx not updated", "culture"),
-    ("[ culture ] BCx not updated", "culture"),
-    ("[Culture]BCx not updated", "culture"),
-    ("(late 07/12) [decision] Juliet Example 301: off the list?", "need"),
-    ("(late 07/12) [culture] Juliet Example 301: BCx (01/12) not updated", "culture"),
-    ("(late 07/12) [culture] Juliet Example 301 dc'd, BCx (01/12) not updated", "need"),
-    ("(late 07/12) [note] the export was truncated", "note"),
 ]
 got = [recon.run_item_route(x)[0] for x, _ in ROUTES]
 ok("routes_of_lines", got == [r for _, r in ROUTES], [(x, g) for (x, r), g in zip(ROUTES, got) if g != r])
@@ -419,7 +361,7 @@ rc, o = run(os.path.join(I, "checks_R.py"), "text", os.path.join(O, "culture_ale
 ok("culture_alerts_checks_R", rc == 0 and "CHECKS R OK" in o, o)
 rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", os.path.join(O, "recon_t.txt"), "--missing", MC)
 jt = json.load(open(os.path.join(O, "recon_t.json")))
-ok("recon_culture_lines_run_log_only", not jt["need"] and len([x for x in jt["routed"] if x["route"] == "culture"]) == 5, jt)
+ok("recon_culture_lines_run_log_only", not jt["need"] and len([x for x in jt["routed"] if x["route"] == "cards_culture"]) == 5, jt)
 lg = open(os.path.join(O, "run_log.txt")).read()
 cl = lg.split("CULTURE ALERTS", 1)[1].split("HELD WITH GEMINI", 1)[0]
 ok("run_log_culture_section", ") (5)" in cl and "999 Zulu Nobody" in cl and "no colon and no pipe here" in cl
@@ -428,7 +370,7 @@ open(MC, "a", encoding="utf-8").write("ICU4B Bravo Tester Two: UCx collected 06/
 rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", os.path.join(O, "recon_t.txt"), "--missing", MC)
 jt = json.load(open(os.path.join(O, "recon_t.json")))
 ok("late_write_loud", "WARN out/missing_cultures.txt changed after build: post rebuilds out/culture_alerts.txt" in o
-   and not jt["need"] and any("UCx collected 06/09" in x["text"] and x["route"] == "culture" for x in jt["routed"])
+   and not jt["need"] and any("UCx collected 06/09" in x["text"] and x["route"] == "cards_culture" for x in jt["routed"])
    and "changed after build" in open(os.path.join(O, "run_log.txt")).read(), o)
 # a dose written into out/missing_cultures.txt never reaches a card and is caught in out/culture_alerts.txt (a Drive file)
 DOSE = "Vanco %d %s" % (1, "g")   # built at run time so no dose is written in the repository

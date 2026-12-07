@@ -70,14 +70,15 @@ build (after synth_delta.py and out/roster_out.txt are written):
 post (after the sends, out/feed/replies.json, out/review_replies.json and out/answered_rows.json "Applied as"):
   ams_blocks, idp11 final, idp10 watch, backfill key, idp11 feed (pre-write state in/feed_before), schema, checkreg,
   vwrite, reviewreply, recon.py (every input; --items out/run_items_all.txt when present; --run-log out/run_log.txt
-  --keep-state: routes items out of the email, hold counters into out/state_new.json), checks_R recon out/recon.txt
-  (no culture alert in the email), drive_state patch or full base; then
+  --keep-state: routes items out of the email, hold counters into out/state_new.json), checks_R text out/recon.txt,
+  drive_state patch or full base; then
   out/post_ops/NN_<what>.json and out/post_ops/INDEX.txt: the Drive/Sheets writes in order, their target and how to
   verify each; the last Drive file is IDP Culture Alerts <date> (out/culture_alerts.txt verbatim, or the single line
-  "no culture alerts"; over 40000 characters "(part n of N)" files cut at line boundaries; verified like the state
+  "no culture alerts"; over 40000 bytes "(part n of N)" files cut at line boundaries; verified like the state
   parts with drive_state.py verify on the saved raw download; Chris 07.12.2026). post first rebuilds
-  out/culture_alerts.txt with build's function (render_wa.py --alerts-only) and files that; a difference from build's
-  file is a [note] run item; the culture machinery never stops post. Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
+  out/culture_alerts.txt with build's function (render_wa.py --alerts-only), masks it like build and files that; a
+  difference from build's saved copy (out/culture_alerts_build.txt) is a [note] run item; the culture machinery never
+  stops post or build (doses masked with ?, checks_R on it a warning only). Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
 """
 import argparse, datetime as dt, glob, json, os, re, shutil, subprocess, sys
 
@@ -686,7 +687,8 @@ def build(a, S):
     S.run("wa_handout", [tool("wa_handout.py"), S.p("out", "id_list_email.txt"), cen, S.p("synth.py"), S.p("out", "wa_handout.txt"),
                          dmy(D)], ok="WA OK")
     sent = ["recap_email.txt", "recap_email.html", "wa_handout.txt", "delta2.html", "delta2.txt", "id_list_email.txt"]
-    S.run("checks_R text", [T("checks_R.py"), "text"] + [S.p("out", f) for f in sent + ["culture_alerts.txt"]], ok="CHECKS R OK")   # + the Drive file
+    mask_culture_alerts(S, S.p("out", "culture_alerts.txt"), keep_copy=True)   # the Drive file: masked, never a gate
+    S.run("checks_R text", [T("checks_R.py"), "text"] + [S.p("out", f) for f in sent], ok="CHECKS R OK")
     return "%s%s" % ("delta: AS list missing (one-line report) " if delta.get("as_missing") else "", "outputs to send: " + ", ".join("out/" + f for f in sent))
 
 
@@ -845,7 +847,7 @@ def post(a, S):
         argv += ["--items", S.p("out", "run_items_all.txt")]
     argv += ["--run-log", S.p("out", "run_log.txt"), "--keep-state"]   # 29.11.2026: routes, hold counters into the state
     S.run("recon", argv, ok="RECON OK")
-    S.run("checks_R recon", [T("checks_R.py"), "recon", S.p("out", "recon.txt")], ok="CHECKS R OK")
+    S.run("checks_R recon", [T("checks_R.py"), "text", S.p("out", "recon.txt")], ok="CHECKS R OK")
     # state for tomorrow: a patch on the morning's chain, or a full base (T5: post decides, the INDEX says why)
     a.full_reasons = full_base_reasons(S, D)
     shutil.rmtree(S.p("out", "patch_parts"), ignore_errors=True)
@@ -882,55 +884,128 @@ def full_base_reasons(S, D):
     return r
 
 
+def mask_culture_alerts(S, path, keep_copy=False):
+    """out/culture_alerts.txt is a Drive file: no dose, no dash (spec 1.3), and it never stops a stage (07.12.2026).
+    Dashes are folded, a digit group after "(" ("(0800") becomes "(?", then checks_R text runs on it as a warning
+    only: every span it flags as a possible dose is replaced by "?" and the file rewritten once. Any error: a WARN,
+    the file as it was. keep_copy: also save it as out/culture_alerts_build.txt (build), which post compares with."""
+    try:
+        if not os.path.exists(path):
+            return
+        t = open(path, "rb").read().decode("utf-8", "replace")
+        t = t.replace("\u2014", ",").replace("\u2013", ",")
+        t = re.sub(r"\((\s*)\d{3,4}\b", r"(\1?", t)
+        open(path, "w", encoding="utf-8").write(t)
+        r = subprocess.run([sys.executable, T("checks_R.py"), "text", path], capture_output=True, text=True)
+        flagged = re.findall(r"possible dose '(.+?)' in \.\.\.", r.stdout)
+        if flagged:
+            for f in sorted(set(flagged), key=len, reverse=True):
+                t = t.replace(f, "?")
+            open(path, "w", encoding="utf-8").write(t)
+            print("  culture alerts: WARN %d possible dose span(s) masked with ? in %s" % (len(set(flagged)), os.path.basename(path)))
+        if keep_copy:
+            shutil.copy(path, S.p("out", "culture_alerts_build.txt"))
+    except Exception as e:   # never a gate
+        print("  culture alerts: WARN masking %s failed (%s): file left as it was" % (os.path.basename(path), e.__class__.__name__))
+
+
 def regen_culture_alerts(S, D):
     """post (07.12.2026): rebuild out/culture_alerts.txt with build's own function (render_wa.py --alerts-only: from
-    out/missing_cultures.txt, the synthesis pendings and the culture run items), so post never files a stale file.
-    Only the alerts file is regenerated, never anything sent. A rebuilt file that differs from build's gives a [note]
-    run item (out/run_items_post.txt); no out/cards_rendered.json: rebuilt anyway, WARN. Never stops post: when the
-    rebuild cannot run, build's file stays and a WARN says so."""
+    out/missing_cultures.txt, the synthesis pendings and the culture run items), mask it like build, and file that.
+    Only the alerts file is regenerated, never anything sent. A rebuilt file that differs from build's saved copy
+    (out/culture_alerts_build.txt) gives a [note] run item (out/run_items_post.txt). Never stops post: any error is a
+    WARN and build's file stays (or none is filed)."""
     rp = S.p("out", "run_items_post.txt")
-    if os.path.exists(rp):
-        os.remove(rp)
-    ap, tmp = S.p("out", "culture_alerts.txt"), S.p("out", "culture_alerts_post.txt")
-    need = [S.p("synth.py"), S.p("out", "census.json")]
-    if not all(os.path.exists(x) for x in need):
-        print("  culture alerts: WARN synth.py or out/census.json missing: out/culture_alerts.txt not rebuilt")
-        return
-    cr = jload(S.p("out", "cards_rendered.json"), {}) or {}
-    if cr.get("date") != D:
-        print("  culture alerts: WARN no out/cards_rendered.json of today's build: rebuilding out/culture_alerts.txt anyway")
-    st = S.p("out", "state_matched.json") if os.path.exists(S.p("out", "state_matched.json")) else "MISSING"
-    r = subprocess.run([sys.executable, T("render_wa.py"), S.p("synth.py"), S.p("out", "census.json"), st, D, S.p("out"),
-                        "--alerts-only", tmp], capture_output=True, text=True)
-    if r.returncode != 0 or not os.path.exists(tmp):
-        print("  culture alerts: WARN rebuild failed (%s): build's out/culture_alerts.txt kept"
-              % ((r.stdout + r.stderr).strip().splitlines() or ["no output"])[-1][:200])
-        return
-    new = open(tmp, encoding="utf-8").read()
-    old = open(ap, encoding="utf-8").read() if os.path.exists(ap) else None
-    os.replace(tmp, ap)
-    n = len(new.splitlines())
-    if old is None or old != new:
-        why = "build wrote none" if old is None else "build's had %d line(s)" % len(old.splitlines())
-        open(rp, "w", encoding="utf-8").write("[note] out/culture_alerts.txt rebuilt by post differs from build's (%d line(s) "
-                                              "now, %s): the rebuilt file is filed\n" % (n, why))
-        print("  culture alerts: rebuilt, differs from build's (%d line(s) now, %s): [note] run item" % (n, why))
-    else:
-        print("  culture alerts: rebuilt, same as build's (%d line(s))" % n)
+    try:
+        if os.path.exists(rp):
+            os.remove(rp)
+        ap, tmp, bp = S.p("out", "culture_alerts.txt"), S.p("out", "culture_alerts_post.txt"), S.p("out", "culture_alerts_build.txt")
+        if not (os.path.exists(S.p("synth.py")) and os.path.exists(S.p("out", "census.json"))):
+            print("  culture alerts: WARN synth.py or out/census.json missing: out/culture_alerts.txt not rebuilt")
+            return
+        cr = jload(S.p("out", "cards_rendered.json"), {})
+        if not isinstance(cr, dict) or cr.get("date") != D:
+            print("  culture alerts: WARN no usable out/cards_rendered.json of today's build: rebuilding out/culture_alerts.txt anyway")
+        st = S.p("out", "state_matched.json") if os.path.exists(S.p("out", "state_matched.json")) else "MISSING"
+        r = subprocess.run([sys.executable, T("render_wa.py"), S.p("synth.py"), S.p("out", "census.json"), st, D, S.p("out"),
+                            "--alerts-only", tmp], capture_output=True, text=True)
+        if r.returncode != 0 or not os.path.exists(tmp):
+            print("  culture alerts: WARN rebuild failed (%s): build's out/culture_alerts.txt kept"
+                  % ((r.stdout + r.stderr).strip().splitlines() or ["no output"])[-1][:200])
+            return
+        mask_culture_alerts(S, tmp)
+        new = open(tmp, "rb").read().decode("utf-8", "replace")
+        old = open(bp, "rb").read().decode("utf-8", "replace") if os.path.exists(bp) else None
+        os.replace(tmp, ap)
+        n = len(new.splitlines())
+        if old != new:
+            why = "build saved none" if old is None else "build's had %d line(s)" % len(old.splitlines())
+            open(rp, "w", encoding="utf-8").write("[note] out/culture_alerts.txt rebuilt by post differs from build's (%d line(s) "
+                                                  "now, %s): the rebuilt file is filed\n" % (n, why))
+            print("  culture alerts: rebuilt, differs from build's (%d line(s) now, %s): [note] run item" % (n, why))
+        else:
+            print("  culture alerts: rebuilt, same as build's (%d line(s))" % n)
+    except Exception as e:   # never stops post
+        print("  culture alerts: WARN rebuild step failed (%s: %s): continuing" % (e.__class__.__name__, str(e)[:120]))
 
 
-ALERTS_MAX_CHARS = 40000   # one Drive file each; a longer out/culture_alerts.txt is split at line boundaries
+ALERTS_MAX_BYTES = 40000   # one Drive file each; a longer out/culture_alerts.txt is split at line boundaries
+CUT = " (cut)\n"
 
 
-def alert_parts(text, limit=ALERTS_MAX_CHARS):
-    """The alert text in parts of at most `limit` characters, cut only between lines (a single longer line is a
-    part of its own)."""
-    parts, cur = [], ""
+def alert_parts(text, limit=ALERTS_MAX_BYTES):
+    """The alert text in parts of at most `limit` UTF-8 bytes, cut only between lines; a single line longer than
+    that is cut at the limit and ends with "(cut)"."""
+    parts, cur, size = [], "", 0
     for ln in text.splitlines(True):
-        if cur and len(cur) + len(ln) > limit:
-            parts.append(cur); cur = ""
-        cur += ln
+        b = len(ln.encode("utf-8"))
+        if b > limit:
+            room = limit - len(CUT.encode("utf-8"))
+            ln = ln.encode("utf-8")[:room].decode("utf-8", "ignore").rstrip("\n") + CUT
+            b = len(ln.encode("utf-8"))
+        if cur and size + b > limit:
+            parts.append(cur); cur, size = "", 0
+        cur += ln; size += b
     return parts + ([cur] if cur else [])
+
+
+def add_culture_alerts(S, D, d, add):
+    """The NN_culture_alerts.json entries: out/culture_alerts.txt (as UTF-8; bytes that are not are replaced and the
+    file rewritten, so the file at path is what is filed), the single line "no culture alerts" when empty, or
+    "(part n of N)" files when over ALERTS_MAX_BYTES."""
+    src = S.p("out", "culture_alerts.txt")
+    if not os.path.exists(src):
+        print("  post ops: WARN no out/culture_alerts.txt (build not run?): IDP Culture Alerts %s not written" % D)
+        return
+    raw = open(src, "rb").read()
+    text = raw.decode("utf-8", "replace")
+    if text.encode("utf-8") != raw:
+        open(src, "w", encoding="utf-8").write(text)
+        print("  post ops: WARN out/culture_alerts.txt was not valid UTF-8: rewritten with replacement characters")
+    if not text.strip():
+        src = os.path.join(d, "culture_alerts_none.txt")
+        open(src, "w", encoding="utf-8").write("no culture alerts\n")
+        parts = [(src, "IDP Culture Alerts %s" % D)]
+    else:
+        chunks = alert_parts(text)
+        if len(chunks) == 1 and chunks[0] == text:
+            parts = [(src, "IDP Culture Alerts %s" % D)]
+        elif len(chunks) == 1:
+            pp = os.path.join(d, "culture_alerts_part1.txt")
+            open(pp, "w", encoding="utf-8").write(chunks[0])
+            parts = [(pp, "IDP Culture Alerts %s" % D)]
+        else:
+            parts = []
+            for i, c in enumerate(chunks, 1):
+                pp = os.path.join(d, "culture_alerts_part%d.txt" % i)
+                open(pp, "w", encoding="utf-8").write(c)
+                parts.append((pp, "IDP Culture Alerts %s (part %d of %d)" % (D, i, len(chunks))))
+    add("culture_alerts", "state", [{"title": t, "path": os.path.relpath(pp, S.work), "bytes": os.path.getsize(pp)}
+                                    for pp, t in parts],
+        "create_file per entry (title, parentId = target, text/plain, disableConversionToGoogleType true, "
+        "textContent = the file verbatim); returned fileSize must equal bytes; download_file_content it, save the "
+        "raw tool result as in/readback/culture_alerts_<n>.json (as for the state parts) and run drive_state.py "
+        "verify in/readback/culture_alerts_<n>.json <path>: drive part MATCH", kind="drive")
 
 
 def write_post_ops(a, S):
@@ -994,31 +1069,10 @@ def write_post_ops(a, S):
     # culture alerts (Chris 07.12.2026): out/culture_alerts.txt of build, verbatim, to the IDP_State folder, where the
     # Culture Digest session reads it; an empty file (no alert today) is filed as the single line "no culture alerts";
     # over ALERTS_MAX_CHARS it goes as "(part n of N)" files cut at line boundaries
-    if os.path.exists(S.p("out", "culture_alerts.txt")):
-        src = S.p("out", "culture_alerts.txt")
-        text = open(src, encoding="utf-8").read()
-        if not text.strip():
-            src = os.path.join(d, "culture_alerts_none.txt")
-            open(src, "w", encoding="utf-8").write("no culture alerts\n")
-            parts = [(src, "IDP Culture Alerts %s" % D)]
-        else:
-            chunks = alert_parts(text)
-            if len(chunks) == 1:
-                parts = [(src, "IDP Culture Alerts %s" % D)]
-            else:
-                parts = []
-                for i, c in enumerate(chunks, 1):
-                    pp = os.path.join(d, "culture_alerts_part%d.txt" % i)
-                    open(pp, "w", encoding="utf-8").write(c)
-                    parts.append((pp, "IDP Culture Alerts %s (part %d of %d)" % (D, i, len(chunks))))
-        add("culture_alerts", "state", [{"title": t, "path": os.path.relpath(pp, S.work), "bytes": os.path.getsize(pp)}
-                                        for pp, t in parts],
-            "create_file per entry (title, parentId = target, text/plain, disableConversionToGoogleType true, "
-            "textContent = the file verbatim); returned fileSize must equal bytes; download_file_content it, save the "
-            "raw tool result as in/readback/culture_alerts_<n>.json (as for the state parts) and run drive_state.py "
-            "verify in/readback/culture_alerts_<n>.json <path>: drive part MATCH", kind="drive")
-    else:
-        print("  post ops: WARN no out/culture_alerts.txt (build not run?): IDP Culture Alerts %s not written" % D)
+    try:
+        add_culture_alerts(S, D, d, add)
+    except Exception as e:   # never stops post: the other post ops and INDEX.txt are still written
+        print("  post ops: WARN culture alerts not filed (%s: %s)" % (e.__class__.__name__, str(e)[:120]))
     L = ["POST OPS %s: perform in this order, after every send. Sheets ops: one update_values call per op, range and values "
          "verbatim (print op k with: python3 $T/run.py op out/post_ops/<file> <k>; it prints range and values only). Ops are "
          "coalesced: adjacent ranges of one tab are merged into one op (under %d characters); rows of null between them "

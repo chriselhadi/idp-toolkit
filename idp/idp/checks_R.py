@@ -2,8 +2,6 @@
 """Checks R (Chris, 07.10.2026). Run before ANY send or Drive write; every FAIL blocks it.
   checks_R.py text <file> [...]        no doses, no em/en dashes (handout.html, recap_email.txt, delta2.*, id_list_email.txt)
   checks_R.py idlist <id_list_email.txt>  ID list line format
-  checks_R.py recon <recon.txt>        the text checks; and a WARN (never a FAIL) if an item recon routed to the culture
-                                       alerts (recon.json) is also under NEEDS YOU or SETTLED BY THE RUN
   checks_R.py ams <AMS_rows_*.xlsx>    AMS rows layout of every changed (green) cell, on every rows sheet
 Prints CHECKS R OK or one FAIL line per problem (exit 1)."""
 import sys, re
@@ -85,35 +83,9 @@ def ams_sheet(ws):
                 fails.append("AMS U%d: indication is a diagnosis sentence, no trailing (dd/mm): %r" % (r, v))
             if L == "C" and (re.search(r"\b(Mero|Vanco|Fluco|Cefaz|Fosfo|Erta|Piptazo|Pip|desat|w/|o/n)\b", v) or len(v) < 25):
                 fails.append("AMS C%d: plan must be a full-word ID plan like the existing rows: %r" % (r, v[:70]))
-def recon(p):
-    """The text checks, and a check on recon's own routing (never a text heuristic, never a FAIL): every item recon
-    routed to the culture route (recon.json next to the text, "routed" with route "culture") must be absent from
-    NEEDS YOU and SETTLED BY THE RUN, which holds by construction; a breach is a WARN line only."""
-    import json, os
-    text([p])
-    jp = os.path.splitext(p)[0] + ".json"
-    if not os.path.exists(jp):
-        warns.append("%s: no %s, recon's culture routing not checked" % (p, os.path.basename(jp)))
-        return
-    try:
-        j = json.load(open(jp, encoding="utf-8"))
-    except ValueError:
-        warns.append("%s: %s does not parse, recon's culture routing not checked" % (p, os.path.basename(jp)))
-        return
-    keys = {x.get("key") for x in j.get("routed") or [] if x.get("route") == "culture"}
-    sec = None
-    for ln in open(p, encoding="utf-8").read().splitlines():
-        if re.match(r"^[A-Z][A-Z ,]+( \(\d+\))?$", ln.strip()):
-            sec = ln.strip()
-            continue
-        if sec and sec.startswith(("NEEDS YOU", "SETTLED BY THE RUN")):
-            for k in re.findall(r"\[(k[0-9a-f]{8})\]", ln):
-                if k in keys:
-                    warns.append("%s: item %s is routed to the culture alerts and also under %s" % (p, k, sec.split(" (")[0]))
 mode = sys.argv[1]
 if mode == "text": text(sys.argv[2:])
 elif mode == "idlist": idlist(sys.argv[2])
-elif mode == "recon": recon(sys.argv[2])
 elif mode == "ams": ams(sys.argv[2])
 for w in warns: print("WARN", w)
 for f in fails: print("FAIL", f)

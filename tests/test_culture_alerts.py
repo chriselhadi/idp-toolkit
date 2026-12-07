@@ -105,8 +105,10 @@ ok("a1_alerts_all_no_cap", len(nof) == 4 and all(x.startswith("ICU4B | Bravo Tes
    and not any("more (run log)" in x for x in CA) and all(len(x.split(" | ")) == 7 for x in CA), CA)
 ok("a1_pipe_line_not_read_pipe_free", "? | ? | Culture not on file, line not read (neither form) | 425 Charlie Tester Three / Blood cx / 04/09 | "
    "collected ? | d? | out/missing_cultures.txt" in CA, CA)
-ok("a1_run_item_alert_only_when_new", "? | ? | Culture alert, run item | Charlie Tester Three 425: Pleural fluid cx (03/09), "
-   "no record after 5 d | collected ? | d? | run item" in CA and sum("run item" in x for x in CA) == 1, CA)
+ok("a1_run_items_verbatim_no_dedupe", [x for x in CA if " | Culture alert, run item | " in x] == [
+    "? | ? | Culture alert, run item | Bravo Tester Two ICU4B: BCx 1 set (05/09), no record after 5 d | collected ? | d? | run item",
+    "? | ? | Culture alert, run item | No record after 5 d, pending kept: Mike Tester Eleven 311 Wound swab (02/09) | collected ? | d? | run item",
+    "? | ? | Culture alert, run item | Charlie Tester Three 425: Pleural fluid cx (03/09), no record after 5 d | collected ? | d? | run item"], CA)
 ok("a1_alerts_dose_free", run(os.path.join(I, "checks_R.py"), "text", os.path.join(B, "out", "culture_alerts.txt"))[0] == 0)
 
 # ======================================================================= A2 recon
@@ -114,12 +116,10 @@ rc, o = rs[3]
 J = json.load(open(os.path.join(B, "out", "recon_t.json")))
 lg = read(B, "run_log_t.txt")
 cl = lg.split("CULTURE ALERTS", 1)[1].split("HELD WITH GEMINI", 1)[0]
-sys.path.insert(0, I)
-import recon  # noqa: E402
-ok("a2_recon_culture_run_log_only", rc == 0 and not any(recon.pure_culture_alert(x["text"]) for x in J["need"])
-   and len([x for x in J["routed"] if x["route"] == "culture"]) == 9 and ") (9)" in cl
+ok("a2_recon_culture_run_log_only", rc == 0 and not any(re.search(r"Possible missing culture|no record after", x["text"]) for x in J["need"])
+   and len([x for x in J["routed"] if x["route"] == "cards_culture"]) == 9 and ") (9)" in cl
    and "999 Zulu Nobody" in cl and "Pleural fluid cx" in cl, (o, J, lg))
-ok("a2_culture_item_with_membership_word_needs_you", any("discharged per the AMS export" in x["text"] for x in J["need"])
+ok("a2_culture_item_with_membership_word_needs_you_as_on_main", any("discharged per the AMS export" in x["text"] for x in J["need"])
    and "discharged per the AMS export" not in cl, J["need"])
 ok("a2_membership_still_needs_you", any("possibly gone: P0010" in x["text"] for x in J["need"])
    and any("Something nobody wrote a rule for" in x["text"] for x in J["need"]), J["need"])
@@ -130,14 +130,18 @@ rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", os.pat
             "--missing", os.path.join(B, "out", "missing_cultures.txt"), "--items", os.path.join(B, "out", "items.txt"),
             "--run-log", os.path.join(B, "out", "run_log_n.txt"))
 Jn = json.load(open(os.path.join(B, "out", "recon_n.json")))
-ok("a2_no_cards_file_still_run_log", not any(recon.pure_culture_alert(x["text"]) for x in Jn["need"])
-   and len([x for x in Jn["routed"] if x["route"] == "culture"]) == 9, Jn)
+ok("a2_no_cards_file_still_run_log", not any(re.search(r"Possible missing culture|no record after", x["text"]) for x in Jn["need"])
+   and len([x for x in Jn["routed"] if x["route"] == "cards_culture"]) == 9, Jn)
 
 # ======================================================================= D1 against the code before the change (pinned)
 ref = pinned_tree.BEFORE_CULTURE_ALERTS
 MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), paths=("idp/idp", "tools"))
 if MAIN:
     M, rm = toolkit_run(MAIN, "main")
+    import importlib.util  # noqa: E402
+    _sp = importlib.util.spec_from_file_location("recon_main", os.path.join(MAIN, "recon.py"))
+    recon_main = importlib.util.module_from_spec(_sp)
+    _sp.loader.exec_module(recon_main)
     ok("d1_main_renders", all(r[0] == 0 for r in rm[:4]), rm)
     files = sorted(set(os.listdir(os.path.join(M, "out"))) | set(os.listdir(os.path.join(B, "out"))))
     skip = {"recon_t.txt", "recon_t.json", "run_log_t.txt", "recon_n.txt", "recon_n.json", "run_log_n.txt", "cards_rendered.json"}
@@ -162,14 +166,37 @@ if MAIN:
     removed = sum(1 for l in read(M, "whatsapp.txt").split("\n") if CULT.match(l))
     ok("d1_main_had_culture_lines", removed >= 2, removed)
     Jm = json.load(open(os.path.join(M, "out", "recon_t.json")))
-    iscult = lambda x: recon.pure_culture_alert(x["text"]) or (x["text"].startswith("Possible missing culture")
-                                                               and not recon.R_MEMBER.search(x["text"]))
-    ok("d1_needs_you_minus_culture", [(x["key"], x["text"]) for x in Jm["need"] if not iscult(x)]
+    # the only routing difference: main's culture items that fell back to NEEDS YOU (card lacking the line) are in
+    # the culture route now; the culture route's set is main's culture route plus those
+    bkeys = {x["key"] for x in J["routed"] if x["route"] == "cards_culture"}
+    ok("d1_needs_you_minus_former_culture_fallback", [(x["key"], x["text"]) for x in Jm["need"] if x["key"] not in bkeys]
        == [(x["key"], x["text"]) for x in J["need"]], (Jm["need"], J["need"]))
+    # the router is main's, unchanged: every reviewer input keeps its main route
+    sys.path.insert(0, I)
+    import recon as recon_branch  # noqa: E402
+    REVIEW = ["Register not updated since 05/12; rerun the test", "Service list not updated; rerun the tests",
+              "BCx not on file, should we stop the antibiotics?", "[decision] BCx not on file, should we stop the antibiotics?",
+              "[gemini] Gemini: MRSA screen not updated in the register", "Gemini register: screen not updated",
+              "(late 07/12) Juliet Example 301 discharged; BCx not updated", "(late 07/12) [culture] Juliet Example 301 died",
+              "[culture] the export was truncated", "[culture] Gemini queue has 3 rows", "[note] display: tests not updated",
+              "[decision] Daily Cultures file not updated, which source wins?", "[gemini] Gemini register coverage not updated since 03/12",
+              "Chris's rules not updated in the state", "state not updated after the restart", "AMS sheet not updated since 05/12",
+              "No record after 5 d, pending kept: Mike Example One 708B BCx (20/11)", "NO RECORD AFTER 5D, Mike Example One",
+              "possible missing culture   for Oscar Example", "Oscar Example: transferred; culture not updated",
+              "[CULTURE] BCx not updated", "[ culture ] BCx not updated", "[Culture]BCx not updated", "culture not updated vs the ER note",
+              "[culture] Oscar Example dc'd 02/12, BCx not updated", "[membership] UCx 02/12 not updated",
+              "[clinical] Mike Example One 708B BCx 01/12 not updated", "Culture not updated for Alpha Tester 101, plan disputed"]
+    diffr = [(x, recon_main.run_item_route(x), recon_branch.run_item_route(x)) for x in REVIEW
+             if recon_main.run_item_route(x) != recon_branch.run_item_route(x)]
+    ok("d1_router_unchanged_on_review_inputs", not diffr, diffr)
+    ok("d1_culture_tag_on_other_text_is_a_culture_alert", recon_branch.run_item_route("[culture] the export was truncated")[0] == "cards_culture")
+    main_route = {recon_main.run_item_route(l)[1]: recon_main.run_item_route(l)[0] for l in ITEMS.splitlines() if l.strip()}
+    ok("d1_fallback_items_were_culture", all(main_route.get(x["text"][len("Run: "):]) == "cards_culture"
+                                             if x["text"].startswith("Run: ") else x["text"].startswith("Possible missing culture")
+                                             for x in Jm["need"] if x["key"] in bkeys), Jm["need"])
     ok("d1_other_routes_same", [x for x in Jm["routed"] if x["route"] != "cards_culture"]
-       == [x for x in J["routed"] if x["route"] != "culture"], (Jm["routed"], J["routed"]))
-    ok("d1_culture_items_same_set", sorted((x["key"], x["text"]) for x in Jm["need"] + Jm["routed"] if iscult(x) or x.get("route") == "cards_culture")
-       == sorted((x["key"], x["text"]) for x in J["routed"] if x["route"] == "culture"), (Jm, J))
+       == [x for x in J["routed"] if x["route"] != "cards_culture"], (Jm["routed"], J["routed"]))
+    ok("d1_culture_route_superset", {x["key"] for x in Jm["routed"] if x["route"] == "cards_culture"} <= bkeys, (Jm, J))
     tm, tb = read(M, "recon_t.txt"), read(B, "recon_t.txt")
     ok("d1_recon_rest_identical", tm.split("SETTLED BY THE RUN", 1)[1] == tb.split("SETTLED BY THE RUN", 1)[1], (tm, tb))
     # the whole build stage (every out/ file and the work dir), twice with the pinned code for time-stamped files

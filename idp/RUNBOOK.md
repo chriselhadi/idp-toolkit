@@ -94,7 +94,7 @@ a request already open is not repeated; requests without a Verification read, or
 value_in_source, source or severity: STAGE FAIL), recon.py with every input (`--feed-dir in/feed_before`,
 `--resolved` and `--learned` = this morning's tabs plus today's rows, `--evolution`, `--review`, `--run-log
 out/run_log.txt --keep-state`; before the state patch since 29.11.2026, so its "recon" block travels with the state),
-checks_R recon `out/recon.txt` (the text checks plus no culture alert in the email), then drive_state patch or a full base (T5: post decides; a full base
+checks_R text `out/recon.txt`, then drive_state patch or a full base (T5: post decides; a full base
 on a cold start, PATCH LARGE, or from `in/chain.txt`: 6 or more patches already follow the base, the chain fell
 back to an older base (`chain: fallback to base X` / `chain: base X incomplete ... skipped`), or the chain's base
 is dated today; `state base: FULL BASE: <reasons>`). It then writes **`out/post_ops/`**: the Drive and
@@ -122,42 +122,37 @@ titles `IDP State <date> (part i of n)` and their bytes.
 
 **Culture alerts (Chris 07.12.2026: "stop sending alerts for non updated cultures; both kinds; the alerts go to the
 Culture Digest session, not to the run's emails").** build no longer renders a culture or test "!!" line on either card
-(Recap text and html, WhatsApp Handout); the clinical "!!" lines (conflicts, not applied) stay. render_wa writes every
-culture alert, both kinds, no cap, to `out/culture_alerts.txt`, one line per alert:
-`<room> | <name> | <kind> | <specimen or item> | collected <dd/mm> | d<n> | <source>`, kinds `Culture not on file`
-(a line of out/missing_cultures.txt; source: where it was reported), `Culture not updated, no record after 5 d` and
-`Test not updated, no record after 5 d` (pendings open 5 days or more; source: synth pending); a missing_cultures
-line that matches no patient or is in neither form is listed too (`Culture not on file, on no card: <reason>`,
-`Culture not on file, line not read (neither form)`; a "|" inside a field becomes "/", so a line always has 7
-fields), and so is a culture run item (out/run_items_prep.txt, run_items_build.txt, run_items.txt) that recon sends
-to the culture route, is a pure culture alert and names a culture no other line holds (`Culture alert, run item`,
-source `run item`; room, name, date and day count `?`, the item's text carries them). A missing_cultures line with a
-membership word is listed too and its item also goes under NEEDS YOU. The file holds patient names: it stays on
-Drive, never in chat or the repo; build runs checks_R text on it (no dose, no dash). recon's routing (a "(late
-dd/mm)" prefix is kept and the tag after it read): first, whatever the tag, a membership word (possibly gone,
-discharged, dc, transferred, died, deceased, remove, merge ...), a chain item or an answer item goes under NEEDS YOU;
-then `[culture]` goes to the culture route (one with a clinical word to the cards route); any other tag keeps its
-route; an untagged pure culture alert goes to the culture route. A pure culture alert (`recon.pure_culture_alert`)
-is "possible missing culture", "culture(s) not on file", or a culture, test or specimen word (culture, cx, BCx, UCx,
-Spx, stool, swab, PCR, antigen, serology, rapid test, screen, rectal, nasal, MDRO, specimen) a few words from "not
-updated", "not on file" or "no record after N d", with no membership, chain, answer or clinical word; a bare "not
-updated" (register, AMS sheet, service list, state, rules, the Daily Cultures file, the Culture Digest) is not one.
-The culture route is `out/run_log.txt` under CULTURE ALERTS only: never NEEDS YOU, the cards or the email.
-`checks_R recon` checks recon's own result (recon.json): an item recon routed to the culture alerts that also stands
-under NEEDS YOU or SETTLED BY THE RUN is a WARN, never a FAIL; it re-reads no text. post never stops for the culture
-machinery: it first rebuilds out/culture_alerts.txt with build's function (`render_wa.py ... --alerts-only`, from
-out/missing_cultures.txt, the synthesis pendings and the culture run items; nothing sent is rebuilt) and files that;
-a rebuilt file that differs from build's gives the run item `[note] out/culture_alerts.txt rebuilt by post differs
-from build's ...` (out/run_items_post.txt); without out/cards_rendered.json of the day it rebuilds anyway and warns.
-post adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>`
-after the state parts: `NN_culture_alerts.json` holds `{title, path, bytes}` entries for the IDP_State folder
-(create_file, text/plain, disableConversionToGoogleType true, textContent = the file verbatim; fileSize == bytes;
-download_file_content it, save the raw tool result as `in/readback/culture_alerts_<n>.json` like a state part and
-run `python3 $T/drive_state.py verify in/readback/culture_alerts_<n>.json <path>`: drive part MATCH). With no alert
-that day the path is `out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 40000
-characters the file goes as `IDP Culture Alerts <date> (part n of N)` files cut at line boundaries
-(`out/post_ops/culture_alerts_part<n>.txt`), a single file keeping the plain title. Pruning lives in the spec (no
-pruning helper in code): add `IDP Culture Alerts` to the 14 day list there.
+(Recap text and html, WhatsApp Handout); the clinical "!!" lines (conflicts, not applied) stay. Culture items are those
+the toolkit's router already classified as culture before this change, unchanged: the `[culture]` tag, or a line
+starting "no record after N d", "possible missing culture" or "culture(s) not on file / not updated", and every line
+of out/missing_cultures.txt; membership, chain and answer words still send an item to NEEDS YOU first, as before. The
+synthesis agent tags every culture item `[culture]`; there is no new text classification. The only routing change:
+such an item no longer falls back to NEEDS YOU when no card shows it; it goes to `out/run_log.txt` under CULTURE
+ALERTS. A `[culture]` tag on other text still makes it a culture item (it goes to the alerts, not the email).
+render_wa writes `out/culture_alerts.txt` (build), one line per alert:
+`<room> | <name> | <kind> | <specimen or item> | collected <dd/mm> | d<n> | <source>`, no cap: kinds `Culture not on
+file` (a line of out/missing_cultures.txt; source: where it was reported), `Culture not updated, no record after 5 d`
+and `Test not updated, no record after 5 d` (pendings open 5 days or more; source: synth pending), `Culture not on
+file, on no card: <reason>` and `Culture not on file, line not read (neither form)` (missing_cultures lines on no
+patient), and `Culture alert, run item` for every run item the router sent to the culture route, verbatim, with room,
+name, date and day count `?` and no de-duplication. A "|" inside a field becomes "/". The file holds patient names:
+Drive only, never chat or the repo. It is a Drive file, so no dose and no dash (spec 1.3), but it never stops build or
+post: dashes are folded, a digit group after "(" becomes "(?", checks_R text runs on it as a warning and every span it
+flags is replaced by "?" (rewritten once). build keeps a copy as `out/culture_alerts_build.txt`. post first rebuilds
+the file with build's function (`render_wa.py ... --alerts-only`, from out/missing_cultures.txt, the synthesis
+pendings and the culture run items; nothing sent is rebuilt), masks it the same way and files that; when it differs
+from build's copy, the run item `[note] out/culture_alerts.txt rebuilt by post differs from build's ...` goes to
+`out/run_items_post.txt` (merged for recon). Any error in this step (an unusable cards_rendered.json, bytes that are
+not UTF-8, a failed rebuild or write) is a WARN: the file is kept or not filed, and the other post ops and INDEX.txt
+are written. post adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>` after the state parts: `NN_culture_alerts.json`
+holds `{title, path, bytes}` entries for the IDP_State folder (create_file, text/plain, disableConversionToGoogleType
+true, textContent = the file verbatim; fileSize == bytes; download_file_content it, save the raw tool result as
+`in/readback/culture_alerts_<n>.json` like a state part and run `python3 $T/drive_state.py verify
+in/readback/culture_alerts_<n>.json <path>`: drive part MATCH). With no alert that day the path is
+`out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 40000 bytes (UTF-8) the file goes as
+`IDP Culture Alerts <date> (part n of N)` files cut at line boundaries (a single longer line is cut and ends with
+"(cut)"), a single file keeping the plain title. Pruning lives in the spec (no pruning helper in code): add `IDP
+Culture Alerts` to the 14 day list there.
 
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
 answered_rows, rule_rows, undo_ops, rule_promote, state_parts, culture_alerts (files with no op are left out). The ids

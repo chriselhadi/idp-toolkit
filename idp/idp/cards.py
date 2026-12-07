@@ -16,9 +16,9 @@ every one of them, no cap, one line per alert:
          "Test not updated, no record after 5 d"      the same for PCR, antigen, serology and rapid tests
   A missing_cultures line that matches no patient (or is in neither form) is still an alert: its room and name as
   written, the kind "Culture not on file, on no card: <reason>". "collected ?" and "d?" when the line has no date.
-  A culture run item (culture_run_items: routed to the culture route and a pure culture alert) that names a culture
-  no other line holds is listed as "Culture alert, run item" (source: run item; room, name, date and day count "?":
-  the item's text carries them). A "|" inside a field becomes "/".
+  Every run item recon's router sends to the culture route (culture_run_items) is listed verbatim as "Culture alert,
+  run item" (source: run item; room, name, date and day count "?": the item's text carries them), with no
+  de-duplication. A "|" inside a field becomes "/".
 Nothing is invented: every line is text the synthesis or out/missing_cultures.txt already holds. A "not on file" line
 and a stale pending naming the same specimen and date are listed once (specimen words normalised: Blood cx = BCx,
 Urine cx = UCx, Sputum cx = Spx).
@@ -248,35 +248,28 @@ RUN_ITEM_FILES = ("run_items_prep.txt", "run_items_build.txt", "run_items.txt") 
 
 
 def culture_run_items(out_dir):
-    """The run items of out_dir that recon routes to the culture route and that are pure culture alerts
-    (recon.pure_culture_alert), tag dropped, in file order."""
+    """The run items of out_dir that recon's router (recon.run_item_route, unchanged) sends to the culture route
+    (cards_culture), tag dropped, in file order. No text classification of its own."""
     import recon
     res = []
     for f in RUN_ITEM_FILES:
         p = os.path.join(out_dir, f)
         if not os.path.exists(p):
             continue
-        for l in open(p, encoding="utf-8", errors="ignore").read().splitlines():
+        for l in open(p, encoding="utf-8", errors="replace").read().splitlines():
             t = re.sub(r"^\s*[-*\u2022]\s*", "", l).strip()
             if not t:
                 continue
             route, t = recon.run_item_route(t)
-            if route == "culture" and recon.pure_culture_alert(t):
+            if route == "cards_culture":
                 res.append(t)
     return res
 
 
-def run_item_alerts(patients, items, said, today):
-    """An alert line per culture run item that names a culture no alert in `said` holds yet (no line there with
-    one of its dates and one of its specimen words), so it reaches the Digest too. Nothing is inferred: room, name,
-    collection date and day count stay "?" (the item's own text carries what it says)."""
-    out = []
-    for t in items:
-        dates, words = re.findall(r"\b\d{2}/\d{2}\b", t), spec_words(t)
-        if any((not dates or any(d in a for d in dates)) and (not words or words & spec_words(a)) for a in said):
-            continue
-        out.append(_alert("", "", "Culture alert, run item", t, "", today, "run item"))
-    return out
+def run_item_alerts(items, today):
+    """An alert line per culture run item, verbatim, no de-duplication: nothing is inferred, so room, name,
+    collection date and day count stay "?" (the item's own text carries them)."""
+    return [_alert("", "", "Culture alert, run item", t, "", today, "run item") for t in items]
 
 
 def alerts(c, e, today, mine):
@@ -293,8 +286,8 @@ def alerts(c, e, today, mine):
 
 def card_set(patients, synth_of, today, missing_path, items=None):
     """Everything both cards and the culture alerts need, computed once: {"cards": {pid: {room, name, flags}},
-    "alerts": [culture alert lines, census order, then the lines on no patient, then culture run items no other line
-    names], "unmatched": [[line, reason]], "unparsed": [line], "missing_sha": sha1 of out/missing_cultures.txt,
+    "alerts": [culture alert lines, census order, then the lines on no patient, then every culture run item],
+    "unmatched": [[line, reason]], "unparsed": [line], "missing_sha": sha1 of out/missing_cultures.txt,
     "items_sha": sha1 of the culture run items read (culture_run_items)}."""
     entries, bad = load_missing(missing_path)
     by, un = assign(patients, entries)
@@ -311,7 +304,7 @@ def card_set(patients, synth_of, today, missing_path, items=None):
     for line in bad:
         out["alerts"].append(_alert("", "", "Culture not on file, line not read (neither form)", line, "", today,
                                     "out/missing_cultures.txt"))
-    out["alerts"] += run_item_alerts(patients, items or [], out["alerts"], today)
+    out["alerts"] += run_item_alerts(items or [], today)
     out["items_sha"] = hashlib.sha1("\n".join(items or []).encode("utf-8")).hexdigest()
     raw = open(missing_path, "rb").read() if missing_path and os.path.exists(missing_path) else b""
     out["missing_sha"] = hashlib.sha1(raw).hexdigest()
