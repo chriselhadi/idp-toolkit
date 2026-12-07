@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """WhatsApp Handout: wa_handout.py <id_list_email.txt> <census.json> <synth.py> <out wa_handout.txt> <dd.mm.yyyy>
 [<missing_cultures.txt>]. Under each patient the synth's WA lines (4 to 6), then the card's "!!" lines (29.11.2026:
-not applied, conflicts, cultures and tests not on file or not updated). They are taken from out/cards_rendered.json,
+not applied, conflicts; no culture or test line since 07.12.2026, those are in out/culture_alerts.txt). They are taken from out/cards_rendered.json,
 written by render_wa.py for the Recap the same day, so both cards carry the same lines for the same patient whatever
 census file each reads; without it (or for a patient it lacks) cards.card_set computes them here from the
 missing_cultures file (6th argument, else out/missing_cultures.txt next to the output)."""

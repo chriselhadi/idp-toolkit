@@ -32,18 +32,20 @@ Routing (Chris, 29.11.2026): the email carries under NEEDS YOU only membership o
 app import, a culture digest without its file). Every other item gets its key and goes one of four routes, never dropped:
   cards_clinical  conflicts, plans not applied, disputes between teams: only the "!!" lines of the Recap and WhatsApp
                   Handout cards (cards.py renders them from the synthesis at build)
-  cards_culture   cultures not on file or not updated (out/missing_cultures.txt, "no record after 5 d" run items): only
-                  the "!!" lines of the cards (cards.py, from out/missing_cultures.txt and the culture pendings)
+  cards_culture   cultures not on file or not updated (out/missing_cultures.txt lines, and the run items this router
+                  already classifies as culture: the [culture] tag, or a line starting "no record after N d", "possible
+                  missing culture", "culture(s) not on file / not updated"): since Chris 07.12.2026 the run log only,
+                  under CULTURE ALERTS, never on a card, never under NEEDS YOU (no fallback when no card shows it).
+                  build lists them in out/culture_alerts.txt, which post files to Drive for the Culture Digest session
   gemini          register coverage and block gaps, Gemini queue and log, Gemini review rows, Verification findings, run
                   items about them: left with Gemini; one reaches NEEDS YOU, as "Unsolved with Gemini for N runs: ...",
                   only when its hold id was raised in each of the last HOLD_RUNS (3) runs (see hold counter below)
   note            technical run notes (toolkit behaviour, handoff reads, display quirks, orphans that need no decision)
-A cards route is kept only for what reached a card: build's out/cards_rendered.json of today must show it (missing or
-of another day: every cards item stays under NEEDS YOU, WARN); a culture run item must find its own specimen and
-date on its patient's card, a clinical one its drug or 3 words of its conflict. A missing culture line that
-build did not render (unmatched, unparsed, or written after build: WARN), a conflict or not applied line missing from
-its card, and a clinical or culture run item whose named patients do not all carry a matching "!!" line stay under
-NEEDS YOU, so a typo never hides an item.
+The clinical cards route is kept only for what reached a card: build's out/cards_rendered.json of today must show it
+(missing or of another day: every clinical item stays under NEEDS YOU, WARN); a clinical run item must find its drug
+or 3 words of its conflict on its patient's card. A conflict or not applied line missing from its card and a clinical
+run item whose named patients do not all carry a matching "!!" line stay under NEEDS YOU, so a typo never hides an
+item. Culture items (cards_culture) are never checked against a card (Chris 07.12.2026).
 All four go to the run log (--run-log, default run_log.txt next to --out) and, with --keep-state, into the state.
 Run items (--items) carry an optional route tag in front: [membership] or [decision] (NEEDS YOU), [clinical],
 [culture], [gemini], [note] (or [tech]); the tag is dropped before keying. Whatever the tag, a state chain item, an
@@ -133,7 +135,8 @@ R_MEMBER = re.compile(r"(possibly gone|discharged|passed away|deceased|\bdied\b|
 R_ORPHAN = re.compile(r"\borphan\b", re.I)
 R_CLINICAL = re.compile(r"(conflict|\bvs\.?\b|not applied|refused|disagree|dispute|to verify|we don't agree)", re.I)
 ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout)"),
-                ("cards_culture", "ON THE ROUND CARDS ONLY, CULTURES NOT ON FILE OR NOT UPDATED (\"!!\" lines)"),
+                ("cards_culture", "CULTURE ALERTS (Chris 07.12.2026: never in the email or on the cards; every alert is in "
+                                  "out/culture_alerts.txt, filed to Drive for the Culture Digest session)"),
                 ("gemini", "HELD WITH GEMINI (in the email only once unsolved for %d runs)" % HOLD_RUNS),
                 ("note", "RUN NOTES (technical, no decision needed)")]
 
@@ -456,36 +459,21 @@ def main():
     cr = cr if isinstance(cr, dict) and cr.get("date") == today else None
     late = []
     if cr is None:
-        late.append("out/cards_rendered.json missing or not from today (build not run?): no item is routed to the "
-                    "cards, every one is under NEEDS YOU")
+        late.append("out/cards_rendered.json missing or not from today (build not run?): no clinical item is routed "
+                    "to the cards, every one is under NEEDS YOU")
         print("WARN " + late[-1])
     if cr and a.missing and os.path.exists(a.missing):
         import hashlib
         if hashlib.sha1(open(a.missing, "rb").read()).hexdigest() != cr.get("missing_sha"):
-            late.append("out/missing_cultures.txt changed after build: lines not on the cards are under NEEDS YOU")
+            late.append("out/missing_cultures.txt changed after build: post rebuilds out/culture_alerts.txt from it")
             print("WARN " + late[-1])
 
     def on_card(t, kind):
-        """The item itself is on its patient's card: for a culture item, per ";" part naming a patient, one of the
-        patient's culture or test lines holds the part's date (dd/mm) and specimen word; for a clinical item, the
-        drug of a not applied line, or 3 content words of a conflict line, appear in the item."""
+        """The clinical item itself is on its patient's card: the drug of a not applied line, or 3 content words of a
+        conflict line, appear in the item (culture items are never checked against a card, 07.12.2026)."""
         if not cr:
             return False
         allc = list((cr.get("cards") or {}).values())
-        if kind == "culture":
-            seen_any = False
-            for seg in t.split(";"):
-                named = [c for c in allc if named_in(seg, c)]
-                if not named:
-                    continue
-                seen_any = True
-                dates, words = re.findall(r"\b\d{2}/\d{2}\b", seg), cards.spec_words(seg)
-                for c in named:
-                    fl = [f for f in c["flags"] if f.startswith(("!! Culture", "!! Test"))]
-                    if not any((not dates or any(x in f for x in dates)) and (not words or words & cards.spec_words(f))
-                               for f in fl):
-                        return False
-            return seen_any
         named = [c for c in allc if named_in(t, c)]
         if not named:
             return False
@@ -512,8 +500,7 @@ def main():
     mc = load(a.missing)
     for l in (mc or "").splitlines():
         if l.strip():
-            add("missing_culture", "Cultures", "Possible missing culture: " + l.strip().lstrip("- "),
-                route=None if cr and cards.line_id(l) in (cr.get("rendered") or []) else "need")
+            add("missing_culture", "Cultures", "Possible missing culture: " + l.strip().lstrip("- "))   # run log only (07.12.2026)
     for l in (load(a.fixed) or "").splitlines():
         if l.strip():
             fixed.append(l.strip().lstrip("- "))
@@ -610,8 +597,8 @@ def main():
                 if t:
                     nit += 1
                     route, t = run_item_route(t)
-                    if route in ("cards_clinical", "cards_culture") and not on_card(t, route[6:]):
-                        route = "need"   # not on any card: Chris must still see it
+                    if route == "cards_clinical" and not on_card(t, "clinical"):
+                        route = "need"   # not on any card: Chris must still see it (culture items: run log, 07.12.2026)
                     add("run_item", "Run", "Run: " + t, route=route, hold=t)
             if not nit:
                 ok.append("Run: no item raised for Chris")
@@ -677,8 +664,6 @@ def main():
     body = "\n".join(lines).replace("\u2014", ",").replace("\u2013", ",") + "\n"
     open(a.out, "w", encoding="utf-8").write(body)
     # the run log: every item routed out of the email, by route, with its key (nothing dropped silently)
-    unmatched = os.path.join(os.path.dirname(os.path.abspath(a.out)), "cards_unmatched.txt")
-    cu = [l.strip() for l in (load(unmatched) or "").splitlines() if l.strip()]
     log = ["ID Run Log %s" % d, "", "Items routed out of the ID Reconciliation email (Chris, 29.11.2026), each with its key. "
            "NEEDS YOU of the email: %d item(s)." % len(need)]
     for route, title in ROUTE_TITLES:
@@ -688,11 +673,15 @@ def main():
                                  if "runs" in x else "") for x in xs] or ["none"]
     if late:
         log += ["", "WARNING"] + ["- " + x for x in late]
-    ov = (cr or {}).get("overflow") or []
-    if ov:
-        log += ["", "CARD LINES PAST THE CAP OF %d (shown on the cards as +N more)" % cards.CAP] + ["- " + x for x in ov]
-    if cu:
-        log += ["", "CULTURE LINES MATCHING NO CARD (%d, out/missing_cultures.txt; not on any card, under NEEDS YOU)" % len(cu)] + ["- " + x for x in cu]
+    al = os.path.join(os.path.dirname(os.path.abspath(a.out)), "culture_alerts.txt")
+    if os.path.isfile(al):
+        try:
+            n_al = sum(1 for l in open(al, encoding="utf-8", errors="replace").read().splitlines() if l.strip())
+            log += ["", "out/culture_alerts.txt: %d culture alert(s) (build; post files it to Drive as IDP Culture Alerts)" % n_al]
+        except OSError as e:
+            print("WARN out/culture_alerts.txt not readable (%s): not counted in the run log" % e.__class__.__name__)
+    elif os.path.exists(al):
+        print("WARN out/culture_alerts.txt is not a file: not counted in the run log")
     open(a.run_log or os.path.join(os.path.dirname(os.path.abspath(a.out)), "run_log.txt"), "w", encoding="utf-8").write(
         "\n".join(log).replace("\u2014", ",").replace("\u2013", ",") + "\n")
     by_route = {r: sum(1 for x in routed if x["route"] == r) for r, _ in ROUTE_TITLES}
@@ -704,7 +693,7 @@ def main():
             {"route": "need", "key": x["key"], "text": x["text"]} for x in need]}
         json.dump(stt, open(a.state, "w", encoding="utf-8"), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     print("RECON OK: %d need Chris, %d settled, %d checks in agreement, %d not checked, %d already answered; "
-          "routed out: %d cards clinical, %d cards culture, %d held with Gemini, %d run notes"
+          "routed out: %d cards clinical, %d culture alerts (run log), %d held with Gemini, %d run notes"
           % (len(need), len(fixed), len(ok), len(notchk), skipped[0], by_route["cards_clinical"], by_route["cards_culture"],
              by_route["gemini"], by_route["note"]))
 

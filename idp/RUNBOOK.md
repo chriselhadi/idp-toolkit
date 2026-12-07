@@ -120,8 +120,43 @@ the apostrophe, i.e. a RAW write, is a CHKW MISMATCH) and `State: FULL BASE IDP 
 `State: patch IDP State Patch <date> on the morning's chain`; a full base's NN_state_parts.json entries carry the
 titles `IDP State <date> (part i of n)` and their bytes.
 
+**Culture alerts (Chris 07.12.2026: "stop sending alerts for non updated cultures; both kinds; the alerts go to the
+Culture Digest session, not to the run's emails").** build no longer renders a culture or test "!!" line on either card
+(Recap text and html, WhatsApp Handout); the clinical "!!" lines (conflicts, not applied) stay. Culture items are those
+the toolkit's router already classified as culture before this change, unchanged: the `[culture]` tag, or a line
+starting "no record after N d", "possible missing culture" or "culture(s) not on file / not updated", and every line
+of out/missing_cultures.txt; membership, chain and answer words still send an item to NEEDS YOU first, as before. The
+synthesis agent tags every culture item `[culture]`; there is no new text classification. The only routing change:
+such an item no longer falls back to NEEDS YOU when no card shows it; it goes to `out/run_log.txt` under CULTURE
+ALERTS. A `[culture]` tag on other text still makes it a culture item (it goes to the alerts, not the email).
+render_wa writes `out/culture_alerts.txt` (build), one line per alert:
+`<room> | <name> | <kind> | <specimen or item> | collected <dd/mm> | d<n> | <source>`, no cap: kinds `Culture not on
+file` (a line of out/missing_cultures.txt; source: where it was reported), `Culture not updated, no record after 5 d`
+and `Test not updated, no record after 5 d` (pendings open 5 days or more; source: synth pending), `Culture not on
+file, on no card: <reason>` and `Culture not on file, line not read (neither form)` (missing_cultures lines on no
+patient), and `Culture alert, run item` for every run item the router sent to the culture route, verbatim, with room,
+name, date and day count `?` and no de-duplication. A "|" inside a field becomes "/". The file holds patient names:
+Drive only, never chat or the repo. It never stops build or post: dashes are folded, the text is otherwise left as
+written, and checks_R text on it is a warning line only. build keeps a copy as `out/culture_alerts_build.txt`; a run
+item file it cannot read is a WARN (no run item lines). post first rebuilds the file with build's function
+(`render_wa.py ... --alerts-only`, from out/missing_cultures.txt, the synthesis pendings and the culture run items;
+nothing sent is rebuilt), folds dashes the same way and files that; when it differs
+from build's copy, the run item `[note] out/culture_alerts.txt rebuilt by post differs from build's ...` goes to
+`out/run_items_post.txt` (merged for recon). Any error in this step (an unusable cards_rendered.json, bytes that are
+not UTF-8, a failed rebuild or write) is a WARN: the file is kept or not filed, and the other post ops and INDEX.txt
+are written. post adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>` after the state parts: `NN_culture_alerts.json`
+holds `{title, path, bytes}` entries for the IDP_State folder (create_file, text/plain, disableConversionToGoogleType
+true, textContent = the file verbatim; fileSize == bytes; download_file_content it, save the raw tool result as
+`in/readback/culture_alerts_<n>.json` like a state part and run `python3 $T/drive_state.py verify
+in/readback/culture_alerts_<n>.json <path>`: drive part MATCH). With no alert that day the path is
+`out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 25000 bytes (UTF-8, as the state
+parts keep 25000 for the writer's typed payload) the file goes as
+`IDP Culture Alerts <date> (part n of N)` files cut at line boundaries (a single longer line is cut and ends with
+"(cut)"), a single file keeping the plain title. Pruning lives in the spec (no pruning helper in code): add `IDP
+Culture Alerts` to the 14 day list there.
+
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
-answered_rows, rule_rows, undo_ops, rule_promote, state_parts (files with no op are left out). The ids
+answered_rows, rule_rows, undo_ops, rule_promote, state_parts, culture_alerts (files with no op are left out). The ids
 come from `in/targets.json` (`{"feed": ..., "register": ..., "state_folder": ...}`, written by the agent,
 never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/feed/ops.json`,
 `vrows_ops.json`, `vreq_ops.json`, ...) are still written.

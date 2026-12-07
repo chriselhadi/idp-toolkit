@@ -121,8 +121,43 @@ the apostrophe, i.e. a RAW write, is a CHKW MISMATCH) and `State: FULL BASE IDP 
 `State: patch IDP State Patch <date> on the morning's chain`; a full base's NN_state_parts.json entries carry the
 titles `IDP State <date> (part i of n)` and their bytes.
 
+**Culture alerts (Chris 07.12.2026: "stop sending alerts for non updated cultures; both kinds; the alerts go to the
+Culture Digest session, not to the run's emails").** build no longer renders a culture or test "!!" line on either card
+(Recap text and html, WhatsApp Handout); the clinical "!!" lines (conflicts, not applied) stay. Culture items are those
+the toolkit's router already classified as culture before this change, unchanged: the `[culture]` tag, or a line
+starting "no record after N d", "possible missing culture" or "culture(s) not on file / not updated", and every line
+of out/missing_cultures.txt; membership, chain and answer words still send an item to NEEDS YOU first, as before. The
+synthesis agent tags every culture item `[culture]`; there is no new text classification. The only routing change:
+such an item no longer falls back to NEEDS YOU when no card shows it; it goes to `out/run_log.txt` under CULTURE
+ALERTS. A `[culture]` tag on other text still makes it a culture item (it goes to the alerts, not the email).
+render_wa writes `out/culture_alerts.txt` (build), one line per alert:
+`<room> | <name> | <kind> | <specimen or item> | collected <dd/mm> | d<n> | <source>`, no cap: kinds `Culture not on
+file` (a line of out/missing_cultures.txt; source: where it was reported), `Culture not updated, no record after 5 d`
+and `Test not updated, no record after 5 d` (pendings open 5 days or more; source: synth pending), `Culture not on
+file, on no card: <reason>` and `Culture not on file, line not read (neither form)` (missing_cultures lines on no
+patient), and `Culture alert, run item` for every run item the router sent to the culture route, verbatim, with room,
+name, date and day count `?` and no de-duplication. A "|" inside a field becomes "/". The file holds patient names:
+Drive only, never chat or the repo. It never stops build or post: dashes are folded, the text is otherwise left as
+written, and checks_R text on it is a warning line only. build keeps a copy as `out/culture_alerts_build.txt`; a run
+item file it cannot read is a WARN (no run item lines). post first rebuilds the file with build's function
+(`render_wa.py ... --alerts-only`, from out/missing_cultures.txt, the synthesis pendings and the culture run items;
+nothing sent is rebuilt), folds dashes the same way and files that; when it differs
+from build's copy, the run item `[note] out/culture_alerts.txt rebuilt by post differs from build's ...` goes to
+`out/run_items_post.txt` (merged for recon). Any error in this step (an unusable cards_rendered.json, bytes that are
+not UTF-8, a failed rebuild or write) is a WARN: the file is kept or not filed, and the other post ops and INDEX.txt
+are written. post adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>` after the state parts: `NN_culture_alerts.json`
+holds `{title, path, bytes}` entries for the IDP_State folder (create_file, text/plain, disableConversionToGoogleType
+true, textContent = the file verbatim; fileSize == bytes; download_file_content it, save the raw tool result as
+`in/readback/culture_alerts_<n>.json` like a state part and run `python3 $T/drive_state.py verify
+in/readback/culture_alerts_<n>.json <path>`: drive part MATCH). With no alert that day the path is
+`out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 25000 bytes (UTF-8, as the state
+parts keep 25000 for the writer's typed payload) the file goes as
+`IDP Culture Alerts <date> (part n of N)` files cut at line boundaries (a single longer line is cut and ends with
+"(cut)"), a single file keeping the plain title. Pruning lives in the spec (no pruning helper in code): add `IDP
+Culture Alerts` to the 14 day list there.
+
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
-answered_rows, rule_rows, undo_ops, rule_promote, state_parts (files with no op are left out). The ids
+answered_rows, rule_rows, undo_ops, rule_promote, state_parts, culture_alerts (files with no op are left out). The ids
 come from `in/targets.json` (`{"feed": ..., "register": ..., "state_folder": ...}`, written by the agent,
 never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/feed/ops.json`,
 `vrows_ops.json`, `vreq_ops.json`, ...) are still written.
@@ -530,37 +565,36 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
 ## Reconciliation routing (Chris, 29.11.2026)
 - NEEDS YOU holds only membership or process decisions that need Chris (an off-list patient followed or not, a
   discharged or deceased patient to remove, an ambiguous same-stay merge, state chain trouble, items about Chris's
-  answers, the AMS app import, a digest without its file), plus anything routed to a card that is not on it.
+  answers, the AMS app import, a digest without its file), plus any clinical item meant for a card that is not on it.
   SETTLED BY THE RUN, CHECKED, IN AGREEMENT and RULES LEARNED are unchanged. Keys are unchanged.
 - Everything else keeps its key and goes one of four routes, each listed in `out/run_log.txt` and in the state's
   top-level "recon" block ("log"), never dropped:
   1. clinical (conflicts, plans not applied, disputes between teams): only the "!!" lines of the Recap and the
      WhatsApp Handout cards (`cards.py`, from synth conflicts and not_applied);
-  2. cultures not on file or not updated (out/missing_cultures.txt, "no record after 5 d"): only the "!!" lines of
-     both cards: `!! Culture not on file: ...` per out/missing_cultures.txt line (structured form
-     `<room> <name> | <specimen> | <dd/mm> | <where reported>[ | <result>]` or `<room> <name>: <text>`), and
-     `!! Culture not updated, no record after 5 d: ...` (cultures, rectal, nasal and MDRO screens) and
-     `!! Test not updated, ...` (PCR, antigen, serology, rapid tests) from pendings open 5 days or more, at most 3
-     items a line, then `+N more (run log)`;
+  2. culture alerts (Chris 07.12.2026, superseding the culture "!!" lines of 29.11.2026): the items the router
+     classifies as culture (out/missing_cultures.txt lines, `[culture]`, lines starting "no record after N d",
+     "possible missing culture", "culture(s) not on file / not updated"): the run log only, under CULTURE ALERTS,
+     never on the cards or in the email, and no fallback to NEEDS YOU; every alert is in out/culture_alerts.txt
+     (build), which post files to Drive as `IDP Culture Alerts <date>` for the Culture Digest session (see Culture
+     alerts above);
   3. Gemini and the register (coverage, block gaps, queue, log, review rows, Verification findings): held with
      Gemini; in NEEDS YOU as "Unsolved with Gemini for N runs: ..." only when raised on each of the last 3 days its
      source was read (an absent item on a day its source was read is solved; a day the source was not read leaves
      the count alone); the surfaced line carries the item's hold id as its key, so an answer sticks;
   4. technical run notes (toolkit behaviour, handoff reads, display quirks, orphans needing no decision): run log only.
-- Card matching (`cards.assign`): a line goes on exactly one card. Its room (ICU4 = ICU4B) must hold the patient its
-  name picks; a room only head needs a room with one patient; with no room, or a room holding nobody (a room change),
-  the name alone must pick exactly one patient. Anything else, and a line in neither form, is on no card:
-  render_wa writes it to out/cards_unmatched.txt and recon puts it under NEEDS YOU. render_wa writes
-  out/cards_rendered.json (the lines of every card, the lines rendered, the sha of out/missing_cultures.txt);
-  wa_handout reuses it so both cards carry the same lines, and recon routes to the cards only what it shows (a
-  missing_cultures file changed after build gives a WARN and its new lines go under NEEDS YOU; without a
-  cards_rendered.json of the day, WARN and every cards item stays under NEEDS YOU). A culture run item must find
-  its own specimen and date on each named patient's card (a line past the cap of 3 does not count), a clinical one
-  its drug or 3 words of its conflict. A head's first word is a room only with a digit or as a census room, and a
-  room with a one word name is on no card.
+- Culture line matching (`cards.assign`): a missing_cultures line names exactly one patient. Its room (ICU4 = ICU4B)
+  must hold the patient its name picks; a room only head needs a room with one patient; with no room, or a room
+  holding nobody (a room change), the name alone must pick exactly one patient. Anything else, and a line in neither
+  form, is still a culture alert, listed as on no card. render_wa writes out/cards_rendered.json (the clinical lines
+  of every card, the sha of out/missing_cultures.txt); wa_handout reuses it so both cards carry the same lines, and
+  recon routes to the cards only what it shows (without a cards_rendered.json of the day, WARN and every clinical
+  item stays under NEEDS YOU; a missing_cultures file changed after build gives a WARN, and post rebuilds
+  out/culture_alerts.txt). A clinical run item must find its drug or 3 words of its conflict on each named
+  patient's card. A head's first word is a room only with a digit or as a census room.
 - Run items may start with a route tag: `[membership]`, `[decision]`, `[clinical]`, `[culture]`, `[gemini]`,
   `[note]`. Membership words, chain items and answer items stay under NEEDS YOU whatever the tag; untagged lines are
-  classified by `recon.run_item_route()` (clinical words beat technical ones: the card check decides); a line no rule recognises stays under NEEDS YOU.
+  classified by `recon.run_item_route()` (unchanged; clinical words beat technical ones: the card check decides); a
+  line no rule recognises stays under NEEDS YOU.
 
 ## Chris answers the ID Reconciliation email (28.11.2026)
 - Every NEEDS YOU line ends with a stable key `[k<8 hex>]` (sha1 of scope | kind | text without dates and times);

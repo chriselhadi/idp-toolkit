@@ -15,6 +15,7 @@ BEFORE_FELLOW = "b549088"                                        # before PR 45 
 BEFORE_RECIPIENT_CONFIG = "14eb08f"                              # before PR 48 (recipient from configuration)
 BEFORE_RECIPIENT_HEADERS = "0d2a4a7ff01f2e9c1f7b9b420eed723b3f7ae1b6"   # before PR 49 (strict recipient headers)
 BEFORE_SENDCHECK_RECIPIENT = "8d53b121e0b2c05cd751f9268ffe4a1b19be95fc"  # before PR 50 (sendcheck recipient rule)
+BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the culture alerts change (Chris 07.12.2026)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
@@ -54,3 +55,24 @@ def extract(repo, commit, dest, paths=("idp/idp",), synthetic="user@example.inva
 
 def skip_note(commit, what):
     return "SKIP %s: pinned commit %s is not in this checkout (shallow clone?); comparison not made" % (what, commit[:12])
+
+
+CULTURE_CARD_LINE = re.compile(rb'^(?:<div style="color:#c00000">)?!! (?:Culture|Test) not')
+CULTURE_FILES = ("cards_rendered.json", "cards_unmatched.txt", "culture_alerts.txt", "culture_alerts_build.txt",
+                 "culture_alerts_post.txt", "run_items_post.txt")   # cards_unmatched.txt: written
+# before the change only (its lines are culture alerts since), culture_alerts.txt: after it only
+
+
+def without_culture_alerts(outputs):
+    """{relpath: bytes} with the culture alerts change (07.12.2026) taken out, for a differential against a commit
+    before it: the culture "!!" lines of the cards (Recap text and html, WhatsApp Handout) dropped, and the files that
+    change with it left out: cards_rendered.json (changes shape), cards_unmatched.txt (no longer written) and
+    culture_alerts.txt (new)."""
+    res = {}
+    for k, v in outputs.items():
+        if os.path.basename(k) in CULTURE_FILES:
+            continue
+        if os.path.basename(k) in ("whatsapp.txt", "recap_email.txt", "wa_handout.txt", "recap_email.html"):
+            v = b"\n".join(l for l in v.split(b"\n") if not CULTURE_CARD_LINE.match(l))
+        res[k] = v
+    return res

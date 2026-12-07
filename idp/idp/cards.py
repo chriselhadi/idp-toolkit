@@ -1,35 +1,39 @@
 #!/usr/bin/env python3
-"""The "!!" lines of a round card (Chris, 29.11.2026). Shared by render_wa.py (the Recap card) and
+"""The "!!" lines of a round card and the culture alerts. Shared by render_wa.py (the Recap card) and
 tools/wa_handout.py (the WhatsApp Handout card), so both cards carry the same lines.
 
-Clinical items that are not technical (conflicts, plans not applied) and cultures not on file or not updated go
-ONLY here, never into the ID Reconciliation email (recon.py routes them out, and only those build rendered):
+Clinical items that are not technical (conflicts, plans not applied) go ONLY on the cards, never into the ID
+Reconciliation email (recon.py routes them out, and only those build rendered):
   !! ID rec not applied, <drug>: <reason>        synth not_applied
   !! Conflict: <a> vs <b>                         synth conflicts
-  !! Culture not on file: <what the run wrote>    out/missing_cultures.txt, one line per entry
-  !! Culture not updated, no record after 5 d: <item> (<dd/mm>, d<n>); ...
-                                                 culture pendings of the synth open 5 or more days (cultures and
-                                                 rectal, nasal or MDRO screens)
-  !! Test not updated, no record after 5 d: ...  the same for PCR, antigen, serology and rapid tests
-A culture or test line holds at most CAP items, then "+N more (run log)"; the overflow goes to the run log.
-Nothing is invented: every line is text the synthesis or out/missing_cultures.txt already holds. The Recap Pending
-line is left whole (the AMS app reads it); a "not on file" line and a stale pending naming the same specimen and date
-are shown once (specimen words normalised: Blood cx = BCx, Urine cx = UCx, Sputum cx = Spx).
+Culture alerts (Chris 07.12.2026: no culture "!!" line on either card any more, and never in the email; the alerts go
+to the Culture Digest session through the Drive file post writes) are written by build to out/culture_alerts.txt,
+every one of them, no cap, one line per alert:
+  <room> | <name> | <kind> | <specimen or item> | collected <dd/mm> | d<n> | <source>
+  kinds: "Culture not on file"          a line of out/missing_cultures.txt (source: where it was reported)
+         "Culture not updated, no record after 5 d"   culture pendings of the synth open 5 or more days (cultures
+                                        and rectal, nasal or MDRO screens; source: synth pending)
+         "Test not updated, no record after 5 d"      the same for PCR, antigen, serology and rapid tests
+  A missing_cultures line that matches no patient (or is in neither form) is still an alert: its room and name as
+  written, the kind "Culture not on file, on no card: <reason>". "collected ?" and "d?" when the line has no date.
+  Every run item recon's router sends to the culture route (culture_run_items) is listed verbatim as "Culture alert,
+  run item" (source: run item; room, name, date and day count "?": the item's text carries them), with no
+  de-duplication. A "|" inside a field becomes "/".
+Nothing is invented: every line is text the synthesis or out/missing_cultures.txt already holds. A "not on file" line
+and a stale pending naming the same specimen and date are listed once (specimen words normalised: Blood cx = BCx,
+Urine cx = UCx, Sputum cx = Spx).
 
 out/missing_cultures.txt, one culture per line, either
   <room> <name> | <specimen> | <collection dd/mm> | <where reported>[ | <result>]   (first four fields not empty)
-      -> "!! Culture not on file: <specimen> <dd/mm> (reported in <where>[, <result>])"
-  or the free form "<room> <name>: <text>" (a leading "- " is allowed; the room may be left out)
-      -> "!! Culture not on file: <text>" (a closing "no row in ..." or "not in the Daily Cultures ..." clause is
-         dropped: the label already says it)
-A line in neither form is "unparsed". assign() puts each parsed line on exactly one card, or none:
+  or the free form "<room> <name>: <text>" (a leading "- " is allowed; the room may be left out; a closing
+     "no row in ..." or "not in the Daily Cultures ..." clause is dropped: the kind already says it)
+A line in neither form is "unparsed". assign() puts each parsed line on exactly one patient, or none:
   - the head's first word is a room only when it has a digit or is a census room; a room (rooms compared as
     idp9._room_eq: ICU4 = ICU4B) that holds census patients: the line's name, at least two words, must pick exactly
     one of them (the same name rule as below); a room only head matches only a room that holds exactly one patient;
   - no room, or a room that holds nobody (a room change): the name alone, and only when exactly ONE patient
     matches (all name words when the line names one or two words, at least two otherwise);
-  - anything else (two candidates, room and name disagreeing) is unmatched. Unmatched and unparsed lines are never
-    rendered and never dropped: render_wa writes them to out/cards_unmatched.txt and recon puts them under NEEDS YOU.
+  - anything else (two candidates, room and name disagreeing) is unmatched.
 """
 import datetime as dt
 import hashlib
@@ -41,7 +45,6 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from idp9 import _room_eq  # noqa: E402
 
 STALE_DAYS = 5
-CAP = 3
 CULT_RX = re.compile(r"\b(cx|cultures?|bcx|ucx|spx|swabs?)\b"
                      r"|\b(rectal|nasal|nose|mrsa|esbl|cre|mdro|vre|surveillance)\b[^;]{0,12}\bscreens?\b"
                      r"|\bscreens?\b[^;]{0,4}\b(mrsa|esbl|cre|mdro|vre)\b", re.I)
@@ -113,14 +116,18 @@ def load_missing(path):
             head = f[0]
             src = f[3] + (", " + ", ".join(x for x in f[4:] if x) if any(f[4:]) else "")
             text = "%s %s (reported in %s)" % (f[1], f[2], src)
+            what, date, where = f[1], f[2], "reported in " + src
         elif ":" in ln:
             head, text = ln.split(":", 1)
             text = NO_ROW_RX.sub("", text.strip())
             if not head.strip() or not clean(text):
                 bad.append(ln); continue
+            dm = re.search(r"\b(\d{2}/\d{2})\b", text)
+            what, date, where = clean(text), dm.group(1) if dm else "", "out/missing_cultures.txt"
         else:
             bad.append(ln); continue
-        out.append({"line": ln, "head": head.strip(), "text": clean(text)})
+        out.append({"line": ln, "head": head.strip(), "text": clean(text), "what": clean(what), "date": clean(date),
+                    "where": where if where == "out/missing_cultures.txt" else clean(where)})
     return out, bad
 
 
@@ -223,41 +230,82 @@ def clinical_flags(e, c=None):
     return L
 
 
-def _capped(label, xs, overflow, head):
-    if not xs:
-        return []
-    shown = "; ".join("%s (%s, d%d)" % x for x in xs[:CAP])
-    if len(xs) > CAP:
-        shown += "; +%d more (run log)" % (len(xs) - CAP)
-        overflow += ["%s: %s %s (%s, d%d)" % (head, label, x[0], x[1], x[2]) for x in xs[CAP:]]
-    return ["!! %s not updated, no record after %d d: %s" % (label, STALE_DAYS, shown)]
+def flags(c, e):
+    """Every "!!" line of one card, in order: not applied, conflicts (no culture line since 07.12.2026)."""
+    return clinical_flags(e, c)
 
 
-def culture_flags(c, e, today, mine, overflow=None):
-    """mine: the entries assign() put on this card. overflow: a list that gets the items past CAP."""
-    overflow = [] if overflow is None else overflow
-    L = ["!! Culture not on file: " + m["text"] for m in mine or [] if m["text"]]
+def _alert(room, name, kind, what, date, today, source):
+    """One alert line, always 7 fields: a "|" inside a field (a missing_cultures line with too few fields, a run
+    item) becomes "/"."""
+    age = _age(date, today) if date else None
+    f = [clean(room) or "?", clean(name) or "?", kind, clean(what), "collected %s" % (date or "?"),
+         "d%d" % age if age is not None else "d?", source]   # source: cleaned where read, or a file name
+    return " | ".join(x.replace("|", "/") for x in f)
+
+
+RUN_ITEM_FILES = ("run_items_prep.txt", "run_items_build.txt", "run_items.txt")   # the files post merges for recon
+
+
+def culture_run_items(out_dir):
+    """The run items of out_dir that recon's router (recon.run_item_route, unchanged) sends to the culture route
+    (cards_culture), tag dropped, in file order. No text classification of its own."""
+    import recon
+    res = []
+    for f in RUN_ITEM_FILES:
+        p = os.path.join(out_dir, f)
+        if not os.path.exists(p):
+            continue
+        for l in open(p, encoding="utf-8", errors="replace").read().splitlines():
+            t = re.sub(r"^\s*[-*\u2022]\s*", "", l).strip()
+            if not t:
+                continue
+            route, t = recon.run_item_route(t)
+            if route == "cards_culture":
+                res.append(t)
+    return res
+
+
+def run_item_alerts(items, today):
+    """An alert line per culture run item, verbatim, no de-duplication: nothing is inferred, so room, name,
+    collection date and day count stay "?" (the item's own text carries them)."""
+    return [_alert("", "", "Culture alert, run item", t, "", today, "run item") for t in items]
+
+
+def alerts(c, e, today, mine):
+    """Every culture alert of one patient (no cap): not on file (mine: the entries assign() put on this patient), then
+    cultures and tests not updated."""
+    room, name = c.get("room", ""), c.get("name", "")
+    L = [_alert(room, name, "Culture not on file", m.get("what") or m["text"], m.get("date", ""), today, m.get("where", ""))
+         for m in mine or [] if m["text"]]
     cu, te = stale(e, today, [m["text"] for m in mine or []])
-    head = "%s %s" % (c.get("room", ""), c.get("name", ""))
-    return L + _capped("Culture", cu, overflow, head) + _capped("Test", te, overflow, head)
+    L += [_alert(room, name, "Culture not updated, no record after %d d" % STALE_DAYS, i, d, today, "synth pending") for i, d, _ in cu]
+    L += [_alert(room, name, "Test not updated, no record after %d d" % STALE_DAYS, i, d, today, "synth pending") for i, d, _ in te]
+    return L
 
 
-def flags(c, e, today, mine, overflow=None):
-    """Every "!!" line of one card, in order: not applied, conflicts, cultures, tests."""
-    return clinical_flags(e, c) + culture_flags(c, e, today, mine, overflow)
-
-
-def card_set(patients, synth_of, today, missing_path):
-    """Everything both cards need, computed once: {"cards": {pid: {room, name, flags}}, "rendered": [line ids],
-    "unmatched": [[line, reason]], "unparsed": [line], "overflow": [text], "missing_sha": sha1 of the file}."""
+def card_set(patients, synth_of, today, missing_path, items=None):
+    """Everything both cards and the culture alerts need, computed once: {"cards": {pid: {room, name, flags}},
+    "alerts": [culture alert lines, census order, then the lines on no patient, then every culture run item],
+    "unmatched": [[line, reason]], "unparsed": [line], "missing_sha": sha1 of out/missing_cultures.txt,
+    "items_sha": sha1 of the culture run items read (culture_run_items)}."""
     entries, bad = load_missing(missing_path)
     by, un = assign(patients, entries)
-    out = {"cards": {}, "rendered": [], "unmatched": [list(x) for x in un], "unparsed": bad, "overflow": []}
+    out = {"cards": {}, "alerts": [], "unmatched": [list(x) for x in un], "unparsed": bad}
     for c in patients:
-        mine = by.get(c["pid"], [])
-        out["cards"][c["pid"]] = {"room": c.get("room", ""), "name": c.get("name", ""),
-                                  "flags": flags(c, synth_of(c["pid"]) or {}, today, mine, out["overflow"])}
-        out["rendered"] += [line_id(m["line"]) for m in mine]
+        e = synth_of(c["pid"]) or {}
+        out["cards"][c["pid"]] = {"room": c.get("room", ""), "name": c.get("name", ""), "flags": flags(c, e)}
+        out["alerts"] += alerts(c, e, today, by.get(c["pid"], []))
+    ent = {m["line"]: m for m in entries}
+    for line, why in un:
+        m = ent[line]
+        out["alerts"].append(_alert(m.get("room", ""), m.get("name", ""), "Culture not on file, on no card: " + why,
+                                    m.get("what") or m["text"], m.get("date", ""), today, m.get("where", "")))
+    for line in bad:
+        out["alerts"].append(_alert("", "", "Culture not on file, line not read (neither form)", line, "", today,
+                                    "out/missing_cultures.txt"))
+    out["alerts"] += run_item_alerts(items or [], today)
+    out["items_sha"] = hashlib.sha1("\n".join(items or []).encode("utf-8")).hexdigest()
     raw = open(missing_path, "rb").read() if missing_path and os.path.exists(missing_path) else b""
     out["missing_sha"] = hashlib.sha1(raw).hexdigest()
     return out
