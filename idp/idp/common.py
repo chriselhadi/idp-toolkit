@@ -44,9 +44,9 @@ def drug_short(desc):
 
 
 def freq_short(desc):
-    """The frequency of an AS order description. FREQ_MAP first, exactly as before; only where it finds nothing,
-    freq.freq_free reads the description as one drug clause (07.12.2026: TIW, MWF, 3 times weekly, qod, BID forms ...
-    now read instead of "?")."""
+    """The frequency of an AS order description. FREQ_MAP first, exactly as before (its own readings are kept, see
+    freq.py); only where it finds nothing, freq.as_order_tail_freq reads the order tail after "(GENERIC)" (07.12.2026:
+    TIW, BIW, TDS, BD, QDS, every other day ... now read instead of "?"; never x1 or postHD)."""
     u = desc.upper()
     for pat, short in FREQ_MAP:
         m = re.search(pat, u)
@@ -54,8 +54,8 @@ def freq_short(desc):
             return short if short else "q%sh" % m.group(1)
     import os, sys
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from freq import freq_free
-    return freq_free(desc) or "?"
+    from freq import as_order_tail_freq
+    return as_order_tail_freq(desc) or "?"
 
 
 def parse_bed(bed):

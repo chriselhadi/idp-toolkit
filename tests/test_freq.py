@@ -75,6 +75,23 @@ bad = [(s, freq.freq_free(s)) for s in NONE if freq.freq_free(s) is not None]
 ok("f2_free_text_must_not_match", not bad, bad)
 bad = [s for s in NONE + ["Q fever", "q8", "nocte", "qhs", "TIDE", "ODD", "BIDS", "12/09", "q8h."] if freq.FREQ_RE.match(s)]
 ok("f2_reader_token_must_not_match", not bad, bad)
+ok("f2_x_daily_forms", [freq.freq_free(x) for x in ("2x daily", "3x daily", "4x daily", "3 x daily", "2x/day")]
+   == ["BID", "TID", "QID", "TID", "BID"])
+ok("f2_non_canonical_q_hours_ambiguous", [freq.freq_free(x) for x in ("q1h", "q2h", "q10h", "q5h", "every 3 hours")] == ["?"] * 5
+   and freq.freq_free("q36h") == "q36h")
+ok("f2_qd_dots", freq.freq_free("Vanco q.d.") == "OD" and freq.freq_free("q.d.") == "OD")
+CLAUSE = ["tds level", "BD Vacutainer", "stat labs", "once resolved", "once afebrile", "TDS level pending", "Vanco tds level 15",
+          "BD bottles sent", "stat CT head", "OD-DRUG"]
+ok("f2_abbreviations_need_a_clause_tail", all(freq.freq_free(x) is None for x in CLAUSE)
+   and [freq.freq_free(x) for x in ("Mero 1g IV TDS", "Vanco BD, then", "Cipro PO BID x 7 days", "stat", "once", "OD.")]
+   == ["TID", "BID", "BID", "x1", "x1", "OD"], [(x, freq.freq_free(x)) for x in CLAUSE if freq.freq_free(x)])
+import time  # noqa: E402
+slow = []
+for x in ("3x" + " " * 50000, "every 12" + " " * 50000, "2x" + " " * 50000 + "y", "12" + " " * 50000, "Mon" + " " * 50000):
+    t0 = time.time(); freq.freq_free(x); dt_ = time.time() - t0
+    if dt_ >= 0.1:
+        slow.append((x[:8], dt_))
+ok("f2_no_catastrophic_backtracking", not slow, slow)
 ok("f2_extra_weekly_forms", [freq.freq_free(x) for x in ("Q1W", "q1w", "Q2W", "q3w", "q 4 wks")] == ["weekly", "weekly", "?", "?", "?"])
 ok("f2_nocte_qhs_not_recognised", freq.canon_token("nocte") is None and freq.canon_token("qhs") is None
    and freq.freq_free("Fluco nocte") is None and freq.freq_free("Fluco qhs") is None)
@@ -161,11 +178,42 @@ if MAIN:
     newly = {d: common.freq_short(d) for d in DESCS if old_common.freq_short(d) == "?" and common.freq_short(d) != "?"}
     ok("d1_freq_short_same_where_old_found_one", not diff, diff)
     ok("d1_freq_short_reads_new_forms", newly == {"X (BACTRIM), MON/WED/FRI": "TIW", "X (Y), EVERY OTHER DAY": "q48h",
-                                                  "X (Y), STAT": "x1", "X (Y), TDS": "TID", "X (Y), BD": "BID"}, newly)
+                                                  "X (Y), TDS": "TID", "X (Y), BD": "BID"}, newly)
+    # the reviewers' AS style corpus (11 heads x 62 tails = 682, synthetic): no change where the old map found a
+    # frequency; from "?" only to an allowed token, read from the order tail after "(GENERIC)" only
+    HEADS = ["VANCOLON 500MG INJ, I-VENOUS, 1250 MG (VANCOMYCIN)", "ZAVICEFTA 2.5 G INJECTABLE, I-VENOUS, 2.5 G (CEFTAZIDIME/AVIBACTAM)",
+             "BACTRIM FORTE TAB, ORAL, 1 X 1 TAB (SULFAMETHOXAZOLE/TRIMETHOPRIM)", "FLUCAN 150MG CAP, ORAL, 150 MG (FLUCONAZOLE)",
+             "TARGOCID 400MG VIAL SINGLE DOSE, I-VENOUS, 400 MG (TEICOPLANIN)", "AMIKIN 500MG/2ML INJ, I-VENOUS, 1000 MG (AMIKACIN)",
+             "COLIMYCIN 1MIU INJ, INHALATION, 2 MIU (COLISTIMETHATE)", "TAVANIC 500MG TAB, ORAL, 500 MG (LEVOFLOXACIN)",
+             "MERONEM 1G INJ, I-VENOUS, 1 G (MEROPENEM)", "OD-DRUG 10MG ODT, ORAL, 10 MG (ACYCLOVIR)", "BD CEFAZOLIN 1G, I-VENOUS, 1 G (CEFAZOLIN)"]
+    TAILS = ["Q8H", "Q12H", "Q24H", "Q6H", "Q8H6-14-22", "Q24H(18)", "Q12H(10-22)", "ONCE", "DAILY", "OD", "BID", "TID", "QID", "WEEKLY",
+             "Q1W", "Q7D", "Q36H", "Q48H", "Q72H", "TDS", "BD", "QDS", "STAT", "X1", "MON/WED/FRI", "MON-WED-FRI", "MWF", "TIW", "BIW",
+             "3 TIMES WEEKLY", "THREE TIMES WEEKLY", "TWICE WEEKLY", "ONCE WEEKLY", "ONCE DAILY", "TWICE DAILY", "THREE TIMES DAILY",
+             "EVERY OTHER DAY", "QOD", "Q3D", "EVERY 12 HOURS", "Q 8 H", "Q8HRS", "PRN", "NOCTE", "AT BEDTIME", "QHS", "AFTER DIALYSIS",
+             "POST HD", "LOADING DOSE", "CONTINUOUS", "AS DIRECTED", "", "EVERY 2 WEEKS", "BIWEEKLY", "Q2W", "12 HOURLY", "2X/DAY",
+             "DAILY X 7 DAYS", "X 7 DAYS", "FOR 14 DAYS", "1 X 1", "SINGLE DOSE"]
+    CORPUS = [h + ", " + t if t else h for h in HEADS for t in TAILS]
+    ch = [(d, old_common.freq_short(d), common.freq_short(d)) for d in CORPUS if old_common.freq_short(d) != common.freq_short(d)]
+    bad = [c for c in ch if c[1] != "?" or c[2] not in freq.AS_TAIL_ALLOWED]
+    print("freq_short corpus: %d descriptions, %d changed from ?: %s" % (len(CORPUS), len(ch), sorted({c[2] for c in ch})))
+    ok("d1_freq_short_corpus_only_allowed_changes", len(CORPUS) == 682 and not bad, bad[:5])
+    ok("d1_freq_short_never_x1_or_posthd_from_fallback", all(common.freq_short(d) == old_common.freq_short(d) for d in CORPUS
+                                                             if d.endswith(("STAT", "X1", "LOADING DOSE", "SINGLE DOSE", "1 X 1",
+                                                                            "POST HD", "AFTER DIALYSIS", "PRN", "NOCTE", "CONTINUOUS",
+                                                                            "QHS", "AT BEDTIME", "AS DIRECTED"))))
+    T = "TARGOCID 400MG VIAL SINGLE DOSE, I-VENOUS, 400 MG (TEICOPLANIN)"
+    ok("d1_freq_short_reviewer_heads", common.freq_short(T + ", TDS") == "TID"
+       and all(common.freq_short(T + x) == "?" for x in (", PRN", ", NOCTE", ", CONTINUOUS", ""))
+       and common.freq_short("BD CEFAZOLIN 1G, I-VENOUS, 1 G (CEFAZOLIN), AS DIRECTED") == "?"
+       and common.freq_short("BACTRIM FORTE TAB, ORAL, 1 X 1 TAB (SULFAMETHOXAZOLE/TRIMETHOPRIM), TDS") == "TID"
+       and common.freq_short("NO GENERIC PARENTHESIS, TDS") == "?"
+       and common.freq_short("VANCOLON 500MG INJ, I-VENOUS, 1250 MG (VANCOMYCIN), STAT THEN Q12H") == "q12h"
+       == old_common.freq_short("VANCOLON 500MG INJ, I-VENOUS, 1250 MG (VANCOMYCIN), STAT THEN Q12H"))
     # the old map's own readings are kept in stage 1 (byte identical), even where the normaliser reads otherwise:
     # listed for the app and for a later, decided change
     KEPT = {"X, THREE TIMES WEEKLY": ("weekly", "TIW"), "X, TWICE WEEKLY": ("weekly", "BIW"), "X, ONCE DAILY": ("x1", "OD"),
-            "X, ONCE WEEKLY": ("x1", "weekly"), "X, ONCE A WEEK": ("x1", "weekly"), "X, LOADING DOSE THEN Q12H": ("q12h", "x1")}
+            "X, ONCE WEEKLY": ("x1", "weekly"), "X, ONCE A WEEK": ("x1", "weekly"), "X, LOADING DOSE THEN Q12H": ("q12h", "x1"),
+            "X, TWICE DAILY": ("OD", "BID"), "X, THREE TIMES DAILY": ("OD", "TID"), "X, 3 TIMES WEEKLY": ("weekly", "TIW")}
     got = {d: (common.freq_short(d), freq.freq_free(d)) for d in KEPT}
     ok("d1_freq_short_old_readings_kept", got == KEPT and all(old_common.freq_short(d) == KEPT[d][0] for d in KEPT), got)
     # the pipelines on the stage: prep and build give the same files (two runs of the pinned code for time stamps)

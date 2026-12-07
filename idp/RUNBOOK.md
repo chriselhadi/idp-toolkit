@@ -427,8 +427,12 @@ validate_synth accepts the old tokens plus TIW and BIW; any other `q<n>h` (q24h,
 WARN `non-canonical frequency ...` (`write OD` for q24h), and becomes an error only in a later stage. datamodel reads
 every old token plus the aliases (MWF, M/W/F, Mon/Wed/Fri, 3x/wk, 3x/week, BIW, QW, qod, QD, once, q8hrs, postHD) and
 `freq.canon_token` gives the canonical spelling; `freq.freq_class` the class a regimen-day count compares (q12h = BID,
-q8h = TID, q6h = QID). AS order frequencies: the old map first, exactly as before; only where it found nothing, the
-free-text normaliser `freq.freq_free` reads the order (three times weekly forms, MWF, every other day, stat, TDS, BD).
+q8h = TID, q6h = QID); parse_abx keeps the raw token as written. AS order frequencies: the old map first, exactly as
+before (its own readings are kept, wrong ones included: TWICE DAILY and THREE TIMES DAILY read OD, ONCE DAILY and ONCE
+WEEKLY read x1, TWICE and THREE TIMES WEEKLY read weekly); only where it found nothing, the normaliser reads the order
+tail after the "(GENERIC)" parenthesis, and only TIW, BIW, TID, BID, QID, OD, q48h or a canonical q<n>h is taken
+(x1 from STAT or LOADING DOSE, postHD, PRN, NOCTE stay "?"). In free text the short abbreviations (TDS, BD, OD, stat,
+once) count only as a clause tail: "tds level", "BD Vacutainer", "stat labs", "once resolved" read nothing.
 Not read on purpose: nocte and qhs (Chris has not decided Q5), a bare `q8` with no `h`. postHD is read but is not a
 canonical token until Q4 is decided.
 - **No cap.** A four-problem ICU patient is allowed to run long. Do not compress a
