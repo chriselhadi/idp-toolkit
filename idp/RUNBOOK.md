@@ -17,6 +17,7 @@ python3 $T/run.py post  --date YYYY-MM-DD
 python3 $T/run.py op         <ops.json> <k>
 python3 $T/run.py chkw       <ops.json> <k> <readback.json>
 python3 $T/run.py sendcheck  <sent_message.json> <field=file>...
+python3 $T/run.py sendcheck  <sent_message.json> --recipient-only
 python3 $T/run.py chaincheck in/chain.txt --date YYYY-MM-DD [--state in/state.json] [--accept-chain]
 ```
 
@@ -130,14 +131,25 @@ never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/fee
 field, `EXACT` (byte-exact), `EQ_mod_trailing_ws` (only line endings and trailing blanks differ) or `DIFF` (with
 the first differing line) or `MISSING`; `SENDCHECK OK: n field(s)` when none differs, else `SENDCHECK FAIL` (exit 1).
 A field is a key of the result at any depth, or a `{name, value}` header (e.g. `Subject`).
-Since 07.12.2026 sendcheck also enforces the recipient rule on the same readback, so it is the live recipient guard:
-the configured recipient (`recipient.py`: `IDP_RECIPIENT` or `in/recipient.txt` of the run dir, the parent of the
-readback's folder) and nobody else. It checks every recipient-bearing form the readback carries: `toRecipients`,
-`ccRecipients`, `bccRecipients` (exactly one To address, no Cc or Bcc), `addressDisplayNames`, the RAW MIME (`raw`)
-and `{name, value}` header lists (one `To` header, no Cc, Bcc, Resent-*, Reply-To or Apparently-To), and any reply,
-resent or apparently key. A failure prints `SENDCHECK FAIL: recipient <why>` (exit 1). A readback with no recipient
-field fails closed (`recipient fields missing`), as does a missing or invalid recipient configuration. A passing
-message prints exactly what it printed before.
+Since 07.12.2026 sendcheck also enforces the recipient rule on the same readback, so it is the live recipient guard.
+Save the readback as `in/sent_<n>.json` inside the run dir: the recipient is looked up from the run dir derived from
+that path (the parent of the readback's folder), in its `in/recipient.txt`, otherwise from `IDP_RECIPIENT` (when both
+are set they must agree; `recipient.py`). The rule: the configured recipient and nobody else. sendcheck checks every
+recipient-bearing form of the readback, at any depth and through wrappers such as `{"message": {...}}` or `payload`:
+the RAW MIME (`raw`: one `To` header naming the recipient; no Cc, Bcc, Resent-*, Reply-To or Apparently-To; any
+X-Original-To, Envelope-To or Delivered-To names only the recipient; a header name with whitespace or a control
+character fails); `{name, value}` header lists and single header objects (the same rule; an element without a
+value fails); every key named like a recipient, after lowercasing and dropping `-` and `_` (`to`, `toRecipients`,
+`recipients`, `xOriginalTo`, `envelopeTo`, `deliveredTo` or any name containing `recipient`: at most one address, the
+recipient, and `to` / `toRecipients` / `recipients` must hold it; `cc`, `bcc`, `ccRecipients`, `bccRecipients`, `replyTo`, `resent*`, `apparentlyTo`: no address at all),
+headers dicts included; a null value counts as absent and booleans or numbers are ignored (`isReply: false`); and
+`addressDisplayNames` (a list; each entry's `emailAddress`, `address` or `email` is the recipient or the message's
+sender; any other shape fails). A failure prints `SENDCHECK FAIL: recipient <why>` (exit 1). A readback with no raw
+message, no `To` header and no `to` / `toRecipients` / `recipients` field fails closed (`recipient fields missing`),
+as does a missing or invalid recipient configuration. A passing message prints exactly what it printed before.
+For the recipient rule alone (a RAW readback has no field to compare), run
+`python3 $T/run.py sendcheck in/sent_<n>.json --recipient-only`: `SENDCHECK OK: recipient` (exit 0) or
+`SENDCHECK FAIL: recipient <why>` (exit 1).
 
 **Membership (rule B, Chris 28.11.2026, match.py).** The service is today's roster plus everyone on
 yesterday's list. A patient leaves ONLY on (1) a fellow removal (service list `removed[]`, unless the

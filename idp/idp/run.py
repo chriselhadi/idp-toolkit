@@ -13,6 +13,7 @@ roster_out.txt, replies); run.py only runs the local steps, in order, and stops 
                                                     op, then CHKW RANGE MATCH / MISMATCH
   run.py coalesce <ops.json> <out.json> [--max-chars N] [--max-gap N]   merge adjacent ranges of one tab (post does it)
   run.py sendcheck <sent_message.json> <field=file>...   a sent email (Gmail get_message) against its files, per field
+  run.py sendcheck <readback.json> --recipient-only       the recipient rule alone on a parsed or RAW readback
                                                     EXACT / EQ_mod_trailing_ws / DIFF; SENDCHECK OK
   run.py chaincheck <chain.txt> --date YYYY-MM-DD [--state in/state.json] [--accept-chain]
                                                     CHAIN CHECK OK / WARN / FAIL (the check prep runs on in/chain.txt)
@@ -1257,87 +1258,196 @@ def compare_sent(got, want):
     return "DIFF", ""
 
 
-RECIPIENT_LIST_KEYS = {"torecipients": "To", "ccrecipients": "Cc", "bccrecipients": "Bcc"}
+# Recipient-bearing keys of a readback (07.12.2026), matched at any depth on the normalised name (lowercase, stripped,
+# '-' and '_' removed). TO_KEYS must name exactly the recipient; EMPTY_KEYS must carry no address at all.
+TO_KEYS = {"to", "torecipients", "recipients", "xoriginalto", "envelopeto", "deliveredto"}
+EMPTY_KEYS = {"cc", "bcc", "ccrecipients", "bccrecipients", "replyto", "apparentlyto"}
+TO_FORMS = {"to", "torecipients", "recipients"}            # the keys that say whom the message went to
+EXTRA_HEADERS = ("X-Original-To", "Envelope-To", "Delivered-To")   # judged like To in raw MIME and header lists
+NAME_BAD = re.compile(r"[\s\x00-\x1f\x7f]")
 
 
-def header_lists(o):
-    """Every list of {name, value} headers in a get_message result (payload.headers and the like), at any depth."""
-    out = []
-    if isinstance(o, dict):
-        for v in o.values():
-            out += header_lists(v)
-    elif isinstance(o, list):
-        if o and all(isinstance(x, dict) and "name" in x and "value" in x for x in o):
-            out.append(o)
-        for v in o:
-            out += header_lists(v)
-    return out
+def norm_key(k):
+    return re.sub(r"[-_]", "", str(k).strip().lower())
+
+
+def key_role(k):
+    """'to', 'empty' or None for a key of the readback."""
+    n = norm_key(k)
+    if n in EMPTY_KEYS or n.startswith("resent") or (n.startswith(("cc", "bcc")) and "recipient" in n):
+        return "empty"
+    if n in TO_KEYS or "recipient" in n:
+        return "to"
+    return None
+
+
+def strings_in(v):
+    """Every string inside a value (lists and dicts at any depth); booleans, numbers and None are ignored."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [x for w in v.values() for x in strings_in(w)]
+    if isinstance(v, list):
+        return [x for w in v for x in strings_in(w)]
+    return []
 
 
 def sent_recipient_check(msg, run_dir):
-    """None when the sent message goes to the configured recipient and nobody else, else why (07.12.2026). Every form
-    of the readback that carries recipients is checked with recipient.message_recipients: the RAW MIME ('raw'), the
-    {name, value} header lists, and the parsed fields toRecipients / ccRecipients / bccRecipients (rebuilt as To / Cc
-    / Bcc headers); other recipient-like keys (reply, resent, apparently) must be empty; every addressDisplayNames
-    emailAddress must be the recipient. A readback with none of these: 'recipient fields missing'. Fail closed."""
+    """None when the sent message goes to the configured recipient and nobody else, else why (07.12.2026). Fail closed.
+    Every recipient-bearing form of the readback, at any depth (wrappers such as {'message': {...}} or 'payload'
+    included), is judged with recipient.message_recipients' rule:
+      - 'raw' (base64url MIME): message_recipients, and X-Original-To / Envelope-To / Delivered-To name only the recipient;
+      - {name, value} header lists: the recipient headers rebuilt as a header block (two To fail), the extra headers
+        above like To; an element without a string value, or a name with whitespace or a control character, fails;
+      - every key named like a recipient (TO_KEYS, or any name containing 'recipient'): its string or list value
+        (dicts searched too) holds exactly one address and it is the recipient; to / toRecipients / recipients must
+        hold one; EMPTY_KEYS (cc, bcc, ccRecipients, bccRecipients, replyTo, resent*, apparentlyTo) hold no address.
+        A null value is absent; booleans and numbers are ignored (isReply: false);
+      - addressDisplayNames: a list whose entries ({emailAddress|address|email} or a plain address string) are the
+        recipient or the message's sender; another shape (a dict, a string, an entry with no address) fails.
+    A readback with no raw message, no To header and no to / toRecipients / recipients key: 'recipient fields missing'."""
     import base64, email
     from email import policy
+    from email.utils import getaddresses
     import recipient
     want, _, why = recipient.configured(run_dir)
     if why:
         return why
-    if not isinstance(msg, dict):
+    if not isinstance(msg, (dict, list)):
         return "recipient fields missing (the readback is not a message)"
-    checked = 0
+    seen = {"to": 0}
 
-    def judge(header_text, what):
-        m = email.message_from_bytes(header_text.encode("utf-8", "surrogateescape") + b"\r\n\r\n", policy=policy.default)
-        ok, why = recipient.message_recipients(m, want, fold_case=True)
-        return None if ok else "%s (%s)" % (why, what)
-    if isinstance(msg.get("raw"), str):
+    def to_value(strs, what, must):
+        """The strings of a To-like value: exactly one carries an address, and it is the recipient."""
+        at = [x for x in strs if "@" in x]
+        if not at:
+            return "%s carries no address" % what if must else None
+        if len(at) > 1:
+            return "%d addresses in %s (exactly one is allowed)" % (len(at), what)
+        m = email.message_from_bytes(("To: %s\r\n\r\n" % at[0]).encode("utf-8", "surrogateescape"), policy=policy.default)
+        ok, w = recipient.message_recipients(m, want, fold_case=True)
+        return None if ok else "%s (%s)" % (w, what)
+
+    def raw_check(rv, where):
         try:
-            m = email.message_from_bytes(base64.urlsafe_b64decode(msg["raw"] + "=" * (-len(msg["raw"]) % 4)), policy=policy.default)
+            m = email.message_from_bytes(base64.urlsafe_b64decode(rv + "=" * (-len(rv) % 4)), policy=policy.default)
         except Exception as e:
-            return "raw message does not parse (%s)" % e.__class__.__name__
-        ok, why = recipient.message_recipients(m, want, fold_case=True)
+            return "raw message does not parse (%s, %s)" % (e.__class__.__name__, where)
+        ok, w = recipient.message_recipients(m, want, fold_case=True)
         if not ok:
-            return "%s (raw message)" % why
-        checked += 1
-    rh = {h.lower() for h in recipient.RECIPIENT_HEADERS}
-    for hl in header_lists(msg):
-        rec = [x for x in hl if str(x.get("name", "")).lower() in rh]
-        if rec:
-            w = judge("".join("%s: %s\r\n" % (x["name"], x["value"]) for x in rec), "message headers")
+            return "%s (raw message)" % w
+        extra = {h.lower(): h for h in EXTRA_HEADERS}
+        for k, v in m.raw_items():
+            if k.strip().lower() in extra:
+                w = to_value([str(v)], "raw %s" % extra[k.strip().lower()], True)
+                if w:
+                    return w
+        seen["to"] += 1
+        return None
+
+    def header_list(hl, where):
+        rh = {h.lower(): h for h in recipient.RECIPIENT_HEADERS}
+        extra = {h.lower(): h for h in EXTRA_HEADERS}
+        block = []
+        for x in hl:
+            if not isinstance(x, dict) or "name" not in x:
+                continue
+            name = x["name"]
+            if not isinstance(name, str) or NAME_BAD.search(name):
+                return "header name with whitespace or a control character (%s)" % where
+            if "value" not in x or not isinstance(x["value"], str):
+                return "header %s without a value (%s)" % (name[:40], where)
+            n = name.strip().lower()
+            if n in rh:
+                block.append("%s: %s\r\n" % (rh[n], x["value"]))
+            elif n in extra:
+                w = to_value([x["value"]], "%s header (%s)" % (extra[n], where), True)
+                if w:
+                    return w
+            elif key_role(name) == "empty" and "@" in x["value"]:
+                return "%s header carries a recipient (%s)" % (name[:40], where)
+            elif key_role(name) == "to":
+                w = to_value([x["value"]], "%s header (%s)" % (name[:40], where), False)
+                if w:
+                    return w
+        if block:
+            m = email.message_from_bytes("".join(block).encode("utf-8", "surrogateescape") + b"\r\n", policy=policy.default)
+            ok, w = recipient.message_recipients(m, want, fold_case=True)
+            if not ok:
+                return "%s (%s)" % (w, where)
+            seen["to"] += 1
+        return None
+
+    def adn_check(adn, sender):
+        if not isinstance(adn, list):
+            return "unknown addressDisplayNames shape (%s)" % type(adn).__name__
+        mine = {a.lower() for _, a in getaddresses([sender]) if a} if isinstance(sender, str) else set()
+        for d in adn:
+            e = None
+            if isinstance(d, dict):
+                e = next((d[k] for k in ("emailAddress", "address", "email") if isinstance(d.get(k), str)), None)
+            elif isinstance(d, str) and recipient.PLAIN.match(d.strip()):
+                e = d
+            if e is None:
+                return "unknown addressDisplayNames shape (an entry with no address)"
+            e = e.strip()
+            if e.lower() in mine:
+                continue                     # the sender's own entry
+            if not recipient.PLAIN.match(e) or e.lower() != want.lower():
+                return "addressDisplayNames carries another address"
+        return None
+
+    def walk(o, where, sender):
+        if isinstance(o, list):
+            if any(isinstance(x, dict) and "name" in x and "value" in x for x in o) or \
+                    any(isinstance(x, dict) and isinstance(x.get("name"), str) and key_role(x["name"]) for x in o):
+                w = header_list(o, where)
+                if w:
+                    return w
+            for x in o:
+                w = walk(x, where, sender)
+                if w:
+                    return w
+            return None
+        if not isinstance(o, dict):
+            return None
+        if isinstance(o.get("name"), str) and key_role(o["name"]):
+            w = header_list([o], where or "header")      # a single {name, value} header, also one without value
             if w:
                 return w
-            checked += 1
-    keys = {str(k).lower(): k for k in msg}
-    lists = {}
-    for lk, hname in RECIPIENT_LIST_KEYS.items():
-        if lk in keys:
-            v = msg[keys[lk]]
-            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
-                return "%s is not a list of addresses" % keys[lk]
-            lists[hname] = v
-    for lk, k in keys.items():
-        if re.search(r"reply|resent|apparently", lk) and msg[k] not in (None, "", [], {}):
-            return "%s carries a recipient" % k
-    if "To" in lists:
-        text = "".join("%s: %s\r\n" % (h, ", ".join(v)) for h, v in lists.items() if h == "To" or v)
-        w = judge(text, "toRecipients/ccRecipients/bccRecipients")
-        if w:
-            return w
-        checked += 1
-    elif any(lists.values()):
-        return "%s carries a recipient" % ", ".join(h for h, v in lists.items() if v)
-    adn = msg.get("addressDisplayNames")
-    if isinstance(adn, list):
-        for d in adn:
-            e = d.get("emailAddress") if isinstance(d, dict) else None
-            if not isinstance(e, str) or e.strip().lower() != want.lower():
-                return "addressDisplayNames carries another address"
-    if not checked:
-        return "recipient fields missing (no raw message, recipient headers or toRecipients in the readback)"
+        if isinstance(o.get("sender"), str):
+            sender = o["sender"]
+        for k, v in o.items():
+            if v is None or isinstance(v, (bool, int, float)):
+                continue                     # absent, or a flag such as isReply: false
+            n = norm_key(k)
+            here = "%s.%s" % (where, k) if where else str(k)
+            if n == "raw" and isinstance(v, str):
+                w = raw_check(v, here)
+            elif n == "addressdisplaynames":
+                w = adn_check(v, sender)
+            elif key_role(k) == "empty":
+                w = "%s carries a recipient" % here if any("@" in x for x in strings_in(v)) else None
+            elif key_role(k) == "to":
+                must = n in TO_FORMS
+                w = to_value(strings_in(v), here, must)
+                if not w and must:
+                    seen["to"] += 1
+            else:
+                w = None
+            if w:
+                return w
+            if isinstance(v, (dict, list)) and n != "addressdisplaynames":
+                w = walk(v, here, sender)
+                if w:
+                    return w
+        return None
+
+    w = walk(msg, "", None)
+    if w:
+        return w
+    if not seen["to"]:
+        return "recipient fields missing (no raw message, To header or to / toRecipients / recipients field in the readback)"
     return None
 
 
@@ -1346,7 +1456,21 @@ def cmd_sendcheck(argv):
     files it was built from. One line per field; then the recipient rule (sent_recipient_check: the configured
     recipient and nobody else; 'SENDCHECK FAIL: recipient ...' otherwise, fail closed when the readback carries no
     recipient field or no recipient is configured); SENDCHECK OK when every field is EXACT or EQ_mod_trailing_ws and
-    the recipient rule holds."""
+    the recipient rule holds.
+    run.py sendcheck <readback.json> --recipient-only : the recipient rule alone (parsed or RAW readback, no field
+    arguments): 'SENDCHECK OK: recipient' (exit 0) or 'SENDCHECK FAIL: recipient <why>' (exit 1)."""
+    import recipient
+    if "--recipient-only" in argv:
+        rest = [x for x in argv if x != "--recipient-only"]
+        if len(rest) != 1 or "=" in rest[0]:
+            print("usage: run.py sendcheck <readback.json> --recipient-only")
+            return 2
+        msg = jload(rest[0])
+        if msg is None:
+            print("SENDCHECK FAIL: recipient %s does not parse" % rest[0]); return 1
+        rwhy = sent_recipient_check(msg, recipient.run_dir_of_file(rest[0]))
+        print("SENDCHECK FAIL: recipient %s" % rwhy if rwhy else "SENDCHECK OK: recipient")
+        return 1 if rwhy else 0
     if len(argv) < 2 or any("=" not in x for x in argv[1:]):
         print("usage: run.py sendcheck <sent_message.json> <field=file>...  (e.g. subject=out/subject.txt plaintextBody=out/recon.txt)")
         return 2
@@ -1366,7 +1490,6 @@ def cmd_sendcheck(argv):
         verdict, why = compare_sent(got, want)
         print("%s: %s %s%s" % (field, verdict, path, (" (" + why + ")") if why else ""))
         bad += verdict == "DIFF"
-    import recipient
     rwhy = sent_recipient_check(msg, recipient.run_dir_of_file(argv[0]))   # 07.12.2026: the live recipient guard
     if rwhy:
         print("SENDCHECK FAIL: recipient %s" % rwhy)
