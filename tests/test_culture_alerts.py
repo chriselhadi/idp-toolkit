@@ -105,8 +105,8 @@ ok("a1_alerts_all_no_cap", len(nof) == 4 and all(x.startswith("ICU4B | Bravo Tes
    and not any("more (run log)" in x for x in CA) and all(len(x.split(" | ")) == 7 for x in CA), CA)
 ok("a1_pipe_line_not_read_pipe_free", "? | ? | Culture not on file, line not read (neither form) | 425 Charlie Tester Three / Blood cx / 04/09 | "
    "collected ? | d? | out/missing_cultures.txt" in CA, CA)
-ok("a1_run_item_alert_only_when_new", "425 | Charlie Tester Three | Culture alert, run item | Charlie Tester Three 425: Pleural fluid cx (03/09), "
-   "no record after 5 d | collected 03/09 | d4 | run item" in CA and sum("run item" in x for x in CA) == 1, CA)
+ok("a1_run_item_alert_only_when_new", "? | ? | Culture alert, run item | Charlie Tester Three 425: Pleural fluid cx (03/09), "
+   "no record after 5 d | collected ? | d? | run item" in CA and sum("run item" in x for x in CA) == 1, CA)
 ok("a1_alerts_dose_free", run(os.path.join(I, "checks_R.py"), "text", os.path.join(B, "out", "culture_alerts.txt"))[0] == 0)
 
 # ======================================================================= A2 recon

@@ -219,60 +219,137 @@ bad = J(os.path.join(W, "rb.json")); bad["values"][1][2] = "changed"; J(os.path.
 rc, o = run(RUN, "chkw", f1, 1, os.path.join(W, "rb_bad.json"))
 ok("chkw_mismatch", rc == 1 and "CHKW MISMATCH" in o and "row 2 col 3" in o, o)
 
-# freshness: post never files an out/culture_alerts.txt older than its inputs (07.12.2026)
+# freshness (07.12.2026): post rebuilds out/culture_alerts.txt with build's function and files that; it never stops
 _mc = os.path.join(S, "out", "missing_cultures.txt")
 _mc_keep = open(_mc, encoding="utf-8").read()
+_ca = os.path.join(S, "out", "culture_alerts.txt")
+_ca_keep = open(_ca, encoding="utf-8").read()
 open(_mc, "a", encoding="utf-8").write("ICU4B Bravo Tester Two | UCx | 06/09 | the ICU Handoff\n")
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
-ok("post_stale_alerts_missing_changed", rc == 1 and "STAGE FAIL: culture alerts: out/culture_alerts.txt is stale "
-   "(out/missing_cultures.txt changed after build): run build again, then post" in o, o[-600:])
+ca = open(_ca, encoding="utf-8").read()
+ok("post_rebuilds_alerts_missing_changed", rc == 0 and "ICU4B | Bravo Tester Two | Culture not on file | UCx | collected 06/09 | d1 | "
+   "reported in the ICU Handoff" in ca and ca.startswith(_ca_keep.split("\n")[0])
+   and "[note] out/culture_alerts.txt rebuilt by post differs from build's" in open(os.path.join(S, "out", "run_items_post.txt")).read()
+   and "rebuilt by post differs" in open(os.path.join(S, "out", "run_log.txt")).read().split("RUN NOTES", 1)[1]
+   and not os.path.exists(os.path.join(S, "out", "culture_alerts_post.txt")), o[-800:])
+CAO_r = J(os.path.join(S, "out", "post_ops", [n for n in sorted(os.listdir(os.path.join(S, "out", "post_ops"))) if n.endswith("_culture_alerts.json")][0]))
+ok("post_files_the_rebuilt_alerts", CAO_r[0]["bytes"] == os.path.getsize(_ca), CAO_r)
 open(_mc, "w", encoding="utf-8").write(_mc_keep)
 _ri = os.path.join(S, "out", "run_items.txt")
 _ri_keep = open(_ri, encoding="utf-8").read()
-open(_ri, "a", encoding="utf-8").write("[culture] Bravo Tester Two ICU4B: Sputum cx (06/09), no record after 5 d\n")
+open(_ri, "a", encoding="utf-8").write("(late 07/09) [culture] Bravo Tester Two ICU4B: Pleural fluid cx (06/09), no record after 5 d\n")
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
-ok("post_stale_alerts_run_item_added", rc == 1 and "(culture run items changed after build)" in o, o[-600:])
+ca = open(_ca, encoding="utf-8").read()
+ok("post_after_late_culture_item", rc == 0 and "? | ? | Culture alert, run item | (late 07/09) Bravo Tester Two ICU4B: Pleural fluid cx (06/09), "
+   "no record after 5 d | collected ? | d? | run item" in ca, o[-800:] + ca)
 open(_ri, "w", encoding="utf-8").write(_ri_keep)
-_ca_keep = open(os.path.join(S, "out", "culture_alerts.txt"), encoding="utf-8").read()
-open(os.path.join(S, "out", "culture_alerts.txt"), "a", encoding="utf-8").write("edited by hand\n")
-rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
-ok("post_stale_alerts_hand_edit", rc == 1 and "(out/culture_alerts.txt changed after build)" in o, o[-600:])
+open(_ca, "a", encoding="utf-8").write("edited by hand\n")
 _cr = os.path.join(S, "out", "cards_rendered.json")
 _cr_keep = open(_cr, encoding="utf-8").read()
-
-
-def with_alerts(text):
-    """out/culture_alerts.txt as a build that wrote this text would leave it (its sha in cards_rendered.json)."""
-    open(os.path.join(S, "out", "culture_alerts.txt"), "w", encoding="utf-8").write(text)
-    cr = json.loads(_cr_keep)
-    cr["alerts_sha"] = hashlib.sha1(text.encode("utf-8")).hexdigest()
-    J(_cr, cr)
-
-
-# no culture alert today: the Drive file holds the single line "no culture alerts"
-with_alerts("")
+os.remove(_cr)
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
-names2 = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
-CAO2 = J(os.path.join(S, "out", "post_ops", [n for n in names2 if n.endswith("_culture_alerts.json")][0]))
-ok("post_culture_alerts_none", rc == 0 and CAO2 == [{"title": "IDP Culture Alerts 2026-09-07", "path": "out/post_ops/culture_alerts_none.txt",
-                                                    "bytes": 18}]
-   and open(os.path.join(S, "out", "post_ops", "culture_alerts_none.txt")).read() == "no culture alerts\n", (o[-500:], CAO2))
-# over 40000 characters: "(part n of N)" files cut at line boundaries; the parts put together are the file
+ok("post_rebuilds_hand_edit_without_cards_file", rc == 0 and open(_ca, encoding="utf-8").read() == _ca_keep
+   and "WARN no out/cards_rendered.json of today's build: rebuilding out/culture_alerts.txt anyway" in o, o[-800:])
+open(_cr, "w", encoding="utf-8").write(_cr_keep)
+rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+ok("post_again_ok", rc == 0 and "culture alerts: rebuilt, same as build's" in o
+   and not os.path.exists(os.path.join(S, "out", "run_items_post.txt")), o[-500:])
+
+# the Drive file of write_post_ops alone: no alert (the single line "no culture alerts"), over 40000 characters
+# ("(part n of N)" files cut at line boundaries, put together they are the file)
+sys.path.insert(0, I)
+import run as RUNMOD  # noqa: E402
+
+
+class _PA:
+    date, full_reasons, op_gap = "2026-09-07", [], 0
+
+
+class _PS:
+    def __init__(self, root):
+        self.work = root
+
+    def p(self, *x):
+        return os.path.join(self.work, *x)
+
+    def has(self, *x):
+        q = self.p(*x)
+        return os.path.exists(q) and (os.path.isdir(q) or os.path.getsize(q) > 0)
+
+    def fail(self, step, why):
+        raise SystemExit("fail %s %s" % (step, why))
+
+
+def post_ops_alerts(text):
+    pw = os.path.join(W, "pw_alerts")
+    shutil.rmtree(pw, ignore_errors=True)
+    os.makedirs(os.path.join(pw, "in", "feed_now"))
+    os.makedirs(os.path.join(pw, "out"))
+    for t in ("answered", "rules"):
+        J(os.path.join(pw, "in", "feed_now", t + ".json"), {"range": "x", "values": [["Key"]]})
+    open(os.path.join(pw, "out", "culture_alerts.txt"), "w", encoding="utf-8").write(text)
+    RUNMOD.write_post_ops(_PA(), _PS(pw))
+    f = [n for n in os.listdir(os.path.join(pw, "out", "post_ops")) if n.endswith("_culture_alerts.json")][0]
+    return pw, J(os.path.join(pw, "out", "post_ops", f)), open(os.path.join(pw, "out", "post_ops", "INDEX.txt")).read()
+
+
+pw, CAO2, _ = post_ops_alerts("")
+ok("post_culture_alerts_none", CAO2 == [{"title": "IDP Culture Alerts 2026-09-07", "path": "out/post_ops/culture_alerts_none.txt", "bytes": 18}]
+   and open(os.path.join(pw, "out", "post_ops", "culture_alerts_none.txt")).read() == "no culture alerts\n", CAO2)
 big = "".join("ICU4B | Bravo Tester Two | Culture not updated, no record after 5 d | BCx set %04d | collected 01/09 | d6 | synth pending\n" % i
               for i in range(700))
-with_alerts(big)
-rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
-names3 = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
-CAO3 = J(os.path.join(S, "out", "post_ops", [n for n in names3 if n.endswith("_culture_alerts.json")][0]))
-got = [open(os.path.join(S, e["path"]), encoding="utf-8").read() for e in CAO3]
-ok("post_culture_alerts_split", rc == 0 and len(big) > 80000 and len(CAO3) == 3
+pw, CAO3, idx3 = post_ops_alerts(big)
+got = [open(os.path.join(pw, e["path"]), encoding="utf-8").read() for e in CAO3]
+ok("post_culture_alerts_split", len(big) > 80000 and len(CAO3) == 3
    and [e["title"] for e in CAO3] == ["IDP Culture Alerts 2026-09-07 (part %d of 3)" % i for i in (1, 2, 3)]
    and "".join(got) == big and all(len(g) <= 40000 and g.endswith("\n") for g in got)
-   and all(e["bytes"] == os.path.getsize(os.path.join(S, e["path"])) for e in CAO3), (o[-500:], CAO3))
-open(_cr, "w", encoding="utf-8").write(_cr_keep)
-open(os.path.join(S, "out", "culture_alerts.txt"), "w", encoding="utf-8").write(_ca_keep)
+   and all(e["bytes"] == os.path.getsize(os.path.join(pw, e["path"])) for e in CAO3) and "| 3 file(s) |" in idx3, CAO3)
+pw, CAO4, _ = post_ops_alerts(big[:30000])
+ok("post_culture_alerts_single_plain_title", [e["title"] for e in CAO4] == ["IDP Culture Alerts 2026-09-07"], CAO4)
+
+# the culture machinery never stops post (07.12.2026 review): items with "not updated" that are no culture alert keep
+# their routes, and a fuzz over run item and fixed lines
+_fx = os.path.join(S, "out", "fixed.txt")
+_fx_keep = open(_fx, encoding="utf-8").read() if os.path.exists(_fx) else ""
+open(_ri, "w", encoding="utf-8").write(_ri_keep + "[gemini] Gemini register coverage not updated since 03/09\n"
+                                       "[decision] Daily Cultures file not updated, which source wins?\n"
+                                       "(late 07/09) [decision] Juliet Example 301: off the list?\n"
+                                       "(late 07/09) [culture] Bravo Tester Two ICU4B: BCx 1 set (05/09) not updated\n")
+open(_fx, "w", encoding="utf-8").write(_fx_keep + "Culture for Bravo Tester Two not updated in state: added by the run\n"
+                                       "AMS sheet not updated: rewritten by the run\n")
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
-ok("post_again_ok", rc == 0, o[-500:])
+rt = open(os.path.join(S, "out", "recon.txt"), encoding="utf-8").read()
+rneed2, rlog2 = rt.split("NEEDS YOU", 1)[1].split("SETTLED", 1)[0], open(os.path.join(S, "out", "run_log.txt"), encoding="utf-8").read()
+ok("post_not_updated_items_keep_routes", rc == 0 and "STAGE OK: post" in o
+   and "Daily Cultures file not updated, which source wins?" in rneed2 and "(late 07/09) Juliet Example 301: off the list?" in rneed2
+   and "Gemini register coverage not updated" in rlog2.split("HELD WITH GEMINI", 1)[1]
+   and "(late 07/09) Bravo Tester Two ICU4B: BCx 1 set (05/09) not updated" in rlog2.split("CULTURE ALERTS", 1)[1].split("HELD WITH GEMINI", 1)[0]
+   and "Culture for Bravo Tester Two not updated in state: added by the run" in rt.split("SETTLED BY THE RUN", 1)[1], o[-800:] + rt)
+import random  # noqa: E402
+rnd = random.Random(7)
+FRAG = ["[culture]", "[CULTURE]", "[ culture ]", "[decision]", "[membership]", "[clinical]", "[gemini]", "[note]", "(late 07/09)",
+        "(late 07/09) [culture]", "", "", ""]
+BODY = ["Bravo Tester Two ICU4B: BCx (05/09) not updated", "register not updated", "Daily Cultures file not updated",
+        "UCx no record after 5 d", "possible missing culture for Charlie Tester Three", "Juliet Example dc'd, swab not updated",
+        "Culture not updated vs the ER note", "state chain: patch not applied", "Chris's rules not updated [k1234abcd]",
+        "Test not updated, no record after 5 d: Alpha Tester One PCR (01/09)", "BCx | 05/09 | not on file", "| | |",
+        "transferred; culture not updated", "Gemini: verification row not updated", "AMS sheet not updated"]
+fails = []
+for k in range(12):
+    lines = ["%s %s" % (rnd.choice(FRAG), rnd.choice(BODY)) for _ in range(rnd.randint(1, 6))]
+    open(_ri, "w", encoding="utf-8").write(_ri_keep + "\n".join(lines) + "\n")
+    open(_fx, "w", encoding="utf-8").write(_fx_keep + "\n".join(rnd.choice(BODY) for _ in range(rnd.randint(0, 3))) + "\n")
+    if k % 4 == 3:
+        open(_mc, "a", encoding="utf-8").write(rnd.choice(BODY) + "\n")
+    rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+    if rc != 0 or "STAGE OK: post" not in o:
+        fails.append((lines, o[-400:]))
+ok("post_never_stopped_by_culture_machinery", not fails, fails[:2])
+open(_ri, "w", encoding="utf-8").write(_ri_keep)
+open(_fx, "w", encoding="utf-8").write(_fx_keep)
+open(_mc, "w", encoding="utf-8").write(_mc_keep)
+rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+ok("post_restored_ok", rc == 0, o[-400:])
 
 # ======================================================================= B. membership
 M = os.path.join(W, "member")

@@ -17,7 +17,8 @@ every one of them, no cap, one line per alert:
   A missing_cultures line that matches no patient (or is in neither form) is still an alert: its room and name as
   written, the kind "Culture not on file, on no card: <reason>". "collected ?" and "d?" when the line has no date.
   A culture run item (culture_run_items: routed to the culture route and a pure culture alert) that names a culture
-  no other line holds is listed as "Culture alert, run item" (source: run item). A "|" inside a field becomes "/".
+  no other line holds is listed as "Culture alert, run item" (source: run item; room, name, date and day count "?":
+  the item's text carries them). A "|" inside a field becomes "/".
 Nothing is invented: every line is text the synthesis or out/missing_cultures.txt already holds. A "not on file" line
 and a stale pending naming the same specimen and date are listed once (specimen words normalised: Blood cx = BCx,
 Urine cx = UCx, Sputum cx = Spx).
@@ -267,16 +268,14 @@ def culture_run_items(out_dir):
 
 def run_item_alerts(patients, items, said, today):
     """An alert line per culture run item that names a culture no alert in `said` holds yet (no line there with
-    one of its dates and one of its specimen words), so it reaches the Digest too. Room and name: the one census
-    patient the item names (all of the name's words, or two of them), else "?"."""
+    one of its dates and one of its specimen words), so it reaches the Digest too. Nothing is inferred: room, name,
+    collection date and day count stay "?" (the item's own text carries what it says)."""
     out = []
     for t in items:
         dates, words = re.findall(r"\b\d{2}/\d{2}\b", t), spec_words(t)
         if any((not dates or any(d in a for d in dates)) and (not words or words & spec_words(a)) for a in said):
             continue
-        who = [p for p in patients if toks(p.get("name")) and len(toks(p.get("name")) & toks(t)) >= min(2, len(toks(p.get("name"))))]
-        room, name = (who[0].get("room", ""), who[0].get("name", "")) if len(who) == 1 else ("", "")
-        out.append(_alert(room, name, "Culture alert, run item", t, dates[0] if dates else "", today, "run item"))
+        out.append(_alert("", "", "Culture alert, run item", t, "", today, "run item"))
     return out
 
 

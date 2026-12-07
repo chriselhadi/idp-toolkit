@@ -93,4 +93,5 @@ Consistency notes for the lead (other sections that mention these items; no chan
 - §6.8: the WhatsApp Handout card ends with the toolkit's "!!" lines after the 4 to 6 WA lines; they do not count
   toward the 6 and are never typed into `WA`.
 - §9.3: the push counts possible missing cultures from `out/run_log.txt` (cultures route) now that they are not in
-  the email.
+  the email. (Superseded 07.12.2026: the push carries no culture count; culture alerts go to the Culture Digest
+  session through the Drive file IDP Culture Alerts.)

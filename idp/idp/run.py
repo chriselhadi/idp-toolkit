@@ -75,8 +75,9 @@ post (after the sends, out/feed/replies.json, out/review_replies.json and out/an
   out/post_ops/NN_<what>.json and out/post_ops/INDEX.txt: the Drive/Sheets writes in order, their target and how to
   verify each; the last Drive file is IDP Culture Alerts <date> (out/culture_alerts.txt verbatim, or the single line
   "no culture alerts"; over 40000 characters "(part n of N)" files cut at line boundaries; verified like the state
-  parts with drive_state.py verify on the saved raw download; Chris 07.12.2026). post stops (STAGE FAIL: culture
-  alerts) when out/culture_alerts.txt is older than out/missing_cultures.txt or the culture run items (build again). Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
+  parts with drive_state.py verify on the saved raw download; Chris 07.12.2026). post first rebuilds
+  out/culture_alerts.txt with build's function (render_wa.py --alerts-only) and files that; a difference from build's
+  file is a [note] run item; the culture machinery never stops post. Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
 """
 import argparse, datetime as dt, glob, json, os, re, shutil, subprocess, sys
 
@@ -621,9 +622,9 @@ def write_age_items(S, validate_out):
 
 
 def merge_run_items(S):
-    """post: out/run_items_prep.txt (chain check), out/run_items_build.txt (age check) and the agent's
-    out/run_items.txt, in that order, into out/run_items_all.txt for recon --items. False when there is none."""
-    items = [S.p("out", f) for f in ("run_items_prep.txt", "run_items_build.txt", "run_items.txt")
+    """post: out/run_items_prep.txt (chain check), out/run_items_build.txt (age check), the agent's
+    out/run_items.txt and post's own out/run_items_post.txt (culture alerts rebuilt), in that order, into out/run_items_all.txt for recon --items. False when there is none."""
+    items = [S.p("out", f) for f in ("run_items_prep.txt", "run_items_build.txt", "run_items.txt", "run_items_post.txt")
              if os.path.exists(S.p("out", f)) and (f == "run_items.txt" or S.has("out", f))]
     if not items:
         return False
@@ -829,9 +830,7 @@ def post(a, S):
     for f in ("missing_cultures.txt", "fixed.txt"):
         if not os.path.exists(S.p("out", f)):
             open(S.p("out", f), "w").close()
-    stale = culture_alerts_stale(S, D)   # 07.12.2026: never file an out/culture_alerts.txt older than its inputs
-    if stale:
-        S.fail("culture alerts", "out/culture_alerts.txt is stale (%s): run build again, then post" % stale)
+    regen_culture_alerts(S, D)   # 07.12.2026: the alerts file post files is rebuilt from today's inputs; never stops post
     argv = [T("recon.py"), "--date", D, "--out", S.p("out", "recon.txt")]
     for flag, path in (("--svc", "in/service_list.json"), ("--roster-yday", "in/roster_yday.txt"), ("--recaps", "in/recaps_yday.txt"),
                        ("--state", "out/state_new.json"), ("--census", "out/census.json"), ("--coverage", "out/feed/coverage.txt"),
@@ -883,26 +882,41 @@ def full_base_reasons(S, D):
     return r
 
 
-def culture_alerts_stale(S, D):
-    """None when out/culture_alerts.txt is what build wrote from today's inputs, else why: build's
-    out/cards_rendered.json of today must carry the sha of out/missing_cultures.txt, of the culture run items
-    (cards.culture_run_items) and of out/culture_alerts.txt as they are now."""
-    import hashlib
-    import cards
+def regen_culture_alerts(S, D):
+    """post (07.12.2026): rebuild out/culture_alerts.txt with build's own function (render_wa.py --alerts-only: from
+    out/missing_cultures.txt, the synthesis pendings and the culture run items), so post never files a stale file.
+    Only the alerts file is regenerated, never anything sent. A rebuilt file that differs from build's gives a [note]
+    run item (out/run_items_post.txt); no out/cards_rendered.json: rebuilt anyway, WARN. Never stops post: when the
+    rebuild cannot run, build's file stays and a WARN says so."""
+    rp = S.p("out", "run_items_post.txt")
+    if os.path.exists(rp):
+        os.remove(rp)
+    ap, tmp = S.p("out", "culture_alerts.txt"), S.p("out", "culture_alerts_post.txt")
+    need = [S.p("synth.py"), S.p("out", "census.json")]
+    if not all(os.path.exists(x) for x in need):
+        print("  culture alerts: WARN synth.py or out/census.json missing: out/culture_alerts.txt not rebuilt")
+        return
     cr = jload(S.p("out", "cards_rendered.json"), {}) or {}
-    if cr.get("date") != D or "alerts_sha" not in cr:
-        return "out/cards_rendered.json missing or not from today's build"
-    sha = lambda b: hashlib.sha1(b).hexdigest()
-    mp, ap = S.p("out", "missing_cultures.txt"), S.p("out", "culture_alerts.txt")
-    if sha(open(mp, "rb").read() if os.path.exists(mp) else b"") != cr.get("missing_sha"):
-        return "out/missing_cultures.txt changed after build"
-    if sha("\n".join(cards.culture_run_items(S.p("out"))).encode("utf-8")) != cr.get("items_sha"):
-        return "culture run items changed after build"
-    if not os.path.exists(ap):
-        return "out/culture_alerts.txt missing"
-    if sha(open(ap, "rb").read()) != cr["alerts_sha"]:
-        return "out/culture_alerts.txt changed after build"
-    return None
+    if cr.get("date") != D:
+        print("  culture alerts: WARN no out/cards_rendered.json of today's build: rebuilding out/culture_alerts.txt anyway")
+    st = S.p("out", "state_matched.json") if os.path.exists(S.p("out", "state_matched.json")) else "MISSING"
+    r = subprocess.run([sys.executable, T("render_wa.py"), S.p("synth.py"), S.p("out", "census.json"), st, D, S.p("out"),
+                        "--alerts-only", tmp], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.exists(tmp):
+        print("  culture alerts: WARN rebuild failed (%s): build's out/culture_alerts.txt kept"
+              % ((r.stdout + r.stderr).strip().splitlines() or ["no output"])[-1][:200])
+        return
+    new = open(tmp, encoding="utf-8").read()
+    old = open(ap, encoding="utf-8").read() if os.path.exists(ap) else None
+    os.replace(tmp, ap)
+    n = len(new.splitlines())
+    if old is None or old != new:
+        why = "build wrote none" if old is None else "build's had %d line(s)" % len(old.splitlines())
+        open(rp, "w", encoding="utf-8").write("[note] out/culture_alerts.txt rebuilt by post differs from build's (%d line(s) "
+                                              "now, %s): the rebuilt file is filed\n" % (n, why))
+        print("  culture alerts: rebuilt, differs from build's (%d line(s) now, %s): [note] run item" % (n, why))
+    else:
+        print("  culture alerts: rebuilt, same as build's (%d line(s))" % n)
 
 
 ALERTS_MAX_CHARS = 40000   # one Drive file each; a longer out/culture_alerts.txt is split at line boundaries

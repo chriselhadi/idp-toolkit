@@ -58,13 +58,15 @@ def skip_note(commit, what):
 
 
 CULTURE_CARD_LINE = re.compile(rb'^(?:<div style="color:#c00000">)?!! (?:Culture|Test) not')
-CULTURE_FILES = ("cards_rendered.json", "cards_unmatched.txt", "culture_alerts.txt")
+CULTURE_FILES = ("cards_rendered.json", "cards_unmatched.txt", "culture_alerts.txt")   # cards_unmatched.txt: written
+# before the change only (its lines are culture alerts since), culture_alerts.txt: after it only
 
 
 def without_culture_alerts(outputs):
     """{relpath: bytes} with the culture alerts change (07.12.2026) taken out, for a differential against a commit
     before it: the culture "!!" lines of the cards (Recap text and html, WhatsApp Handout) dropped, and the files that
-    change shape with it (cards_rendered.json, cards_unmatched.txt, culture_alerts.txt) left out."""
+    change with it left out: cards_rendered.json (changes shape), cards_unmatched.txt (no longer written) and
+    culture_alerts.txt (new)."""
     res = {}
     for k, v in outputs.items():
         if os.path.basename(k) in CULTURE_FILES:

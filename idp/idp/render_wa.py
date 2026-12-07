@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Render the WhatsApp handoff: bite-sized, fellow to fellow, ID content only.
 
-Usage: render_wa.py <synth.py> <census.json> <state_matched.json|MISSING> <today ISO> <outdir>
-Writes outdir/whatsapp.txt, outdir/wa_dropped.txt, outdir/wa_diff.txt.
+Usage: render_wa.py <synth.py> <census.json> <state_matched.json|MISSING> <today ISO> <outdir> [--alerts-only <file>]
+Writes outdir/whatsapp.txt, outdir/wa_dropped.txt, outdir/wa_diff.txt, outdir/cards_rendered.json and
+outdir/culture_alerts.txt (07.12.2026). --alerts-only (post): only the culture alerts, to <file>, nothing else.
 
 Compact format (set by Chris, 14.09.2026, "at least half the size"): the recap is the
 handout's short form. Per patient: room + name, ID one-liner, then ONE line per issue
@@ -20,7 +21,7 @@ Content rules (set by Chris, 08.09.2026):
   unchanged entry renders byte-identical to yesterday. wa_diff.txt lists every line
   that moved, so any change that is not backed by a source change is visible.
 """
-import sys, os, re, difflib, hashlib, datetime as dt
+import sys, os, re, difflib, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm
 from validate_synth import load_synth, ABX_RE, DX_RE, PEND_RE
@@ -272,27 +273,52 @@ def block_verbose(c, e, today, dropped):
     return L
 
 
-def main():
-    synth_p, census_p, state_p, today, out = sys.argv[1:6]
+def card_inputs(synth_p, census_p, state_p, today, out, id_dir=None):
+    """(census, prev, pooled, cs, alerts text): the ID-list census, yesterday's synth, today's pooled entries and
+    cards.card_set with the culture alerts (from out/missing_cultures.txt, the synth pendings and the culture run
+    items of out). id_dir: where the ID list is read (default out; it also gets idp9's idlist_order.txt)."""
     S = load_synth(synth_p).SYNTH
-    census = idp9.apply_id_list(jload(census_p), out, keep_offlist=True)  # OVERLAY_9 AD1
+    census = idp9.apply_id_list(jload(census_p), id_dir or out, keep_offlist=True)  # OVERLAY_9 AD1
     prev = {}
     if state_p.upper() != "MISSING" and os.path.exists(state_p):
         for pid, rec in (jload(state_p).get("patients") or {}).items():
             # A patient first seen today has only the placeholder keys, nothing to inherit.
             if (rec.get("synth") or {}).get("one_liner"):
                 prev[pid] = rec["synth"]
-
-    dropped, diffs, out_lines = [], [], []
     # 29.11.2026: the "!!" lines of every card, computed once; tools/wa_handout.py reuses out/cards_rendered.json.
     # 07.12.2026: the culture alerts go to out/culture_alerts.txt (every one, no cap), never on a card
     pooled = {c["pid"]: idp9.pooled_entry(S[c["pid"]], prev.get(c["pid"]), today) for c in census["patients"]}
     cs = cards.card_set(census["patients"], pooled.get, today, os.path.join(out, "missing_cultures.txt"),
                         cards.culture_run_items(out))
+    al = cs["alerts"]
+    return census, prev, pooled, cs, "\n".join(al) + ("\n" if al else "")
+
+
+def alerts_only(synth_p, census_p, state_p, today, out, dest):
+    """post (07.12.2026): the culture alerts alone, rebuilt from the same inputs as build, written to dest; no other
+    file is touched (the ID list is read from a copy, so idp9 writes its order file there)."""
+    import shutil, tempfile
+    tmp = tempfile.mkdtemp()
+    try:
+        src = os.path.join(out, idp9.ID_LIST_FILE)
+        if os.path.exists(src):
+            shutil.copy(src, os.path.join(tmp, idp9.ID_LIST_FILE))
+        _, _, _, cs, al_text = card_inputs(synth_p, census_p, state_p, today, out, id_dir=tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    open(dest, "w", encoding="utf-8").write(al_text)
+    print("CULTURE ALERTS OK: %d line(s) -> %s" % (len(cs["alerts"]), dest))
+
+
+def main():
+    if "--alerts-only" in sys.argv:
+        i = sys.argv.index("--alerts-only")
+        return alerts_only(*sys.argv[1:6], sys.argv[i + 1])
+    synth_p, census_p, state_p, today, out = sys.argv[1:6]
+    census, prev, pooled, cs, al_text = card_inputs(synth_p, census_p, state_p, today, out)
+    dropped, diffs, out_lines = [], [], []
     cs["date"] = today
     al = cs["alerts"]
-    al_text = "\n".join(al) + ("\n" if al else "")
-    cs["alerts_sha"] = hashlib.sha1(al_text.encode("utf-8")).hexdigest()   # post files the alerts only when unchanged
     jdump(cs, os.path.join(out, "cards_rendered.json"))
     open(os.path.join(out, "culture_alerts.txt"), "w", encoding="utf-8").write(al_text)
     stamp = "%s.%s.%s" % (today[8:10], today[5:7], today[:4])

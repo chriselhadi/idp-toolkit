@@ -44,18 +44,19 @@ The cards route is kept only for what reached a card: build's out/cards_rendered
 or of another day: every clinical item stays under NEEDS YOU, WARN); a clinical run item must find its drug or 3 words
 of its conflict on its patient's card. A conflict or not applied line missing from its card and a clinical run item
 whose named patients do not all carry a matching "!!" line stay under NEEDS YOU, so a typo never hides an item. A
-culture item never depends on the cards (a missing_cultures line written after build: WARN, out/culture_alerts.txt
-is out of date).
+culture item never depends on the cards (a missing_cultures line written after build: WARN; post rebuilds
+out/culture_alerts.txt before filing it).
 All four go to the run log (--run-log, default run_log.txt next to --out) and, with --keep-state, into the state.
 Run items (--items) carry an optional route tag in front: [membership] or [decision] (NEEDS YOU), [clinical],
 [culture], [gemini], [note] (or [tech]); the tag is dropped before keying. Whatever the tag, a state chain item, an
 item about Chris's answers or rules, and any line with a membership word (possibly gone, discharged, dc, transferred,
 died, deceased, re-entered, merge, same stay, remove, conflicting MRN, ...) stay under NEEDS YOU (a missing_cultures
-line with one too). Then the [culture] tag, or an untagged pure culture alert (pure_culture_alert: "not updated", "no
-record after N d", "possible missing culture", "culture(s) not on file", "test(s) not updated" anywhere in the line,
-no membership, chain, answer or clinical word), goes to the culture route (Chris 07.12.2026: never NEEDS YOU, the
-cards or the email); then any other tag ([clinical] keeps the card check), else run_item_route()'s rules; a line no
-rule recognises stays under NEEDS YOU.
+line with one too). Then the [culture] tag (with a clinical word: the cards route) goes to the culture route
+(Chris 07.12.2026: never NEEDS YOU, the cards or the email); any other tag keeps its route; an untagged pure culture
+alert (pure_culture_alert: "possible missing culture", "culture(s) not on file", or a culture, test or specimen word
+next to "not updated", "not on file" or "no record after N d"; no membership, chain, answer or clinical word; a bare
+"not updated" is none) goes to the culture route; else run_item_route()'s rules; a line no rule recognises stays
+under NEEDS YOU. A "(late dd/mm)" prefix is kept and the tag after it read.
 Hold counter (--keep-state): the state's top-level "recon" block keeps "runs" (run dates), "read" ({source: dates the
 source of that item kind was read}) and "held" ({hold id: {"dates", "key", "text", "src"}}). The hold id is specific
 to one item (hold_id(): the kind alone only for the one daily count of coverage, register gaps or queue; the log's
@@ -125,8 +126,15 @@ ROUTE_OF_KIND = {"conflict": "cards_clinical", "not_applied": "cards_clinical", 
 HOLD_BY_KIND = {"coverage", "register_gap", "queue_held", "glog_backup", "glog_frozen"}   # counts change daily
 TAGS = {"membership": "need", "decision": "need", "clinical": "cards_clinical", "culture": "culture",
         "gemini": "gemini", "note": "note", "tech": "note"}
-# a culture alert (Chris 07.12.2026), wherever the words stand in the line; shared with checks_R.py recon
-R_CULTURE = re.compile(r"not updated|no record after \d+ ?d|possible missing culture|cultures? not on file|tests? not updated", re.I)
+# a culture alert (Chris 07.12.2026): "possible missing culture", "culture(s) not on file", or a culture, test or
+# specimen word next to "not updated", "not on file" or "no record after N d" (a few words apart, either order). A
+# bare "not updated" (register, AMS sheet, service list, state, rules, the Daily Cultures file) is no culture alert.
+_SW = (r"(?:cultures?|cx|bcx|ucx|spx|sp|stool|swabs?|pcr|antigen|serology|rapid tests?|tests?|mrsa screens?|screens?|"
+       r"rectal|nasal|mdro|specimens?)")
+_AW = r"(?:not updated|not on file|no record after \d+ ?d)"
+R_CULTURE = re.compile(r"possible missing culture|\bcultures? not on file\b"
+                       r"|\b%s\b(?:\W+[\w']+){0,5}?\W+%s|%s(?:\W+[\w']+){0,7}?\W+%s\b" % (_SW, _AW, _AW, _SW), re.I)
+R_NOT_CULTURE = re.compile(r"\bdaily cultures?(?: file| archive| sheet)?\b|\bculture digest\b", re.I)   # sources, not cultures
 R_CHAIN = re.compile(r"(state chain|\bchain\b|sha mismatch|accept.chain|fallback to (the older )?base)", re.I)
 R_ANSWER = re.compile(r"(chris('s)? answers?|answered items?|\bk[0-9a-f]{8}\b|unparsed|learned rules?|\bundo\b|\bRULE:)", re.I)
 R_GEMINI = re.compile(r"^(gemini|verification|register (block|blocks|coverage)|register:)", re.I)
@@ -142,9 +150,10 @@ R_CLINICAL = re.compile(r"(conflict|\bvs\.?\b|not applied|refused|disagree|dispu
 
 
 def pure_culture_alert(t):
-    """A line that is a culture alert and nothing else: culture alert words (R_CULTURE) and no membership, chain,
-    answer or clinical words. The one predicate of recon's routing and of checks_R.py recon (07.12.2026)."""
-    return bool(R_CULTURE.search(t or "")) and not any(rx.search(t or "") for rx in (R_MEMBER, R_CHAIN, R_ANSWER, R_CLINICAL))
+    """A line that is a culture alert and nothing else: culture alert words (R_CULTURE, the source names Daily
+    Cultures and Culture Digest left out) and no membership, chain, answer or clinical words (07.12.2026)."""
+    t = R_NOT_CULTURE.sub(" ", t or "")
+    return bool(R_CULTURE.search(t)) and not any(rx.search(t) for rx in (R_MEMBER, R_CHAIN, R_ANSWER, R_CLINICAL))
 
 
 ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout)"),
@@ -154,27 +163,37 @@ ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" li
                 ("note", "RUN NOTES (technical, no decision needed)")]
 
 
+LATE = re.compile(r"^\(late[^)]*\)\s*", re.I)   # "(late dd/mm) [tag] ...": a late item keeps its tag
+TAG = re.compile(r"^\[\s*(\w+)\s*\]\s*")
+
+
 def run_item_route(t):
-    """(route, text) of one run item line. First, whatever the tag: a state chain item (a lost patch can lose
-    membership changes), an item about Chris's answers or rules, or any membership word stays under NEEDS YOU. Then
-    the [culture] tag, or an untagged line that is a pure culture alert (pure_culture_alert), goes to the culture
-    route (Chris 07.12.2026: the run log only). Then any other leading [tag] gives the route ([clinical] keeps the
-    card check, even with culture words in it); else the first rule that matches, in this order: Gemini, clinical
-    (also when technical words are there too: the card check decides), technical, orphan (technical); else NEEDS
-    YOU. The cards route is only kept when the item is on a card (recon main)."""
-    m = re.match(r"^\[(\w+)\]\s*", t)
+    """(route, text) of one run item line (a "(late dd/mm)" prefix is kept in the text and the tag after it read).
+    First, whatever the tag: a state chain item (a lost patch can lose membership changes), an item about Chris's
+    answers or rules, or any membership word stays under NEEDS YOU. Then [culture]: a pure culture alert goes to the
+    culture route (Chris 07.12.2026: the run log only), one with a clinical word to the cards route, else the culture
+    route. Then any other leading [tag] gives the route; an untagged pure culture alert goes to the culture route;
+    else the first rule that matches, in this order: Gemini, clinical (also when technical words are there too: the
+    card check decides), technical, orphan (technical); else NEEDS YOU. The cards route is only kept when the item is
+    on a card (recon main)."""
+    lm = LATE.match(t)
+    late, rest = (t[:lm.end()], t[lm.end():]) if lm else ("", t)
+    m = TAG.match(rest)
     tag = m.group(1).lower() if m and m.group(1).lower() in TAGS else None
     if tag:
-        t = t[m.end():].strip()
-    if R_CHAIN.search(t) or R_ANSWER.search(t) or R_MEMBER.search(t):
+        rest = rest[m.end():].strip()
+    t = late + rest
+    if R_CHAIN.search(rest) or R_ANSWER.search(rest) or R_MEMBER.search(rest):
         return "need", t
-    if tag == "culture" or (tag is None and pure_culture_alert(t)):
-        return "culture", t
+    if tag == "culture":
+        return ("cards_clinical" if R_CLINICAL.search(rest) and not pure_culture_alert(rest) else "culture"), t
     if tag:
         return TAGS[tag], t
+    if pure_culture_alert(rest):
+        return "culture", t
     for rx, route in ((R_GEMINI, "gemini"), (R_CLINICAL, "cards_clinical"),
                       (R_TECH, "note"), (R_ORPHAN, "note")):
-        if rx.search(t):
+        if rx.search(rest):
             return route, t
     return "need", t
 
@@ -483,8 +502,8 @@ def main():
     if cr and a.missing and os.path.exists(a.missing):
         import hashlib
         if hashlib.sha1(open(a.missing, "rb").read()).hexdigest() != cr.get("missing_sha"):
-            late.append("out/missing_cultures.txt changed after build: out/culture_alerts.txt is out of date (run "
-                        "build again before post files it)")
+            late.append("out/missing_cultures.txt changed after build: post rebuilds out/culture_alerts.txt from it "
+                        "before filing")
             print("WARN " + late[-1])
 
     def on_card(t):
