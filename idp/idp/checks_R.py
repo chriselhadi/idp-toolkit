@@ -2,7 +2,7 @@
 """Checks R (Chris, 07.10.2026). Run before ANY send or Drive write; every FAIL blocks it.
   checks_R.py text <file> [...]        no doses, no em/en dashes (handout.html, recap_email.txt, delta2.*, id_list_email.txt)
   checks_R.py idlist <id_list_email.txt>  ID list line format
-  checks_R.py recon <recon.txt>        the text checks, and no culture alert under NEEDS YOU or SETTLED BY THE RUN of the
+  checks_R.py recon <recon.txt>        the text checks, and no pure culture alert under NEEDS YOU or SETTLED BY THE RUN of the
                                        ID Reconciliation (Chris 07.12.2026: culture alerts go to the run log and
                                        out/culture_alerts.txt only)
   checks_R.py ams <AMS_rows_*.xlsx>    AMS rows layout of every changed (green) cell, on every rows sheet
@@ -86,16 +86,21 @@ def ams_sheet(ws):
                 fails.append("AMS U%d: indication is a diagnosis sentence, no trailing (dd/mm): %r" % (r, v))
             if L == "C" and (re.search(r"\b(Mero|Vanco|Fluco|Cefaz|Fosfo|Erta|Piptazo|Pip|desat|w/|o/n)\b", v) or len(v) < 25):
                 fails.append("AMS C%d: plan must be a full-word ID plan like the existing rows: %r" % (r, v[:70]))
-CULTURE_ITEM = re.compile(r"possible missing culture|no record after \d+ ?d|cultures? not (on file|updated)|tests? not updated", re.I)
 def recon(p):
-    """NEEDS YOU and SETTLED BY THE RUN carry no culture alert (a learned rule's text may name cultures)."""
+    """NEEDS YOU and SETTLED BY THE RUN carry no pure culture alert (recon.pure_culture_alert, the predicate recon
+    routes with: a membership, chain, answer or clinical item with culture words passes; a learned rule's text may
+    name cultures)."""
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from recon import pure_culture_alert
     text([p])
     sec = None
     for ln in open(p, encoding="utf-8").read().splitlines():
         if re.match(r"^[A-Z][A-Z ,]+( \(\d+\))?$", ln.strip()):
             sec = ln.strip()
             continue
-        if sec and sec.startswith(("NEEDS YOU", "SETTLED BY THE RUN")) and CULTURE_ITEM.search(ln):
+        if sec and sec.startswith(("NEEDS YOU", "SETTLED BY THE RUN")) and \
+                pure_culture_alert(re.sub(r"\s*\[k[0-9a-f]{8}\]\s*$", "", ln)):   # the item's own key is no answer item
             fails.append("%s: culture alert in the reconciliation email (run log only): %r" % (p, ln[:120]))
 mode = sys.argv[1]
 if mode == "text": text(sys.argv[2:])

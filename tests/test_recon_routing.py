@@ -149,6 +149,14 @@ ok("routing_checks_R_recon_no_culture", rc == 0 and "CHECKS R OK" in o, o)
 write("r_bad.txt", t.replace("NEEDS YOU (9)\n", "NEEDS YOU (10)\n10. Possible missing culture: 999 Zulu Nobody: BCx [k00000000]\n", 1))
 rc, o = run(os.path.join(I, "checks_R.py"), "recon", P("r_bad.txt"))
 ok("checks_R_recon_catches_culture", rc == 1 and "culture alert in the reconciliation email" in o, o)
+write("r_member.txt", t.replace("NEEDS YOU (9)\n", "NEEDS YOU (11)\n10. Run: Culture not on file for November Example, remove from list? [k00000001]\n"
+                                "11. Run: Culture not updated for Alpha Tester 101, plan disputed [k00000002]\n", 1))
+rc, o = run(os.path.join(I, "checks_R.py"), "recon", P("r_member.txt"))
+ok("checks_R_recon_passes_membership_and_clinical", rc == 0 and "CHECKS R OK" in o, o)
+ok("one_predicate", recon.pure_culture_alert("Test not updated, no record after 5 d: Alpha Tester 101 PCR (01/09)")
+   and recon.pure_culture_alert("Alpha Tester 101: BCx (01/09), no record after 5 d")
+   and not recon.pure_culture_alert("Alpha Tester 101: BCx no record after 5 d, discharged")
+   and not recon.pure_culture_alert("Culture not updated for Alpha Tester 101, plan disputed"))
 # without build's cards_rendered.json of the day (missing, or another day's) nothing goes to the cards
 for tag, mk in (("missing", lambda: os.remove(P("cards_rendered.json"))),
                 ("other_day", lambda: J("cards_rendered.json", dict(CS, date="2026-11-27")))):
@@ -186,8 +194,18 @@ ROUTES = [
     ("[culture] Juliet Example 301: Rectal screen (24/11), no record after 5 d", "culture"),
     ("No record after 5 d, pending kept: Kilo Example 302 UCx (20/11)", "culture"),
     ("Possible missing culture: Lima Example ICU4B BCx 20/11", "culture"),
-    ("Cultures not updated for Mike Example, discharged per the AMS export", "culture"),
-    ("[culture] Culture not on file for November Example, remove from list?", "culture"),
+    ("Test not updated, no record after 5 d: Alpha Tester 101 PCR (01/09)", "culture"),
+    ("Alpha Tester 101: BCx (01/09), no record after 5 d", "culture"),
+    # membership, chain and answer items first, whatever the tag (culture words or not)
+    ("Cultures not updated for Mike Example, discharged per the AMS export", "need"),
+    ("[culture] Culture not on file for November Example, remove from list?", "need"),
+    ("[culture] Alpha Tester 101: BCx (01/09), no record after 5 d; died; remove from the list", "need"),
+    ("[culture] Alpha Tester 101: UCx not updated, discharged, remove from list", "need"),
+    ("Alpha Tester 101: dc'd home, BCx (01/09) no record after 5 d", "need"),
+    ("Alpha Tester 101: transferred to another hospital, UCx not updated", "need"),
+    # a clinical item with culture words keeps its own route (the card check), tagged or not
+    ("[clinical] Culture not updated for Alpha Tester 101, plan disputed", "cards_clinical"),
+    ("Culture not updated for Alpha Tester 101, plan disputed", "cards_clinical"),
 ]
 got = [recon.run_item_route(x)[0] for x, _ in ROUTES]
 ok("routes_of_lines", got == [r for _, r in ROUTES], [(x, g) for (x, r), g in zip(ROUTES, got) if g != r])

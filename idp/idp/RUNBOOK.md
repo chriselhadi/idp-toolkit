@@ -129,17 +129,28 @@ culture alert, both kinds, no cap, to `out/culture_alerts.txt`, one line per ale
 (a line of out/missing_cultures.txt; source: where it was reported), `Culture not updated, no record after 5 d` and
 `Test not updated, no record after 5 d` (pendings open 5 days or more; source: synth pending); a missing_cultures
 line that matches no patient or is in neither form is listed too (`Culture not on file, on no card: <reason>`,
-`Culture not on file, line not read (neither form)`). The file holds patient names: it stays on Drive, never in chat
-or the repo; build runs checks_R text on it (no dose, no dash). recon routes every culture item (missing_cultures
-lines, `[culture]` run items, lines starting "no record after N d", "possible missing culture", "culture(s) not on
-file" or "not updated") to `out/run_log.txt` under CULTURE ALERTS only, whatever else the line says: never NEEDS YOU,
-never the cards, never the email (`checks_R recon` fails a culture item under NEEDS YOU or SETTLED BY THE RUN). post
-adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>` after the state parts: `NN_culture_alerts.json` holds one
-`{title, path, bytes}` entry for the IDP_State folder (create_file, text/plain, disableConversionToGoogleType true,
-textContent = the file verbatim; fileSize == bytes; download_file_content it to `in/readback/culture_alerts.txt` and
-`cmp` it with the path: no output). With no alert that day the path is `out/post_ops/culture_alerts_none.txt`, the
-single line `no culture alerts`. Pruning lives in the spec (no pruning helper in code): add `IDP Culture Alerts` to
-the 14 day list there.
+`Culture not on file, line not read (neither form)`; a "|" inside a field becomes "/", so a line always has 7
+fields), and so is a culture run item (out/run_items_prep.txt, run_items_build.txt, run_items.txt, written before
+build) that is a pure culture alert and names a culture no other line holds (`Culture alert, run item`, source
+`run item`). The file holds patient names: it stays on Drive, never in chat or the repo; build runs checks_R text on
+it (no dose, no dash). recon's routing: first, whatever the tag, a membership word (possibly gone, discharged, dc,
+transferred, died, deceased, remove, merge ...), a chain item or an answer item goes under NEEDS YOU; then the
+`[culture]` tag, or an untagged pure culture alert (`recon.pure_culture_alert`: "not updated", "no record after N d",
+"possible missing culture", "culture(s) not on file" or "test(s) not updated" anywhere in the line, and no
+membership, chain, answer or clinical word), goes to `out/run_log.txt` under CULTURE ALERTS only: never NEEDS YOU,
+the cards or the email; a `[clinical]` item with culture words keeps the card check. `checks_R recon` uses the same
+predicate: it fails a pure culture alert under NEEDS YOU or SETTLED BY THE RUN and passes a membership or clinical
+item with culture words. post stops with `STAGE FAIL: culture alerts: out/culture_alerts.txt is stale (...)` when
+out/missing_cultures.txt, the culture run items or out/culture_alerts.txt itself changed after build (shas in
+out/cards_rendered.json): run build again, then post. post adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>`
+after the state parts: `NN_culture_alerts.json` holds `{title, path, bytes}` entries for the IDP_State folder
+(create_file, text/plain, disableConversionToGoogleType true, textContent = the file verbatim; fileSize == bytes;
+download_file_content it, save the raw tool result as `in/readback/culture_alerts_<n>.json` like a state part and
+run `python3 $T/drive_state.py verify in/readback/culture_alerts_<n>.json <path>`: drive part MATCH). With no alert
+that day the path is `out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 40000
+characters the file goes as `IDP Culture Alerts <date> (part n of N)` files cut at line boundaries
+(`out/post_ops/culture_alerts_part<n>.txt`), a single file keeping the plain title. Pruning lives in the spec (no
+pruning helper in code): add `IDP Culture Alerts` to the 14 day list there.
 
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
 answered_rows, rule_rows, undo_ops, rule_promote, state_parts, culture_alerts (files with no op are left out). The ids
@@ -576,9 +587,10 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
   of date, run build again). A clinical run item must find its drug or 3 words of its conflict on each named
   patient's card. A head's first word is a room only with a digit or as a census room.
 - Run items may start with a route tag: `[membership]`, `[decision]`, `[clinical]`, `[culture]`, `[gemini]`,
-  `[note]`. A culture item goes to the culture route whatever else it says; otherwise membership words, chain items
-  and answer items stay under NEEDS YOU whatever the tag; untagged lines are classified by `recon.run_item_route()`
-  (clinical words beat technical ones: the card check decides); a line no rule recognises stays under NEEDS YOU.
+  `[note]`. Membership words, chain items and answer items stay under NEEDS YOU whatever the tag; then `[culture]`
+  or an untagged pure culture alert goes to the culture route; untagged lines are classified by
+  `recon.run_item_route()` (clinical words beat technical ones: the card check decides); a line no rule recognises
+  stays under NEEDS YOU.
 
 ## Chris answers the ID Reconciliation email (28.11.2026)
 - Every NEEDS YOU line ends with a stable key `[k<8 hex>]` (sha1 of scope | kind | text without dates and times);

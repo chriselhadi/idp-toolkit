@@ -20,7 +20,7 @@ Content rules (set by Chris, 08.09.2026):
   unchanged entry renders byte-identical to yesterday. wa_diff.txt lists every line
   that moved, so any change that is not backed by a source change is visible.
 """
-import sys, os, re, difflib, datetime as dt
+import sys, os, re, difflib, hashlib, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm
 from validate_synth import load_synth, ABX_RE, DX_RE, PEND_RE
@@ -287,9 +287,14 @@ def main():
     # 29.11.2026: the "!!" lines of every card, computed once; tools/wa_handout.py reuses out/cards_rendered.json.
     # 07.12.2026: the culture alerts go to out/culture_alerts.txt (every one, no cap), never on a card
     pooled = {c["pid"]: idp9.pooled_entry(S[c["pid"]], prev.get(c["pid"]), today) for c in census["patients"]}
-    cs = cards.card_set(census["patients"], pooled.get, today, os.path.join(out, "missing_cultures.txt"))
+    cs = cards.card_set(census["patients"], pooled.get, today, os.path.join(out, "missing_cultures.txt"),
+                        cards.culture_run_items(out))
     cs["date"] = today
+    al = cs["alerts"]
+    al_text = "\n".join(al) + ("\n" if al else "")
+    cs["alerts_sha"] = hashlib.sha1(al_text.encode("utf-8")).hexdigest()   # post files the alerts only when unchanged
     jdump(cs, os.path.join(out, "cards_rendered.json"))
+    open(os.path.join(out, "culture_alerts.txt"), "w", encoding="utf-8").write(al_text)
     stamp = "%s.%s.%s" % (today[8:10], today[5:7], today[:4])
     out_lines.append("ID handoff %s" % stamp)
     out_lines.append("")
@@ -327,8 +332,6 @@ def main():
         for o in off:
             out_lines.append("%s %s: %s" % (o["room"], o["name"], SO.get(o["pid"], "")))
         out_lines.append("")
-    al = cs["alerts"]
-    open(os.path.join(out, "culture_alerts.txt"), "w", encoding="utf-8").write("\n".join(al) + ("\n" if al else ""))
     un = len(cs["unmatched"]) + len(cs["unparsed"])
     if un:
         print("WARN %d line(s) of out/missing_cultures.txt match no patient (listed in out/culture_alerts.txt as on no card)" % un)

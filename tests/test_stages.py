@@ -193,7 +193,18 @@ CAO = J(os.path.join(S, "out", "post_ops", [n for n in names if n.endswith("_cul
 ok("post_culture_alerts_file", CAO == [{"title": "IDP Culture Alerts 2026-09-07", "path": "out/culture_alerts.txt",
                                         "bytes": os.path.getsize(os.path.join(S, "out", "culture_alerts.txt"))}]
    and re.search(r"\d\d \| \d\d_culture_alerts\.json \| IDP_State folder <id: spec section 2> \| 1 file\(s\) \| create_file .*"
-                 r"disableConversionToGoogleType true.*cmp in/readback/culture_alerts\.txt <path>", idx), (CAO, idx))
+                 r"disableConversionToGoogleType true.*save the raw tool result as in/readback/culture_alerts_<n>\.json.*"
+                 r"drive_state\.py verify in/readback/culture_alerts_<n>\.json <path>: drive part MATCH", idx), (CAO, idx))
+# the verify step on a synthetic raw download_file_content result (base64 content), like a state part
+import base64  # noqa: E402
+_raw = os.path.join(W, "ca_raw.json")
+J(_raw, {"id": "synthetic", "title": "IDP Culture Alerts 2026-09-07", "mimeType": "text/plain",
+         "content": base64.b64encode(open(os.path.join(S, "out", "culture_alerts.txt"), "rb").read()).decode()})
+rc, o = run(os.path.join(I, "drive_state.py"), "verify", _raw, os.path.join(S, "out", "culture_alerts.txt"))
+ok("post_culture_alerts_verify_raw_match", rc == 0 and "drive part MATCH" in o, o)
+J(_raw, {"content": base64.b64encode(b"ICU4B | someone else\n").decode()})
+rc, o = run(os.path.join(I, "drive_state.py"), "verify", _raw, os.path.join(S, "out", "culture_alerts.txt"))
+ok("post_culture_alerts_verify_raw_mismatch", rc == 1 and "drive part MISMATCH" in o, o)
 ok("post_ops_index", idx.startswith("POST OPS 2026-09-07") and "NN | file | target | calls | verify" in idx and "feedcheck" in idx
    and "drive part MATCH" in idx and "IDP Feed <id: spec section 2>" in idx, idx)
 ok("post_ops_keep_per_op_files", os.path.exists(os.path.join(S, "out", "feed", "ops.json")))
@@ -208,15 +219,60 @@ bad = J(os.path.join(W, "rb.json")); bad["values"][1][2] = "changed"; J(os.path.
 rc, o = run(RUN, "chkw", f1, 1, os.path.join(W, "rb_bad.json"))
 ok("chkw_mismatch", rc == 1 and "CHKW MISMATCH" in o and "row 2 col 3" in o, o)
 
-# no culture alert today: the Drive file holds the single line "no culture alerts"
+# freshness: post never files an out/culture_alerts.txt older than its inputs (07.12.2026)
+_mc = os.path.join(S, "out", "missing_cultures.txt")
+_mc_keep = open(_mc, encoding="utf-8").read()
+open(_mc, "a", encoding="utf-8").write("ICU4B Bravo Tester Two | UCx | 06/09 | the ICU Handoff\n")
+rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+ok("post_stale_alerts_missing_changed", rc == 1 and "STAGE FAIL: culture alerts: out/culture_alerts.txt is stale "
+   "(out/missing_cultures.txt changed after build): run build again, then post" in o, o[-600:])
+open(_mc, "w", encoding="utf-8").write(_mc_keep)
+_ri = os.path.join(S, "out", "run_items.txt")
+_ri_keep = open(_ri, encoding="utf-8").read()
+open(_ri, "a", encoding="utf-8").write("[culture] Bravo Tester Two ICU4B: Sputum cx (06/09), no record after 5 d\n")
+rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+ok("post_stale_alerts_run_item_added", rc == 1 and "(culture run items changed after build)" in o, o[-600:])
+open(_ri, "w", encoding="utf-8").write(_ri_keep)
 _ca_keep = open(os.path.join(S, "out", "culture_alerts.txt"), encoding="utf-8").read()
-open(os.path.join(S, "out", "culture_alerts.txt"), "w").close()
+open(os.path.join(S, "out", "culture_alerts.txt"), "a", encoding="utf-8").write("edited by hand\n")
+rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+ok("post_stale_alerts_hand_edit", rc == 1 and "(out/culture_alerts.txt changed after build)" in o, o[-600:])
+_cr = os.path.join(S, "out", "cards_rendered.json")
+_cr_keep = open(_cr, encoding="utf-8").read()
+
+
+def with_alerts(text):
+    """out/culture_alerts.txt as a build that wrote this text would leave it (its sha in cards_rendered.json)."""
+    open(os.path.join(S, "out", "culture_alerts.txt"), "w", encoding="utf-8").write(text)
+    cr = json.loads(_cr_keep)
+    cr["alerts_sha"] = hashlib.sha1(text.encode("utf-8")).hexdigest()
+    J(_cr, cr)
+
+
+# no culture alert today: the Drive file holds the single line "no culture alerts"
+with_alerts("")
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
 names2 = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
 CAO2 = J(os.path.join(S, "out", "post_ops", [n for n in names2 if n.endswith("_culture_alerts.json")][0]))
-ok("post_culture_alerts_none", rc == 0 and CAO2[0]["path"] == "out/post_ops/culture_alerts_none.txt" and CAO2[0]["bytes"] == 18
+ok("post_culture_alerts_none", rc == 0 and CAO2 == [{"title": "IDP Culture Alerts 2026-09-07", "path": "out/post_ops/culture_alerts_none.txt",
+                                                    "bytes": 18}]
    and open(os.path.join(S, "out", "post_ops", "culture_alerts_none.txt")).read() == "no culture alerts\n", (o[-500:], CAO2))
+# over 40000 characters: "(part n of N)" files cut at line boundaries; the parts put together are the file
+big = "".join("ICU4B | Bravo Tester Two | Culture not updated, no record after 5 d | BCx set %04d | collected 01/09 | d6 | synth pending\n" % i
+              for i in range(700))
+with_alerts(big)
+rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+names3 = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
+CAO3 = J(os.path.join(S, "out", "post_ops", [n for n in names3 if n.endswith("_culture_alerts.json")][0]))
+got = [open(os.path.join(S, e["path"]), encoding="utf-8").read() for e in CAO3]
+ok("post_culture_alerts_split", rc == 0 and len(big) > 80000 and len(CAO3) == 3
+   and [e["title"] for e in CAO3] == ["IDP Culture Alerts 2026-09-07 (part %d of 3)" % i for i in (1, 2, 3)]
+   and "".join(got) == big and all(len(g) <= 40000 and g.endswith("\n") for g in got)
+   and all(e["bytes"] == os.path.getsize(os.path.join(S, e["path"])) for e in CAO3), (o[-500:], CAO3))
+open(_cr, "w", encoding="utf-8").write(_cr_keep)
 open(os.path.join(S, "out", "culture_alerts.txt"), "w", encoding="utf-8").write(_ca_keep)
+rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
+ok("post_again_ok", rc == 0, o[-500:])
 
 # ======================================================================= B. membership
 M = os.path.join(W, "member")

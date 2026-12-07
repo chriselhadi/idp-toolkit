@@ -46,13 +46,15 @@ MISSING = ("ICU4B Bravo Tester Two | BCx 1 set | 05/09 | the ICU Handoff | repor
            "ICU4B Bravo Tester Two | UCx | 04/09 | the ICU Handoff\n"
            "ICU4B Bravo Tester Two | Sputum cx | 03/09 | the update email\n"
            "ICU4B Bravo Tester Two | Wound swab | 01/09 | the Floors Handoff\n"
-           "999 Zulu Nobody: BCx collected 01/09, reported in the ER note\n")
+           "999 Zulu Nobody: BCx collected 01/09, reported in the ER note\n"
+           "425 Charlie Tester Three | Blood cx | 04/09\n")   # pipes but too few fields: "line not read", pipe-free
 ITEMS = "\n".join([
     "possibly gone: P0010 Juliet Example, not on the AS list since 06/09",
     "[clinical] Alpha Tester One 708B: Mero start disputed, ward doc 03/09 vs AMS sheet 02/09",
     "[culture] Bravo Tester Two ICU4B: BCx 1 set (05/09), no record after 5 d",
     "No record after 5 d, pending kept: Mike Tester Eleven 311 Wound swab (02/09)",
     "[culture] Culture not on file for Charlie Tester Three 425, discharged per the AMS export?",
+    "[culture] Charlie Tester Three 425: Pleural fluid cx (03/09), no record after 5 d",
     "The container restarted this morning and delayed the run.",
     "Something nobody wrote a rule for",
 ]) + "\n"
@@ -69,6 +71,7 @@ def toolkit_run(tk_idp, name):
         if os.path.exists(os.path.join(o, f)):
             os.remove(os.path.join(o, f))
     open(os.path.join(o, "missing_cultures.txt"), "w", encoding="utf-8").write(MISSING)
+    open(os.path.join(o, "run_items.txt"), "w", encoding="utf-8").write(ITEMS)   # before build, as the spec says
     tools = os.path.join(os.path.dirname(os.path.dirname(tk_idp)), "tools")
     r1 = run(os.path.join(tk_idp, "render_wa.py"), os.path.join(d, "synth.py"), os.path.join(o, "census.json"),
              os.path.join(o, "state_matched.json"), "2026-09-07", o)
@@ -100,6 +103,10 @@ ok("a1_alerts_all_no_cap", len(nof) == 4 and all(x.startswith("ICU4B | Bravo Tes
    and any("Culture not updated, no record after 5 d | Wound swab | collected 02/09 | d5" in x for x in CA)
    and any(x.startswith("999 | Zulu Nobody | Culture not on file, on no card") for x in CA)
    and not any("more (run log)" in x for x in CA) and all(len(x.split(" | ")) == 7 for x in CA), CA)
+ok("a1_pipe_line_not_read_pipe_free", "? | ? | Culture not on file, line not read (neither form) | 425 Charlie Tester Three / Blood cx / 04/09 | "
+   "collected ? | d? | out/missing_cultures.txt" in CA, CA)
+ok("a1_run_item_alert_only_when_new", "425 | Charlie Tester Three | Culture alert, run item | Charlie Tester Three 425: Pleural fluid cx (03/09), "
+   "no record after 5 d | collected 03/09 | d4 | run item" in CA and sum("run item" in x for x in CA) == 1, CA)
 ok("a1_alerts_dose_free", run(os.path.join(I, "checks_R.py"), "text", os.path.join(B, "out", "culture_alerts.txt"))[0] == 0)
 
 # ======================================================================= A2 recon
@@ -107,9 +114,13 @@ rc, o = rs[3]
 J = json.load(open(os.path.join(B, "out", "recon_t.json")))
 lg = read(B, "run_log_t.txt")
 cl = lg.split("CULTURE ALERTS", 1)[1].split("HELD WITH GEMINI", 1)[0]
-ok("a2_recon_culture_run_log_only", rc == 0 and not any(re.search(r"culture|no record after", x["text"], re.I) for x in J["need"])
-   and len([x for x in J["routed"] if x["route"] == "culture"]) == 8 and ") (8)" in cl
-   and "discharged per the AMS export" in cl and "999 Zulu Nobody" in cl, (o, J, lg))
+sys.path.insert(0, I)
+import recon  # noqa: E402
+ok("a2_recon_culture_run_log_only", rc == 0 and not any(recon.pure_culture_alert(x["text"]) for x in J["need"])
+   and len([x for x in J["routed"] if x["route"] == "culture"]) == 9 and ") (9)" in cl
+   and "999 Zulu Nobody" in cl and "Pleural fluid cx" in cl, (o, J, lg))
+ok("a2_culture_item_with_membership_word_needs_you", any("discharged per the AMS export" in x["text"] for x in J["need"])
+   and "discharged per the AMS export" not in cl, J["need"])
 ok("a2_membership_still_needs_you", any("possibly gone: P0010" in x["text"] for x in J["need"])
    and any("Something nobody wrote a rule for" in x["text"] for x in J["need"]), J["need"])
 rc, o = run(os.path.join(I, "checks_R.py"), "recon", os.path.join(B, "out", "recon_t.txt"))
@@ -119,8 +130,8 @@ rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", os.pat
             "--missing", os.path.join(B, "out", "missing_cultures.txt"), "--items", os.path.join(B, "out", "items.txt"),
             "--run-log", os.path.join(B, "out", "run_log_n.txt"))
 Jn = json.load(open(os.path.join(B, "out", "recon_n.json")))
-ok("a2_no_cards_file_still_run_log", not any(re.search(r"culture|no record after", x["text"], re.I) for x in Jn["need"])
-   and len([x for x in Jn["routed"] if x["route"] == "culture"]) == 8, Jn)
+ok("a2_no_cards_file_still_run_log", not any(recon.pure_culture_alert(x["text"]) for x in Jn["need"])
+   and len([x for x in Jn["routed"] if x["route"] == "culture"]) == 9, Jn)
 
 # ======================================================================= D1 against the code before the change (pinned)
 ref = pinned_tree.BEFORE_CULTURE_ALERTS
@@ -151,7 +162,8 @@ if MAIN:
     removed = sum(1 for l in read(M, "whatsapp.txt").split("\n") if CULT.match(l))
     ok("d1_main_had_culture_lines", removed >= 2, removed)
     Jm = json.load(open(os.path.join(M, "out", "recon_t.json")))
-    iscult = lambda x: re.search(r"^(Possible missing culture|Run: (No record after|Culture not on file|Bravo Tester Two ICU4B: BCx))", x["text"])
+    iscult = lambda x: recon.pure_culture_alert(x["text"]) or (x["text"].startswith("Possible missing culture")
+                                                               and not recon.R_MEMBER.search(x["text"]))
     ok("d1_needs_you_minus_culture", [(x["key"], x["text"]) for x in Jm["need"] if not iscult(x)]
        == [(x["key"], x["text"]) for x in J["need"]], (Jm["need"], J["need"]))
     ok("d1_other_routes_same", [x for x in Jm["routed"] if x["route"] != "cards_culture"]

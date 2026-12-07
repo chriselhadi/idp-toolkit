@@ -74,7 +74,9 @@ post (after the sends, out/feed/replies.json, out/review_replies.json and out/an
   (no culture alert in the email), drive_state patch or full base; then
   out/post_ops/NN_<what>.json and out/post_ops/INDEX.txt: the Drive/Sheets writes in order, their target and how to
   verify each; the last Drive file is IDP Culture Alerts <date> (out/culture_alerts.txt verbatim, or the single line
-  "no culture alerts"; Chris 07.12.2026). Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
+  "no culture alerts"; over 40000 characters "(part n of N)" files cut at line boundaries; verified like the state
+  parts with drive_state.py verify on the saved raw download; Chris 07.12.2026). post stops (STAGE FAIL: culture
+  alerts) when out/culture_alerts.txt is older than out/missing_cultures.txt or the culture run items (build again). Targets: in/targets.json {"feed": id, "register": id, "state_folder": id} (kept out of the repo).
 """
 import argparse, datetime as dt, glob, json, os, re, shutil, subprocess, sys
 
@@ -827,6 +829,9 @@ def post(a, S):
     for f in ("missing_cultures.txt", "fixed.txt"):
         if not os.path.exists(S.p("out", f)):
             open(S.p("out", f), "w").close()
+    stale = culture_alerts_stale(S, D)   # 07.12.2026: never file an out/culture_alerts.txt older than its inputs
+    if stale:
+        S.fail("culture alerts", "out/culture_alerts.txt is stale (%s): run build again, then post" % stale)
     argv = [T("recon.py"), "--date", D, "--out", S.p("out", "recon.txt")]
     for flag, path in (("--svc", "in/service_list.json"), ("--roster-yday", "in/roster_yday.txt"), ("--recaps", "in/recaps_yday.txt"),
                        ("--state", "out/state_new.json"), ("--census", "out/census.json"), ("--coverage", "out/feed/coverage.txt"),
@@ -876,6 +881,42 @@ def full_base_reasons(S, D):
     if info["base"] == D:
         r.append("the chain's base is dated today (%s)" % D)
     return r
+
+
+def culture_alerts_stale(S, D):
+    """None when out/culture_alerts.txt is what build wrote from today's inputs, else why: build's
+    out/cards_rendered.json of today must carry the sha of out/missing_cultures.txt, of the culture run items
+    (cards.culture_run_items) and of out/culture_alerts.txt as they are now."""
+    import hashlib
+    import cards
+    cr = jload(S.p("out", "cards_rendered.json"), {}) or {}
+    if cr.get("date") != D or "alerts_sha" not in cr:
+        return "out/cards_rendered.json missing or not from today's build"
+    sha = lambda b: hashlib.sha1(b).hexdigest()
+    mp, ap = S.p("out", "missing_cultures.txt"), S.p("out", "culture_alerts.txt")
+    if sha(open(mp, "rb").read() if os.path.exists(mp) else b"") != cr.get("missing_sha"):
+        return "out/missing_cultures.txt changed after build"
+    if sha("\n".join(cards.culture_run_items(S.p("out"))).encode("utf-8")) != cr.get("items_sha"):
+        return "culture run items changed after build"
+    if not os.path.exists(ap):
+        return "out/culture_alerts.txt missing"
+    if sha(open(ap, "rb").read()) != cr["alerts_sha"]:
+        return "out/culture_alerts.txt changed after build"
+    return None
+
+
+ALERTS_MAX_CHARS = 40000   # one Drive file each; a longer out/culture_alerts.txt is split at line boundaries
+
+
+def alert_parts(text, limit=ALERTS_MAX_CHARS):
+    """The alert text in parts of at most `limit` characters, cut only between lines (a single longer line is a
+    part of its own)."""
+    parts, cur = [], ""
+    for ln in text.splitlines(True):
+        if cur and len(cur) + len(ln) > limit:
+            parts.append(cur); cur = ""
+        cur += ln
+    return parts + ([cur] if cur else [])
 
 
 def write_post_ops(a, S):
@@ -937,17 +978,31 @@ def write_post_ops(a, S):
         "true, textContent = the file verbatim); returned fileSize must equal bytes; download_file_content it and run "
         "drive_state.py verify <saved> <path>: drive part MATCH", kind="drive")
     # culture alerts (Chris 07.12.2026): out/culture_alerts.txt of build, verbatim, to the IDP_State folder, where the
-    # Culture Digest session reads it; an empty file (no alert today) is filed as the single line "no culture alerts"
+    # Culture Digest session reads it; an empty file (no alert today) is filed as the single line "no culture alerts";
+    # over ALERTS_MAX_CHARS it goes as "(part n of N)" files cut at line boundaries
     if os.path.exists(S.p("out", "culture_alerts.txt")):
         src = S.p("out", "culture_alerts.txt")
-        if not open(src, encoding="utf-8").read().strip():
+        text = open(src, encoding="utf-8").read()
+        if not text.strip():
             src = os.path.join(d, "culture_alerts_none.txt")
             open(src, "w", encoding="utf-8").write("no culture alerts\n")
-        add("culture_alerts", "state", [{"title": "IDP Culture Alerts %s" % D, "path": os.path.relpath(src, S.work),
-                                         "bytes": os.path.getsize(src)}],
-            "create_file (title, parentId = target, text/plain, disableConversionToGoogleType true, textContent = the "
-            "file verbatim); returned fileSize must equal bytes; download_file_content it, save it as "
-            "in/readback/culture_alerts.txt and cmp in/readback/culture_alerts.txt <path>: no output (identical)", kind="drive")
+            parts = [(src, "IDP Culture Alerts %s" % D)]
+        else:
+            chunks = alert_parts(text)
+            if len(chunks) == 1:
+                parts = [(src, "IDP Culture Alerts %s" % D)]
+            else:
+                parts = []
+                for i, c in enumerate(chunks, 1):
+                    pp = os.path.join(d, "culture_alerts_part%d.txt" % i)
+                    open(pp, "w", encoding="utf-8").write(c)
+                    parts.append((pp, "IDP Culture Alerts %s (part %d of %d)" % (D, i, len(chunks))))
+        add("culture_alerts", "state", [{"title": t, "path": os.path.relpath(pp, S.work), "bytes": os.path.getsize(pp)}
+                                        for pp, t in parts],
+            "create_file per entry (title, parentId = target, text/plain, disableConversionToGoogleType true, "
+            "textContent = the file verbatim); returned fileSize must equal bytes; download_file_content it, save the "
+            "raw tool result as in/readback/culture_alerts_<n>.json (as for the state parts) and run drive_state.py "
+            "verify in/readback/culture_alerts_<n>.json <path>: drive part MATCH", kind="drive")
     else:
         print("  post ops: WARN no out/culture_alerts.txt (build not run?): IDP Culture Alerts %s not written" % D)
     L = ["POST OPS %s: perform in this order, after every send. Sheets ops: one update_values call per op, range and values "

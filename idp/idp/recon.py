@@ -48,12 +48,14 @@ culture item never depends on the cards (a missing_cultures line written after b
 is out of date).
 All four go to the run log (--run-log, default run_log.txt next to --out) and, with --keep-state, into the state.
 Run items (--items) carry an optional route tag in front: [membership] or [decision] (NEEDS YOU), [clinical],
-[culture], [gemini], [note] (or [tech]); the tag is dropped before keying. A culture item (the [culture] tag, or a line
-starting "no record after N d", "possible missing culture", "culture(s) not on file" or "not updated") goes to the
-culture route whatever else it says (Chris 07.12.2026: never NEEDS YOU). Otherwise, whatever the tag, a state chain
-item, an item about Chris's answers or rules, and any line with a membership word (possibly gone, discharged, died,
-re-entered, merge, same stay, remove, conflicting MRN, ...) stay under NEEDS YOU; then the tag, else
-run_item_route()'s rules; a line no rule recognises stays under NEEDS YOU.
+[culture], [gemini], [note] (or [tech]); the tag is dropped before keying. Whatever the tag, a state chain item, an
+item about Chris's answers or rules, and any line with a membership word (possibly gone, discharged, dc, transferred,
+died, deceased, re-entered, merge, same stay, remove, conflicting MRN, ...) stay under NEEDS YOU (a missing_cultures
+line with one too). Then the [culture] tag, or an untagged pure culture alert (pure_culture_alert: "not updated", "no
+record after N d", "possible missing culture", "culture(s) not on file", "test(s) not updated" anywhere in the line,
+no membership, chain, answer or clinical word), goes to the culture route (Chris 07.12.2026: never NEEDS YOU, the
+cards or the email); then any other tag ([clinical] keeps the card check), else run_item_route()'s rules; a line no
+rule recognises stays under NEEDS YOU.
 Hold counter (--keep-state): the state's top-level "recon" block keeps "runs" (run dates), "read" ({source: dates the
 source of that item kind was read}) and "held" ({hold id: {"dates", "key", "text", "src"}}). The hold id is specific
 to one item (hold_id(): the kind alone only for the one daily count of coverage, register gaps or queue; the log's
@@ -123,19 +125,28 @@ ROUTE_OF_KIND = {"conflict": "cards_clinical", "not_applied": "cards_clinical", 
 HOLD_BY_KIND = {"coverage", "register_gap", "queue_held", "glog_backup", "glog_frozen"}   # counts change daily
 TAGS = {"membership": "need", "decision": "need", "clinical": "cards_clinical", "culture": "culture",
         "gemini": "gemini", "note": "note", "tech": "note"}
-R_CULTURE = re.compile(r"^(no record after \d+ ?d|possible missing culture|cultures? not (on file|updated))", re.I)
+# a culture alert (Chris 07.12.2026), wherever the words stand in the line; shared with checks_R.py recon
+R_CULTURE = re.compile(r"not updated|no record after \d+ ?d|possible missing culture|cultures? not on file|tests? not updated", re.I)
 R_CHAIN = re.compile(r"(state chain|\bchain\b|sha mismatch|accept.chain|fallback to (the older )?base)", re.I)
 R_ANSWER = re.compile(r"(chris('s)? answers?|answered items?|\bk[0-9a-f]{8}\b|unparsed|learned rules?|\bundo\b|\bRULE:)", re.I)
 R_GEMINI = re.compile(r"^(gemini|verification|register (block|blocks|coverage)|register:)", re.I)
 R_TECH = re.compile(r"\b(toolkit|tool|container|restarted|build note|export|truncated|markdown|read by hand|matcher|"
                     r"display|headers?|falls under the group|coverage gate|state chain|sendcheck|stage log|off.schedule|"
                     r"found by surname|ward.doc row|no current \w+ row)\b", re.I)
-R_MEMBER = re.compile(r"(possibly gone|discharged|passed away|deceased|\bdied\b|re.?entered|re.?entry|\bmerge\b|same stay|"
+R_MEMBER = re.compile(r"(possibly gone|discharged|\bdc(?:'?e?d)?\b|transferred|passed away|deceased|\bdied\b|re.?entered|re.?entry|\bmerge\b|same stay|"
                       r"new by standing|off the census|off.list|left the AS list|no ID consult|still listed|room unresolved|"
                       r"\bfollowed\b|\bremove\b|(conflicting|different|two|wrong|duplicate) MRNs?|MRNs? (differ|conflict|mismatch)|"
                       r"duplicate (pid|patient|record|admission)|same (person|patient)|still on (the )?(ID )?list)", re.I)
 R_ORPHAN = re.compile(r"\borphan\b", re.I)
 R_CLINICAL = re.compile(r"(conflict|\bvs\.?\b|not applied|refused|disagree|dispute|to verify|we don't agree)", re.I)
+
+
+def pure_culture_alert(t):
+    """A line that is a culture alert and nothing else: culture alert words (R_CULTURE) and no membership, chain,
+    answer or clinical words. The one predicate of recon's routing and of checks_R.py recon (07.12.2026)."""
+    return bool(R_CULTURE.search(t or "")) and not any(rx.search(t or "") for rx in (R_MEMBER, R_CHAIN, R_ANSWER, R_CLINICAL))
+
+
 ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout)"),
                 ("culture", "CULTURE ALERTS (Chris 07.12.2026: never in the email or on the cards; every alert is in "
                              "out/culture_alerts.txt, filed to Drive for the Culture Digest session)"),
@@ -144,20 +155,21 @@ ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" li
 
 
 def run_item_route(t):
-    """(route, text) of one run item line. First a culture item (the [culture] tag or R_CULTURE) goes to the culture
-    route whatever else it says (Chris 07.12.2026: culture alerts never reach NEEDS YOU). Then, whatever the tag: a
-    state chain item (a lost patch can lose membership changes), an item about Chris's answers or rules, or any
-    membership word stays under NEEDS YOU. Then a leading [tag] gives the route; else the first rule that matches, in
-    this order: Gemini, clinical (also when technical words are there too: the card check decides), technical, orphan
-    (technical); else NEEDS YOU. The cards route is only kept when the item is on a card (recon main)."""
+    """(route, text) of one run item line. First, whatever the tag: a state chain item (a lost patch can lose
+    membership changes), an item about Chris's answers or rules, or any membership word stays under NEEDS YOU. Then
+    the [culture] tag, or an untagged line that is a pure culture alert (pure_culture_alert), goes to the culture
+    route (Chris 07.12.2026: the run log only). Then any other leading [tag] gives the route ([clinical] keeps the
+    card check, even with culture words in it); else the first rule that matches, in this order: Gemini, clinical
+    (also when technical words are there too: the card check decides), technical, orphan (technical); else NEEDS
+    YOU. The cards route is only kept when the item is on a card (recon main)."""
     m = re.match(r"^\[(\w+)\]\s*", t)
     tag = m.group(1).lower() if m and m.group(1).lower() in TAGS else None
     if tag:
         t = t[m.end():].strip()
-    if tag == "culture" or R_CULTURE.search(t):
-        return "culture", t
     if R_CHAIN.search(t) or R_ANSWER.search(t) or R_MEMBER.search(t):
         return "need", t
+    if tag == "culture" or (tag is None and pure_culture_alert(t)):
+        return "culture", t
     if tag:
         return TAGS[tag], t
     for rx, route in ((R_GEMINI, "gemini"), (R_CLINICAL, "cards_clinical"),
@@ -507,7 +519,9 @@ def main():
     mc = load(a.missing)
     for l in (mc or "").splitlines():
         if l.strip():
-            add("missing_culture", "Cultures", "Possible missing culture: " + l.strip().lstrip("- "))   # run log only
+            t = "Possible missing culture: " + l.strip().lstrip("- ")
+            member = R_MEMBER.search(t) or R_CHAIN.search(t) or R_ANSWER.search(t)
+            add("missing_culture", "Cultures", t, route="need" if member else None)   # run log only, unless a decision
     for l in (load(a.fixed) or "").splitlines():
         if l.strip():
             fixed.append(l.strip().lstrip("- "))
