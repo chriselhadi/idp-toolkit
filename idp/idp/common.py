@@ -1,5 +1,6 @@
 """Shared helpers for the ID service pipeline (no patient data in this file)."""
 import re, json, unicodedata, datetime as dt
+from freq import as_order_tail_freq   # freq.py (same folder) imports only re
 
 WARD_ORDER = ["7th floor", "ICU#B", "4th floor", "ICU#D", "3rd floor", "2nd floor", "ER IN", "Paeds", "Other"]
 
@@ -52,9 +53,6 @@ def freq_short(desc):
         m = re.search(pat, u)
         if m:
             return short if short else "q%sh" % m.group(1)
-    import os, sys
-    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-    from freq import as_order_tail_freq
     return as_order_tail_freq(desc) or "?"
 
 

@@ -88,13 +88,18 @@ def freq_class(tok):
 
 # Layer 2: free text of one drug clause. Ordered; the match that starts first wins; on a tie the earlier rule (longer
 # weekly forms before "weekly", BID/TID before OD, so "twice daily" and "2x daily" are never OD). No two \s* touch
-# (no catastrophic backtracking on long runs of spaces). The short abbreviations (TID TDS BID BD QID QDS OD QD once
-# stat) count only as a clause tail: followed by the end, a punctuation mark, a digit or a word that continues a drug
-# order (x, for, then, and, until, from, since, po, iv, im, sc, via, with, after, before, prn); "tds level", "BD
-# Vacutainer", "stat labs", "once resolved", "once afebrile" read nothing.
+# (no catastrophic backtracking on long runs of spaces).
+# The short abbreviations (TID TDS BID BD QID QDS OD QD once stat) count only as a clause end (_TAIL): followed by
+# the end, a punctuation mark, a digit, x<digit> ("TIDx7d", "OD x 7d"), a spaced dash, an en or em dash or a plus
+# ("TID - renal"), or a word that continues a drug order (x, for, then, and, until, from, since, po, iv, im, sc, via,
+# with, after, before, prn, D<n>, day(s), renal, inf, neb, inh, started, w/, am, pm, at night, adj, adjusted, dose,
+# doses); and never right after one of the words level(s), Dr, CD, Mr, Ms, Mrs (_NOT_AFTER). So "tds level",
+# "BD Vacutainer", "stat labs", "once resolved", "once afebrile", "levels BD", "Dr BD", "CD BD" read nothing.
 _W = r"(?:a\s+|per\s+|each\s+|every\s+)?"
 _X = r"\s*x\s*(?:/\s*)?"            # "3x", "3 x /", "3x/": the x of "3x/week"
-_TAIL = r"(?=\s*(?:$|[,;:.()]|\d|(?:x|for|then|and|until|from|since|po|iv|im|sc|via|with|after|before|prn)\b))"
+_TAIL = (r"(?=\s*(?:$|[,;:.()+–—]|\d|x\s?\d|-\s|(?:x|for|then|and|until|from|since|po|iv|im|sc|via|with|after"
+         r"|before|prn|d\d+|days?|renal|inf|neb|inh|started|am|pm|at\s+night|adj|adjusted|doses?)\b|w/)|\s+-)")
+_NOT_AFTER = r"(?<!levels\s)(?<!level\s)(?<!Dr\s)(?<!Dr\.\s)(?<!CD\s)(?<!Mr\s)(?<!Ms\s)(?<!Mrs\s)"
 _DAY = r"d(?:a(?:y|ily))?"            # d, day, daily
 FREQ_FREE_SOURCES = [
     ("TIW", r"\b(?:TIW|MWF|M/W/F|Mon(?:day)?(?:\s*[/,&-]\s*|\s+)(?:and\s+)?Wed(?:nesday)?(?:\s*[/,&-]\s*|\s+)(?:and\s+)?Fri(?:day)?"
@@ -102,20 +107,20 @@ FREQ_FREE_SOURCES = [
             r"|thrice\s+" + _W + r"week(?:ly)?)\b"),
     ("BIW", r"\b(?:BIW|2" + _X + _W + r"w(?:ee)?k(?:ly)?|(?:2|two)\s+times\s+" + _W + r"week(?:ly)?|twice\s+" + _W
             + r"week(?:ly)?)\b"),
-    ("QID", r"\b(?:(?:QID|QDS)" + _TAIL + r"|q\.i\.d\.?|4" + _X + _W + _DAY + r"|(?:4|four)\s+times\s+(?:" + _W
-            + r"day|daily))(?![a-z])"),
-    ("TID", r"\b(?:(?:TID|TDS)" + _TAIL + r"|t\.i\.d\.?|3" + _X + _W + _DAY + r"|(?:3|three)\s+times\s+(?:" + _W
-            + r"day|daily)|thrice\s+(?:" + _W + r"day|daily))(?![a-z])"),
-    ("BID", r"\b(?:(?:BID|BD)" + _TAIL + r"|b\.i\.d\.?|2" + _X + _W + _DAY + r"|(?:2|two)\s+times\s+(?:" + _W
-            + r"day|daily)|twice\s+(?:" + _W + r"day|daily)|12\s*(?:-\s*)?hourly)(?![a-z])"),
+    ("QID", _NOT_AFTER + r"\b(?:(?:QID|QDS)" + _TAIL + r"|(?:q\.i\.d\.?|4" + _X + _W + _DAY + r"|(?:4|four)\s+times\s+(?:" + _W
+            + r"day|daily))(?![a-z]))"),
+    ("TID", _NOT_AFTER + r"\b(?:(?:TID|TDS)" + _TAIL + r"|(?:t\.i\.d\.?|3" + _X + _W + _DAY + r"|(?:3|three)\s+times\s+(?:" + _W
+            + r"day|daily)|thrice\s+(?:" + _W + r"day|daily))(?![a-z]))"),
+    ("BID", _NOT_AFTER + r"\b(?:(?:BID|BD)" + _TAIL + r"|(?:b\.i\.d\.?|2" + _X + _W + _DAY + r"|(?:2|two)\s+times\s+(?:" + _W
+            + r"day|daily)|twice\s+(?:" + _W + r"day|daily)|12\s*(?:-\s*)?hourly)(?![a-z]))"),
     ("q48h", r"\b(?:q\.?o\.?d\.?|every\s+other\s+day|alternate\s+days|on\s+alternate\s+days)(?![a-z])"),
     ("q72h", r"\b(?:q\s?3\s?d|every\s+(?:3|three)\s+days)\b"),
     ("weekly", r"\b(?:QW|q\s?1?\s?w(?:ee)?k|q\s?1\s?w|q\s?7\s?d|once\s+" + _W + r"week(?:ly)?|every\s+week|weekly)\b"),
     ("qNh", r"\bq\s?(\d{1,2})\s?(?:h|hrs?|hours?)(?![a-z])|\bevery\s+(\d{1,2})\s*(?:h|hrs?|hours?)\b"),
     ("postHD", r"\b(?:post[\s-]?(?:HD|dialysis)|after\s+(?:each\s+)?(?:HD|dialysis)(?:\s+session)?)\b"),
-    ("OD", r"\b(?:(?:OD|QD)" + _TAIL + r"|once\s+(?:a\s+|per\s+)?da(?:y|ily)\b|daily\b)|\bq\.d\.(?![a-z])"),
-    ("x1", r"\b(?:x\s?1(?!\s*(?:d|days?|wks?|weeks?|/))\b|once(?!\s+(?:a|per|daily|weekly|every))\b" + _TAIL
-           + r"|stat\b" + _TAIL + r"|single\s+dose|loading\s+dose)"),
+    ("OD", _NOT_AFTER + r"\b(?:(?:OD|QD)" + _TAIL + r"|once\s+(?:a\s+|per\s+)?da(?:y|ily)\b|daily\b)|\bq\.d\.(?![a-z])"),
+    ("x1", r"\b(?:x\s?1(?!\s*(?:d|days?|wks?|weeks?|/))\b|" + _NOT_AFTER + r"once(?!\s+(?:a|per|daily|weekly|every))\b" + _TAIL
+           + r"|" + _NOT_AFTER + r"stat\b" + _TAIL + r"|single\s+dose|loading\s+dose)"),
 ]
 FREQ_FREE = [(c, re.compile(p, re.I)) for c, p in FREQ_FREE_SOURCES]
 AMBIG_SOURCE = r"\bbi-?weekly\b|\bfortnightly\b|\bevery\s+(?:2|two|3|three)\s+weeks\b|\bq\s?[234]\s?w(?:(?:ee)?ks?)?\b"
@@ -146,14 +151,51 @@ AS_TAIL_ALLOWED = ("TIW", "BIW", "TID", "BID", "QID", "OD", "q48h", "q4h", "q6h"
 _GENERIC = re.compile(r"\([A-Za-z][A-Za-z /\-]*\)")
 
 
+def all_freqs(text):
+    """Every frequency read in a text (not only the first): the non-overlapping matches of all FREQ_FREE rules, the one
+    that starts first winning an overlap (as freq_free), as canonical tokens in order; AMBIG adds "?"."""
+    text = text or ""
+    found = []
+    for k, (c, rx) in enumerate(FREQ_FREE):
+        for m in rx.finditer(text):
+            t = c
+            if c == "qNh":
+                t = _qnh(int(m.group(1) or m.group(2)))
+                if t not in CANON:
+                    t = "?"
+            found.append((m.start(), k, m.end(), t))
+    out, end = [], -1
+    for st, k, en, t in sorted(found):
+        if st >= end:
+            out.append(t)
+            end = en
+    if AMBIG.search(text):
+        out.append("?")
+    return out
+
+
+_ABBREV = re.compile(r"\b(?:TID|TDS|BID|BD|QID|QDS|OD|QD|STAT|ONCE)\b", re.I)
+
+
 def as_order_tail_freq(desc):
-    """The frequency the AS order fallback may read: freq_free on the text after the first "(GENERIC)" parenthesis,
-    when the result is in AS_TAIL_ALLOWED; else None (no parenthesis: nothing is read)."""
+    """The frequency the AS order fallback may read, or None ("?"): the order tail after the first "(GENERIC)"
+    parenthesis only (no parenthesis: nothing); None when a whole-word TID TDS BID BD QID QDS OD QD STAT ONCE in the tail is not
+    read as a frequency (it fails the clause-end rule), or when the tail holds more than one distinct frequency
+    ("TDS RENAL THEN BD", "BD/TDS", "BD MWF", "STAT THEN TDS"); else the one frequency, if in AS_TAIL_ALLOWED."""
     m = _GENERIC.search(desc or "")
     if not m:
         return None
-    c = freq_free(desc[m.end():])
-    return c if c in AS_TAIL_ALLOWED else None
+    tail = desc[m.end():]
+    got = all_freqs(tail)
+    spans = []
+    for c, rx in FREQ_FREE:
+        spans += [(x.start(), x.end()) for x in rx.finditer(tail)]
+    for a in _ABBREV.finditer(tail):
+        if not any(s <= a.start() and a.end() <= e for s, e in spans):
+            return None
+    if len(set(got)) != 1:
+        return None
+    return got[0] if got[0] in AS_TAIL_ALLOWED else None
 
 
 if __name__ == "__main__":

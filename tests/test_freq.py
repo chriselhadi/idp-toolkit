@@ -82,6 +82,13 @@ ok("f2_non_canonical_q_hours_ambiguous", [freq.freq_free(x) for x in ("q1h", "q2
 ok("f2_qd_dots", freq.freq_free("Vanco q.d.") == "OD" and freq.freq_free("q.d.") == "OD")
 CLAUSE = ["tds level", "BD Vacutainer", "stat labs", "once resolved", "once afebrile", "TDS level pending", "Vanco tds level 15",
           "BD bottles sent", "stat CT head", "OD-DRUG"]
+TAIL_OK = {"TID x7d": "TID", "TIDx7d": "TID", "BIDx5": "BID", "OD x 7d": "OD", "TID - renal": "TID", "TDS - 7 days": "TID",
+           "TID \u2013 renal": "TID", "BID + food": "BID", "TID D3": "TID", "BID day 2": "BID", "TDS renal": "TID", "BID inf": "BID",
+           "TID neb": "TID", "BID inh": "BID", "TID started 01/12": "TID", "BID w/ food": "BID", "BID am": "BID", "TID pm": "TID",
+           "OD at night": "OD", "BID adj": "BID", "TID adjusted": "TID", "TID dose": "TID", "BID doses": "BID"}
+ok("f2_clause_end_continuations", {x: freq.freq_free(x) for x in TAIL_OK} == TAIL_OK,
+   {x: freq.freq_free(x) for x in TAIL_OK if freq.freq_free(x) != TAIL_OK[x]})
+CLAUSE += ["levels BD", "Dr BD", "CD BD", "level TDS", "Dr. BD", "Mr OD"]
 ok("f2_abbreviations_need_a_clause_tail", all(freq.freq_free(x) is None for x in CLAUSE)
    and [freq.freq_free(x) for x in ("Mero 1g IV TDS", "Vanco BD, then", "Cipro PO BID x 7 days", "stat", "once", "OD.")]
    == ["TID", "BID", "BID", "x1", "x1", "OD"], [(x, freq.freq_free(x)) for x in CLAUSE if freq.freq_free(x)])
@@ -197,6 +204,33 @@ if MAIN:
     bad = [c for c in ch if c[1] != "?" or c[2] not in freq.AS_TAIL_ALLOWED]
     print("freq_short corpus: %d descriptions, %d changed from ?: %s" % (len(CORPUS), len(ch), sorted({c[2] for c in ch})))
     ok("d1_freq_short_corpus_only_allowed_changes", len(CORPUS) == 682 and not bad, bad[:5])
+    # two frequencies in one tail: the fallback never picks one (reviewer's list, and every pair with every separator)
+    TWO = ["TDS RENAL THEN BD", "TDS - REVIEW THEN BD", "QDS REDUCE TO BD", "TDS ADJUST TO BD", "BD/TDS", "BD-TDS", "BD OR TDS",
+           "TDS/QDS", "TDS-QDS", "BD MWF", "BD ON MON/WED/FRI", "TDS M/W/F", "BD EVERY OTHER DAY", "BD 3X/WEEK", "STAT THEN TDS"]
+    T0 = "TARGOCID 400MG VIAL SINGLE DOSE, I-VENOUS, 400 MG (TEICOPLANIN), "
+    ok("d1_fallback_two_frequencies_give_none", all(common.freq_short(T0 + x) == "?" for x in TWO)
+       and [common.freq_short(T0 + x) for x in ("TDS", "BD", "TIW", "MWF", "3X/WEEK", "QDS", "EVERY OTHER DAY")]
+       == ["TID", "BID", "TIW", "TIW", "TIW", "QID", "q48h"], [x for x in TWO if common.freq_short(T0 + x) != "?"])
+    WORDS = ["TID", "TDS", "BID", "BD", "QID", "QDS", "OD", "QD", "TIW", "MWF", "M/W/F", "MON/WED/FRI", "3X/WEEK", "BIW",
+             "TWICE WEEKLY", "Q8H", "Q 8 H", "Q12H", "EVERY 12 HOURS", "Q6H", "Q48H", "QOD", "EVERY OTHER DAY", "STAT", "ONCE",
+             "DAILY", "WEEKLY", "Q72H", "EVERY 3 DAYS", "POST HD"]
+    SEPS = [" ", "/", "-", " THEN ", " OR ", " TO ", " ON ", ", "]
+    PAIRS = [a + sp + b for a in WORDS for b in WORDS if a != b for sp in SEPS]
+    wrong = []
+    for h in HEADS:
+        for t in PAIRS:
+            d = h + ", " + t
+            o, n = old_common.freq_short(d), common.freq_short(d)
+            one = {freq.freq_free(x) for x in t.replace(" THEN ", "|").replace(" OR ", "|").replace(" TO ", "|").replace(" ON ", "|")
+                   .replace(", ", "|").split("|")}
+            if o != "?":
+                if n != o:
+                    wrong.append((d, o, n))
+            elif n != "?" and not (len(one) == 1 and n in one):
+                wrong.append((d, o, n))
+    print("freq_short pair corpus: %d descriptions (%d heads x %d tails), %d wrong" % (len(HEADS) * len(PAIRS), len(HEADS), len(PAIRS),
+                                                                                       len(wrong)))
+    ok("d1_fallback_pair_corpus_no_wrong_token", not wrong, wrong[:5])
     ok("d1_freq_short_never_x1_or_posthd_from_fallback", all(common.freq_short(d) == old_common.freq_short(d) for d in CORPUS
                                                              if d.endswith(("STAT", "X1", "LOADING DOSE", "SINGLE DOSE", "1 X 1",
                                                                             "POST HD", "AFTER DIALYSIS", "PRN", "NOCTE", "CONTINUOUS",
