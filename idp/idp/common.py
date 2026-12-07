@@ -44,12 +44,18 @@ def drug_short(desc):
 
 
 def freq_short(desc):
+    """The frequency of an AS order description. FREQ_MAP first, exactly as before; only where it finds nothing,
+    freq.freq_free reads the description as one drug clause (07.12.2026: TIW, MWF, 3 times weekly, qod, BID forms ...
+    now read instead of "?")."""
     u = desc.upper()
     for pat, short in FREQ_MAP:
         m = re.search(pat, u)
         if m:
             return short if short else "q%sh" % m.group(1)
-    return "?"
+    import os, sys
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    from freq import freq_free
+    return freq_free(desc) or "?"
 
 
 def parse_bed(bed):

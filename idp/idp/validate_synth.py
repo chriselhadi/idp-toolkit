@@ -21,7 +21,7 @@ def _strings(x):
         for v in x:
             yield from _strings(v)
 
-FREQ = r"(OD|BID|TID|QID|q\d+h|x1|weekly|\?)"
+from freq import VALIDATOR_FREQ as FREQ, validator_warning  # noqa: E402  (07.12.2026: old tokens plus TIW and BIW; freq.py)
 ROUTE = r"(IV|PO|IM|inh|IT|SC|PR|topical)"
 DATE = r"~?\d{2}/\d{2}"
 SEG = r"(%s-(%s)?|x1 %s|\?-)" % (DATE, DATE, DATE)
@@ -201,6 +201,8 @@ def validate(mod, census, today):
             drugs_seen[d] = blk
             if "~" in m.group("segs"): warns.append("%s: approximate AS-list start: %s" % (w, ab))
             if "?" in m.group("segs") or m.group("freq") == "?": warns.append("%s: undocumented freq/start: %s" % (w, ab))
+            fw = validator_warning(m.group("freq"))   # stage 1: accepted, but not the canonical spelling
+            if fw: warns.append("%s: %s: %s" % (w, fw, ab))
             for seg in m.group("segs").split(", "):
                 mm = re.match(r"^~?(\d{2}/\d{2})-~?(\d{2}/\d{2})$", seg)
                 if mm:

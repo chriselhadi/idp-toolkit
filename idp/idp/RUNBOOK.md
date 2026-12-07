@@ -492,6 +492,19 @@ Content rules, set by Chris:
 - Start and stop dates always. Day counts and drug notes are on the handout, not here.
 - Switches go in the `Why` line, in words. The renderer no longer infers them from
   dates; an inferred switch between two unrelated agents is a lie.
+
+**Frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026).** One module, `freq.py`, defines the
+frequency of an abx line; the renders are unchanged (the Recap still drops it, no dose rule changed). The synthesis
+writes the canonical token: `OD BID TID QID q4h q6h q8h q12h q18h q36h q48h q72h TIW BIW weekly x1 ?` (q24h is
+written OD, qod is written q48h; thrice weekly is `TIW`, twice weekly `BIW`, e.g. `Bactrim PO TIW 01/10-`).
+validate_synth accepts the old tokens plus TIW and BIW; any other `q<n>h` (q24h, q10h) is still accepted with the
+WARN `non-canonical frequency ...` (`write OD` for q24h), and becomes an error only in a later stage. datamodel reads
+every old token plus the aliases (MWF, M/W/F, Mon/Wed/Fri, 3x/wk, 3x/week, BIW, QW, qod, QD, once, q8hrs, postHD) and
+`freq.canon_token` gives the canonical spelling; `freq.freq_class` the class a regimen-day count compares (q12h = BID,
+q8h = TID, q6h = QID). AS order frequencies: the old map first, exactly as before; only where it found nothing, the
+free-text normaliser `freq.freq_free` reads the order (three times weekly forms, MWF, every other day, stat, TDS, BD).
+Not read on purpose: nocte and qhs (Chris has not decided Q5), a bare `q8` with no `h`. postHD is read but is not a
+canonical token until Q4 is decided.
 - **No cap.** A four-problem ICU patient is allowed to run long. Do not compress a
   complex case to match a simple one.
 - **No commentary.** Nothing about the AS list, the ward docs, the AMS workbook, the

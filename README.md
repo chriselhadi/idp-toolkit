@@ -25,6 +25,7 @@ Runs in a fresh cloud container each morning: `bash bootstrap.sh <repo_url> /tmp
 | `coverage_gate.py` | Zero-loss gate: dated source sentences and final cultures of census patients must be in a rendered field or in `WAIVED` (also `idp10.py coverage`) |
 | `build.py` | Orchestrator: validate -> report -> render -> delta -> state -> coverage -> recap (no HTML handout since 28.11.2026) |
 | `cards.py` / `recon.py` | The clinical "!!" lines of both round cards (conflicts, not applied) and the culture alerts: since 07.12.2026 no culture line on a card; every alert, both kinds, no cap, in `out/culture_alerts.txt` (filed to Drive by post), culture items (as the router classifies them) in the run log only, never in the ID Reconciliation |
+| `freq.py` | Antimicrobial frequencies (07.12.2026): canonical token for the synthesis and validator (TIW, BIW, q48h, OD ...), the reader token `FREQ_RE` and `canon_token` (datamodel, the AMS app's port), the free-text normaliser `freq_free` (one drug clause: MWF, 3 times weekly, qod ...) and `freq_class` (q12h = BID) |
 
 ## Dry run
 
