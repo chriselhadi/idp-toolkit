@@ -137,11 +137,11 @@ and `Test not updated, no record after 5 d` (pendings open 5 days or more; sourc
 file, on no card: <reason>` and `Culture not on file, line not read (neither form)` (missing_cultures lines on no
 patient), and `Culture alert, run item` for every run item the router sent to the culture route, verbatim, with room,
 name, date and day count `?` and no de-duplication. A "|" inside a field becomes "/". The file holds patient names:
-Drive only, never chat or the repo. It is a Drive file, so no dose and no dash (spec 1.3), but it never stops build or
-post: dashes are folded, a digit group after "(" becomes "(?", checks_R text runs on it as a warning and every span it
-flags is replaced by "?" (rewritten once). build keeps a copy as `out/culture_alerts_build.txt`. post first rebuilds
-the file with build's function (`render_wa.py ... --alerts-only`, from out/missing_cultures.txt, the synthesis
-pendings and the culture run items; nothing sent is rebuilt), masks it the same way and files that; when it differs
+Drive only, never chat or the repo. It never stops build or post: dashes are folded, the text is otherwise left as
+written, and checks_R text on it is a warning line only. build keeps a copy as `out/culture_alerts_build.txt`; a run
+item file it cannot read is a WARN (no run item lines). post first rebuilds the file with build's function
+(`render_wa.py ... --alerts-only`, from out/missing_cultures.txt, the synthesis pendings and the culture run items;
+nothing sent is rebuilt), folds dashes the same way and files that; when it differs
 from build's copy, the run item `[note] out/culture_alerts.txt rebuilt by post differs from build's ...` goes to
 `out/run_items_post.txt` (merged for recon). Any error in this step (an unusable cards_rendered.json, bytes that are
 not UTF-8, a failed rebuild or write) is a WARN: the file is kept or not filed, and the other post ops and INDEX.txt
@@ -150,7 +150,8 @@ holds `{title, path, bytes}` entries for the IDP_State folder (create_file, text
 true, textContent = the file verbatim; fileSize == bytes; download_file_content it, save the raw tool result as
 `in/readback/culture_alerts_<n>.json` like a state part and run `python3 $T/drive_state.py verify
 in/readback/culture_alerts_<n>.json <path>`: drive part MATCH). With no alert that day the path is
-`out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 40000 bytes (UTF-8) the file goes as
+`out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 25000 bytes (UTF-8, as the state
+parts keep 25000 for the writer's typed payload) the file goes as
 `IDP Culture Alerts <date> (part n of N)` files cut at line boundaries (a single longer line is cut and ends with
 "(cut)"), a single file keeping the plain title. Pruning lives in the spec (no pruning helper in code): add `IDP
 Culture Alerts` to the 14 day list there.

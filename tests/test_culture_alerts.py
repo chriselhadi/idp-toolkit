@@ -109,7 +109,23 @@ ok("a1_run_items_verbatim_no_dedupe", [x for x in CA if " | Culture alert, run i
     "? | ? | Culture alert, run item | Bravo Tester Two ICU4B: BCx 1 set (05/09), no record after 5 d | collected ? | d? | run item",
     "? | ? | Culture alert, run item | No record after 5 d, pending kept: Mike Tester Eleven 311 Wound swab (02/09) | collected ? | d? | run item",
     "? | ? | Culture alert, run item | Charlie Tester Three 425: Pleural fluid cx (03/09), no record after 5 d | collected ? | d? | run item"], CA)
-ok("a1_alerts_dose_free", run(os.path.join(I, "checks_R.py"), "text", os.path.join(B, "out", "culture_alerts.txt"))[0] == 0)
+# a run item file that cannot be read (a directory) never stops build: no run item lines, a WARN
+G = os.path.join(W, "guard")
+shutil.copytree(B, G)
+_rb = os.path.join(G, "out", "run_items_build.txt")
+if os.path.isfile(_rb):
+    os.remove(_rb)
+os.makedirs(_rb, exist_ok=True)
+rg = run(os.path.join(I, "render_wa.py"), os.path.join(G, "synth.py"), os.path.join(G, "out", "census.json"),
+         os.path.join(G, "out", "state_matched.json"), "2026-09-07", os.path.join(G, "out"))
+ok("a1_bad_run_item_file_never_stops_build", rg[0] == 0 and "WARN culture run items not read (IsADirectoryError" in rg[1]
+   and " | Culture alert, run item | " not in read(G, "culture_alerts.txt"), rg)
+# recon: an out/culture_alerts.txt that is a directory is a WARN, recon goes on
+os.remove(os.path.join(G, "out", "culture_alerts.txt"))
+os.makedirs(os.path.join(G, "out", "culture_alerts.txt"))
+rg = run(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", os.path.join(G, "out", "recon_g.txt"),
+         "--missing", os.path.join(G, "out", "missing_cultures.txt"), "--run-log", os.path.join(G, "out", "run_log_g.txt"))
+ok("a2_alerts_dir_is_a_warning_for_recon", rg[0] == 0 and "RECON OK" in rg[1] and "WARN out/culture_alerts.txt is not a file" in rg[1], rg)
 
 # ======================================================================= A2 recon
 rc, o = rs[3]

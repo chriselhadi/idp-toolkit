@@ -241,13 +241,16 @@ _ri = os.path.join(S, "out", "run_items.txt")
 _ri_keep = open(_ri, encoding="utf-8").read()
 DOSE = "Vanco %d %s" % (1, "g")   # built at run time so no dose is written in the repository
 open(_ri, "a", encoding="utf-8").write("[culture] Bravo Tester Two ICU4B: Pleural fluid cx (06/09), no record after 5 d\n"
-                                       "[culture] Bravo Tester Two ICU4B: BCx drawn (0800 after %s, no record after 5 d\n" % DOSE)
+                                       "[culture] Bravo Tester Two ICU4B: BCx drawn (0800 after %s, no record after 5 d\n" % DOSE +
+                                       "[culture] Bravo Tester Two ICU4B: Day 11 gram negative rods, UCx (1000 CFU/ml) not updated\n")
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
 ca = open(_ca, encoding="utf-8").read()
 ok("post_after_culture_run_items", rc == 0 and "? | ? | Culture alert, run item | Bravo Tester Two ICU4B: Pleural fluid cx (06/09), "
    "no record after 5 d | collected ? | d? | run item" in ca, o[-800:] + ca)
-rc2, o2 = run(os.path.join(I, "checks_R.py"), "text", _ca)
-ok("post_masks_doses_in_alerts", rc2 == 0 and "BCx drawn (? after" in ca and DOSE not in ca, o2 + ca)
+# no dose masking (Chris lifted the no dose rule, 07.12.2026): the text stays as written, checks_R is a warning line
+ok("post_keeps_alert_text_warns_only", "BCx drawn (0800 after %s, no record after 5 d" % DOSE in ca
+   and "Day 11 gram negative rods, UCx (1000 CFU/ml) not updated" in ca and "?ram" not in ca
+   and "WARN checks_R text flags" in o and "left as written" in o, o[-800:] + ca)
 open(_ri, "w", encoding="utf-8").write(_ri_keep)
 open(_ca, "a", encoding="utf-8").write("edited by hand\n")
 _cr = os.path.join(S, "out", "cards_rendered.json")
@@ -269,11 +272,12 @@ ok("post_non_utf8_alerts_file", rc == 0 and "STAGE OK: post" in o and "was not v
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
 ok("post_again_ok", rc == 0 and "culture alerts: rebuilt, same as build's" in o
    and not os.path.exists(os.path.join(S, "out", "run_items_post.txt")), o[-500:])
-# build masks too and never stops on the alerts file
+# build keeps the text too, warns, and never stops on the alerts file
 open(_ri, "a", encoding="utf-8").write("[culture] Bravo Tester Two ICU4B: BCx drawn (0800 after %s, no record after 5 d\n" % DOSE)
 rc, o = run(RUN, "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S)
 ca = open(_ca, encoding="utf-8").read()
-ok("build_masks_doses_never_stops", rc == 0 and "STAGE OK: build" in o and "BCx drawn (? after" in ca and DOSE not in ca
+ok("build_keeps_alert_text_never_stops", rc == 0 and "STAGE OK: build" in o and "BCx drawn (0800 after %s" % DOSE in ca
+   and "WARN checks_R text flags" in o
    and open(os.path.join(S, "out", "culture_alerts_build.txt"), encoding="utf-8").read() == ca, o[-800:] + ca)
 open(_ri, "w", encoding="utf-8").write(_ri_keep)
 rc, o = run(RUN, "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S)
@@ -281,7 +285,7 @@ ok("build_restored", rc == 0 and open(_ca, encoding="utf-8").read() == _ca_keep,
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
 ok("post_restored_after_build", rc == 0, o[-500:])
 
-# the Drive file of write_post_ops alone: no alert (the single line "no culture alerts"), over 40000 bytes ("(part n
+# the Drive file of write_post_ops alone: no alert (the single line "no culture alerts"), over 25000 bytes ("(part n
 # of N)" files cut at line boundaries, put together they are the file), a single line over the limit cut "(cut)"
 sys.path.insert(0, I)
 import run as RUNMOD  # noqa: E402
@@ -327,16 +331,17 @@ big = "".join("ICU4B | Bravo Tester Two | Culture not updated, no record after 5
               for i in range(700))
 pw, CAO3, idx3 = post_ops_alerts(big)
 got = [open(os.path.join(pw, e["path"]), "rb").read() for e in CAO3]
-ok("post_culture_alerts_split", len(big) > 80000 and len(CAO3) == 3
-   and [e["title"] for e in CAO3] == ["IDP Culture Alerts 2026-09-07 (part %d of 3)" % i for i in (1, 2, 3)]
-   and b"".join(got) == big.encode() and all(len(g) <= 40000 and g.endswith(b"\n") for g in got)
-   and all(e["bytes"] == os.path.getsize(os.path.join(pw, e["path"])) for e in CAO3) and "| 3 file(s) |" in idx3, CAO3)
-pw, CAO4, _ = post_ops_alerts(big[:30000])
+n3 = len(CAO3)
+ok("post_culture_alerts_split", len(big) > 80000 and n3 == 4 and RUNMOD.ALERTS_MAX_BYTES == 25000
+   and [e["title"] for e in CAO3] == ["IDP Culture Alerts 2026-09-07 (part %d of %d)" % (i, n3) for i in range(1, n3 + 1)]
+   and b"".join(got) == big.encode() and all(len(g) <= 25000 and g.endswith(b"\n") for g in got)
+   and all(e["bytes"] == os.path.getsize(os.path.join(pw, e["path"])) for e in CAO3) and "| %d file(s) |" % n3 in idx3, CAO3)
+pw, CAO4, _ = post_ops_alerts(big[:20000])
 ok("post_culture_alerts_single_plain_title", [e["title"] for e in CAO4] == ["IDP Culture Alerts 2026-09-07"], CAO4)
 wide = "ICU4B | Bravo Tester Two | Culture alert, run item | " + "\u00e9" * 30000 + " | collected ? | d? | run item\n"
 pw, CAO5, _ = post_ops_alerts(wide + "second line\n")
 g5 = [open(os.path.join(pw, e["path"]), "rb").read() for e in CAO5]
-ok("post_culture_alerts_bytes_and_cut", len(CAO5) == 2 and all(len(g) <= 40000 for g in g5) and g5[0].endswith(b" (cut)\n")
+ok("post_culture_alerts_bytes_and_cut", len(CAO5) == 2 and all(len(g) <= 25000 for g in g5) and g5[0].endswith(b" (cut)\n")
    and g5[1] == b"second line\n" and g5[0].decode("utf-8"), [len(g) for g in g5])
 pw, CAO6, idx6 = post_ops_alerts(b"ICU4B | x \xff | y\n")
 ok("post_culture_alerts_non_utf8", CAO6 and open(os.path.join(pw, "out", "culture_alerts.txt"), "rb").read().decode("utf-8")
@@ -381,7 +386,7 @@ BODY = ["Bravo Tester Two ICU4B: BCx (05/09) not updated", "register not updated
         "transferred; culture not updated", "Gemini: verification row not updated", "AMS sheet not updated",
         "screen not updated, comma"]
 # a dose in an item that reaches the email blocks recon's own checks_R (as on main, not the culture machinery); in a
-# culture item it goes to the alerts file only, where it is masked
+# culture item it goes to the alerts file only, as written (a warning line)
 DOSED = ["[culture] Bravo Tester Two ICU4B: BCx drawn (0800 after %s" % DOSE, "[culture] UCx not updated \u2014 dash"]
 fails = []
 for k in range(12):
@@ -391,9 +396,8 @@ for k in range(12):
     if k % 4 == 3:
         open(_mc, "a", encoding="utf-8").write(rnd.choice(BODY) + "\n")
     rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
-    r2 = run(os.path.join(I, "checks_R.py"), "text", _ca)
-    if rc != 0 or "STAGE OK: post" not in o or r2[0] != 0:
-        fails.append((lines, o[-400:], r2[1][-300:]))
+    if rc != 0 or "STAGE OK: post" not in o or "\u2014" in open(_ca, encoding="utf-8").read():
+        fails.append((lines, o[-400:]))
 ok("post_never_stopped_by_culture_machinery", not fails, fails[:2])
 open(_ri, "w", encoding="utf-8").write(_ri_keep)
 open(_fx, "w", encoding="utf-8").write(_fx_keep)

@@ -469,26 +469,11 @@ def main():
             print("WARN " + late[-1])
 
     def on_card(t, kind):
-        """The item itself is on its patient's card: for a culture item, per ";" part naming a patient, one of the
-        patient's culture or test lines holds the part's date (dd/mm) and specimen word; for a clinical item, the
-        drug of a not applied line, or 3 content words of a conflict line, appear in the item."""
+        """The clinical item itself is on its patient's card: the drug of a not applied line, or 3 content words of a
+        conflict line, appear in the item (culture items are never checked against a card, 07.12.2026)."""
         if not cr:
             return False
         allc = list((cr.get("cards") or {}).values())
-        if kind == "culture":
-            seen_any = False
-            for seg in t.split(";"):
-                named = [c for c in allc if named_in(seg, c)]
-                if not named:
-                    continue
-                seen_any = True
-                dates, words = re.findall(r"\b\d{2}/\d{2}\b", seg), cards.spec_words(seg)
-                for c in named:
-                    fl = [f for f in c["flags"] if f.startswith(("!! Culture", "!! Test"))]
-                    if not any((not dates or any(x in f for x in dates)) and (not words or words & cards.spec_words(f))
-                               for f in fl):
-                        return False
-            return seen_any
         named = [c for c in allc if named_in(t, c)]
         if not named:
             return False
@@ -689,9 +674,14 @@ def main():
     if late:
         log += ["", "WARNING"] + ["- " + x for x in late]
     al = os.path.join(os.path.dirname(os.path.abspath(a.out)), "culture_alerts.txt")
-    if os.path.exists(al):
-        n_al = sum(1 for l in open(al, encoding="utf-8", errors="replace").read().splitlines() if l.strip())
-        log += ["", "out/culture_alerts.txt: %d culture alert(s) (build; post files it to Drive as IDP Culture Alerts)" % n_al]
+    if os.path.isfile(al):
+        try:
+            n_al = sum(1 for l in open(al, encoding="utf-8", errors="replace").read().splitlines() if l.strip())
+            log += ["", "out/culture_alerts.txt: %d culture alert(s) (build; post files it to Drive as IDP Culture Alerts)" % n_al]
+        except OSError as e:
+            print("WARN out/culture_alerts.txt not readable (%s): not counted in the run log" % e.__class__.__name__)
+    elif os.path.exists(al):
+        print("WARN out/culture_alerts.txt is not a file: not counted in the run log")
     open(a.run_log or os.path.join(os.path.dirname(os.path.abspath(a.out)), "run_log.txt"), "w", encoding="utf-8").write(
         "\n".join(log).replace("\u2014", ",").replace("\u2013", ",") + "\n")
     by_route = {r: sum(1 for x in routed if x["route"] == r) for r, _ in ROUTE_TITLES}

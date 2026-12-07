@@ -288,8 +288,12 @@ def card_inputs(synth_p, census_p, state_p, today, out, id_dir=None):
     # 29.11.2026: the "!!" lines of every card, computed once; tools/wa_handout.py reuses out/cards_rendered.json.
     # 07.12.2026: the culture alerts go to out/culture_alerts.txt (every one, no cap), never on a card
     pooled = {c["pid"]: idp9.pooled_entry(S[c["pid"]], prev.get(c["pid"]), today) for c in census["patients"]}
-    cs = cards.card_set(census["patients"], pooled.get, today, os.path.join(out, "missing_cultures.txt"),
-                        cards.culture_run_items(out))
+    try:
+        items = cards.culture_run_items(out)
+    except Exception as e:   # a bad run item file never stops build: no run item alerts, a WARN
+        print("WARN culture run items not read (%s: %s): no run item lines in out/culture_alerts.txt" % (e.__class__.__name__, str(e)[:120]))
+        items = []
+    cs = cards.card_set(census["patients"], pooled.get, today, os.path.join(out, "missing_cultures.txt"), items)
     al = cs["alerts"]
     return census, prev, pooled, cs, "\n".join(al) + ("\n" if al else "")
 
