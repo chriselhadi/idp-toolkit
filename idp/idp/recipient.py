@@ -63,6 +63,7 @@ def allowed(run_dir=None):
 RECIPIENT_HEADERS = ("To", "Cc", "Bcc", "Resent-To", "Resent-Cc", "Resent-Bcc", "Reply-To", "Apparently-To")
 TOKEN = re.compile(r"[\w.+-]+@[\w.-]+")            # the checkers' old token regex: any such token must be the recipient
 CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+NAME_BAD = re.compile(r"[\s\x00-\x1f\x7f]")   # a header name has no whitespace and no control character
 
 
 def message_recipients(msg, want, fold_case=True):
@@ -70,7 +71,9 @@ def message_recipients(msg, want, fold_case=True):
     exactly one To header (a second one, even identical, fails); Cc, Bcc, Resent-To/-Cc/-Bcc, Reply-To and
     Apparently-To carry nothing; the To header parses (email.utils.getaddresses, strict) to exactly one address,
     a plain one (a quoted local part, an IP literal, an empty address, a group such as 'undisclosed-recipients:;'
-    or a control character fail); and every address-like token anywhere in those headers (display names and
+    or a control character fail); header names are matched after stripping, and any header name with whitespace
+    or a control character ('Cc : x', 'Bcc\t: x', a second 'To :') fails, also where the parser left the line in
+    the body; and every address-like token anywhere in those headers (display names and
     comments included) is that one address. A display name ('Name <addr>') is accepted when it yields the one
     address. `fold_case` keeps each checker's own case handling."""
     from email.utils import getaddresses
@@ -79,12 +82,19 @@ def message_recipients(msg, want, fold_case=True):
 
     def same(a):
         return a.lower() == want.lower() if fold_case else a == want
+    if any(type(d).__name__ == "MissingHeaderBodySeparatorDefect" for d in getattr(msg, "defects", [])):
+        # the parser ends the header block at the first line that is not a header ('Cc : x', 'Bcc\t: x', 'To :'
+        # with whitespace before the colon, or a name with a control character) and reads the rest as body: a
+        # mail server may still read such a line as a header, so fail closed
+        return False, "malformed header line (a header name with whitespace or a control character, or no colon)"
     try:
         lower = {h.lower(): h for h in RECIPIENT_HEADERS}
         raw = {h: [] for h in RECIPIENT_HEADERS}       # as written: comments, encoded words and control bytes kept
         for k, v in msg.raw_items():
-            if k.lower() in lower:
-                raw[lower[k.lower()]].append(str(v))
+            if NAME_BAD.search(k):
+                return False, "header name with whitespace or a control character (%r)" % k.strip()[:40]
+            if k.strip().lower() in lower:
+                raw[lower[k.strip().lower()]].append(str(v))
         dec = {h: [str(v) for v in (msg.get_all(h) or [])] for h in RECIPIENT_HEADERS}   # encoded words decoded
     except Exception as e:  # a header the parser cannot read
         return False, "unreadable recipient header (%s)" % e.__class__.__name__
