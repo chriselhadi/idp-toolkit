@@ -12,6 +12,8 @@ case "$W/" in
   "$T"/*|/|"$(dirname "$T")/") echo "refusing workdir '$W': it must be outside the repository"; exit 1 ;;
 esac
 rm -rf "$W"; mkdir -p "$W"
+# 06.12.2026: the one allowed recipient comes from configuration (idp/idp/recipient.py); a synthetic address for tests
+export IDP_RECIPIENT="user@example.invalid"
 D1="$W/d1"; D2="$W/d2"; CH="$W/chain"
 export TMPDIR="$W/tmp"; mkdir -p "$TMPDIR"   # drive_state.py leaves mkdtemp dirs behind; keep them in the workdir
 
@@ -371,5 +373,8 @@ python3 "$T/tests/test_peds.py" "$I" "$W/peds" "$W/stages/stage" "$D1" "$D2" || 
 
 # ---------------- Fellow-edited service list text as a source (06.12.2026): extract, prep, build warning, vs main ----------------
 python3 "$T/tests/test_fellow.py" "$I" "$W/fellow" "$W/stages/stage" || fail fellow "tests/test_fellow.py failed"
+
+# ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
+python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
 echo "E2E OK: $W"

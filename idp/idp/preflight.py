@@ -12,6 +12,8 @@ Checks every deliverable the run is about to type into a tool call:
 Prints one PASS/FAIL line per check and "PREFLIGHT OK" at the end.
 """
 import sys, os, json, re, datetime as dt
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import recipient
 
 LIMITS = {"state_part": 25000, "recap_email.txt": 30000, "delta2.html": 30000,
           "archive_notes.txt": 30000}
@@ -58,7 +60,12 @@ def main():
     an = rd("archive_notes.txt")
     print("INFO archive_notes.txt: %s" % ("empty, nothing to upload" if not (an and an.strip()) else
           "%d chars: archive_split.py, then upload to ID_Archive_Notes; do NOT email (P2)" % len(an)))  # OVERLAY_6 4u
-    print("INFO recipients for delta, handout, recap (no archive email, P2): chriselhadi@gmail.com only (Chris, 02.11.2026); state goes to Drive only")
+    to, src, why = recipient.configured(recipient.run_dir_of_outdir(out))
+    if why:
+        check(False, why)  # fail closed: no default recipient
+    else:
+        print("INFO recipients for delta, handout, recap (no archive email, P2): %s only (from %s) (Chris, 02.11.2026); "
+              "state goes to Drive only" % (to, src))
     if fails:
         print("PREFLIGHT FAILED: %d check(s)" % len(fails)); sys.exit(1)
     print("PREFLIGHT OK")
