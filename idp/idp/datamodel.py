@@ -6,10 +6,14 @@ those strings into records with real dates, so the dashboard, the research table
 read the same structure. Pure functions, no I/O, no patient data.
 """
 import datetime as dt
+import os
 import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from freq import FREQ_RE  # noqa: E402  the reader token (07.12.2026): every old token plus TIW, MWF, BIW, qod ... (freq.py)
 
 ROUTES = {"IV", "PO", "IM", "SC", "INH", "NEB", "IT", "TOP"}
-FREQ_RE = re.compile(r"^(OD|BID|TID|QID|q\d+h|x\d+|weekly|daily|\?)$", re.I)
 DM_RE = re.compile(r"(~?)(\d{1,2})/(\d{1,2})")
 SEG_RE = re.compile(r"^(x1\s+)?(~?\d{1,2}/\d{1,2}|\?)(-)?(~?\d{1,2}/\d{1,2})?$")
 DOSE_RE = re.compile(r"\b\d+(\.\d+)?\s?(mg|g|mcg|µg|units?|IU|mL/h|mg/kg)\b", re.I)
