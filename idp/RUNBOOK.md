@@ -130,6 +130,14 @@ never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/fee
 field, `EXACT` (byte-exact), `EQ_mod_trailing_ws` (only line endings and trailing blanks differ) or `DIFF` (with
 the first differing line) or `MISSING`; `SENDCHECK OK: n field(s)` when none differs, else `SENDCHECK FAIL` (exit 1).
 A field is a key of the result at any depth, or a `{name, value}` header (e.g. `Subject`).
+Since 07.12.2026 sendcheck also enforces the recipient rule on the same readback, so it is the live recipient guard:
+the configured recipient (`recipient.py`: `IDP_RECIPIENT` or `in/recipient.txt` of the run dir, the parent of the
+readback's folder) and nobody else. It checks every recipient-bearing form the readback carries: `toRecipients`,
+`ccRecipients`, `bccRecipients` (exactly one To address, no Cc or Bcc), `addressDisplayNames`, the RAW MIME (`raw`)
+and `{name, value}` header lists (one `To` header, no Cc, Bcc, Resent-*, Reply-To or Apparently-To), and any reply,
+resent or apparently key. A failure prints `SENDCHECK FAIL: recipient <why>` (exit 1). A readback with no recipient
+field fails closed (`recipient fields missing`), as does a missing or invalid recipient configuration. A passing
+message prints exactly what it printed before.
 
 **Membership (rule B, Chris 28.11.2026, match.py).** The service is today's roster plus everyone on
 yesterday's list. A patient leaves ONLY on (1) a fellow removal (service list `removed[]`, unless the

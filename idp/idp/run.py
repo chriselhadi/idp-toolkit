@@ -1257,9 +1257,96 @@ def compare_sent(got, want):
     return "DIFF", ""
 
 
+RECIPIENT_LIST_KEYS = {"torecipients": "To", "ccrecipients": "Cc", "bccrecipients": "Bcc"}
+
+
+def header_lists(o):
+    """Every list of {name, value} headers in a get_message result (payload.headers and the like), at any depth."""
+    out = []
+    if isinstance(o, dict):
+        for v in o.values():
+            out += header_lists(v)
+    elif isinstance(o, list):
+        if o and all(isinstance(x, dict) and "name" in x and "value" in x for x in o):
+            out.append(o)
+        for v in o:
+            out += header_lists(v)
+    return out
+
+
+def sent_recipient_check(msg, run_dir):
+    """None when the sent message goes to the configured recipient and nobody else, else why (07.12.2026). Every form
+    of the readback that carries recipients is checked with recipient.message_recipients: the RAW MIME ('raw'), the
+    {name, value} header lists, and the parsed fields toRecipients / ccRecipients / bccRecipients (rebuilt as To / Cc
+    / Bcc headers); other recipient-like keys (reply, resent, apparently) must be empty; every addressDisplayNames
+    emailAddress must be the recipient. A readback with none of these: 'recipient fields missing'. Fail closed."""
+    import base64, email
+    from email import policy
+    import recipient
+    want, _, why = recipient.configured(run_dir)
+    if why:
+        return why
+    if not isinstance(msg, dict):
+        return "recipient fields missing (the readback is not a message)"
+    checked = 0
+
+    def judge(header_text, what):
+        m = email.message_from_bytes(header_text.encode("utf-8", "surrogateescape") + b"\r\n\r\n", policy=policy.default)
+        ok, why = recipient.message_recipients(m, want, fold_case=True)
+        return None if ok else "%s (%s)" % (why, what)
+    if isinstance(msg.get("raw"), str):
+        try:
+            m = email.message_from_bytes(base64.urlsafe_b64decode(msg["raw"] + "=" * (-len(msg["raw"]) % 4)), policy=policy.default)
+        except Exception as e:
+            return "raw message does not parse (%s)" % e.__class__.__name__
+        ok, why = recipient.message_recipients(m, want, fold_case=True)
+        if not ok:
+            return "%s (raw message)" % why
+        checked += 1
+    rh = {h.lower() for h in recipient.RECIPIENT_HEADERS}
+    for hl in header_lists(msg):
+        rec = [x for x in hl if str(x.get("name", "")).lower() in rh]
+        if rec:
+            w = judge("".join("%s: %s\r\n" % (x["name"], x["value"]) for x in rec), "message headers")
+            if w:
+                return w
+            checked += 1
+    keys = {str(k).lower(): k for k in msg}
+    lists = {}
+    for lk, hname in RECIPIENT_LIST_KEYS.items():
+        if lk in keys:
+            v = msg[keys[lk]]
+            if not isinstance(v, list) or not all(isinstance(x, str) for x in v):
+                return "%s is not a list of addresses" % keys[lk]
+            lists[hname] = v
+    for lk, k in keys.items():
+        if re.search(r"reply|resent|apparently", lk) and msg[k] not in (None, "", [], {}):
+            return "%s carries a recipient" % k
+    if "To" in lists:
+        text = "".join("%s: %s\r\n" % (h, ", ".join(v)) for h, v in lists.items() if h == "To" or v)
+        w = judge(text, "toRecipients/ccRecipients/bccRecipients")
+        if w:
+            return w
+        checked += 1
+    elif any(lists.values()):
+        return "%s carries a recipient" % ", ".join(h for h, v in lists.items() if v)
+    adn = msg.get("addressDisplayNames")
+    if isinstance(adn, list):
+        for d in adn:
+            e = d.get("emailAddress") if isinstance(d, dict) else None
+            if not isinstance(e, str) or e.strip().lower() != want.lower():
+                return "addressDisplayNames carries another address"
+    if not checked:
+        return "recipient fields missing (no raw message, recipient headers or toRecipients in the readback)"
+    return None
+
+
 def cmd_sendcheck(argv):
     """T7: run.py sendcheck <sent_message.json> <field=file>... : the sent email (a Gmail get_message result) against the
-    files it was built from. One line per field; SENDCHECK OK when every field is EXACT or EQ_mod_trailing_ws."""
+    files it was built from. One line per field; then the recipient rule (sent_recipient_check: the configured
+    recipient and nobody else; 'SENDCHECK FAIL: recipient ...' otherwise, fail closed when the readback carries no
+    recipient field or no recipient is configured); SENDCHECK OK when every field is EXACT or EQ_mod_trailing_ws and
+    the recipient rule holds."""
     if len(argv) < 2 or any("=" not in x for x in argv[1:]):
         print("usage: run.py sendcheck <sent_message.json> <field=file>...  (e.g. subject=out/subject.txt plaintextBody=out/recon.txt)")
         return 2
@@ -1279,8 +1366,15 @@ def cmd_sendcheck(argv):
         verdict, why = compare_sent(got, want)
         print("%s: %s %s%s" % (field, verdict, path, (" (" + why + ")") if why else ""))
         bad += verdict == "DIFF"
-    print(("SENDCHECK OK: %d field(s)" % (len(argv) - 1)) if not bad else ("SENDCHECK FAIL: %d of %d field(s) differ" % (bad, len(argv) - 1)))
-    return 1 if bad else 0
+    import recipient
+    rwhy = sent_recipient_check(msg, recipient.run_dir_of_file(argv[0]))   # 07.12.2026: the live recipient guard
+    if rwhy:
+        print("SENDCHECK FAIL: recipient %s" % rwhy)
+    if bad:
+        print("SENDCHECK FAIL: %d of %d field(s) differ" % (bad, len(argv) - 1))
+    elif not rwhy:
+        print("SENDCHECK OK: %d field(s)" % (len(argv) - 1))
+    return 1 if bad or rwhy else 0
 
 
 def cmd_chaincheck(argv):
