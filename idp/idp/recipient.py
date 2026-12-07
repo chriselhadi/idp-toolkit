@@ -59,6 +59,68 @@ def allowed(run_dir=None):
     return a, why
 
 
+# Every header that can carry a recipient of the message (07.12.2026). Only To may name one, and only the configured one.
+RECIPIENT_HEADERS = ("To", "Cc", "Bcc", "Resent-To", "Resent-Cc", "Resent-Bcc", "Reply-To", "Apparently-To")
+TOKEN = re.compile(r"[\w.+-]+@[\w.-]+")            # the checkers' old token regex: any such token must be the recipient
+CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+
+
+def message_recipients(msg, want, fold_case=True):
+    """(True, None) when the message goes to `want` and nobody else, else (False, why). Fail closed:
+    exactly one To header (a second one, even identical, fails); Cc, Bcc, Resent-To/-Cc/-Bcc, Reply-To and
+    Apparently-To carry nothing; the To header parses (email.utils.getaddresses, strict) to exactly one address,
+    a plain one (a quoted local part, an IP literal, an empty address, a group such as 'undisclosed-recipients:;'
+    or a control character fail); and every address-like token anywhere in those headers (display names and
+    comments included) is that one address. A display name ('Name <addr>') is accepted when it yields the one
+    address. `fold_case` keeps each checker's own case handling."""
+    from email.utils import getaddresses
+    if not want:
+        return False, "no recipient configured"
+
+    def same(a):
+        return a.lower() == want.lower() if fold_case else a == want
+    try:
+        lower = {h.lower(): h for h in RECIPIENT_HEADERS}
+        raw = {h: [] for h in RECIPIENT_HEADERS}       # as written: comments, encoded words and control bytes kept
+        for k, v in msg.raw_items():
+            if k.lower() in lower:
+                raw[lower[k.lower()]].append(str(v))
+        dec = {h: [str(v) for v in (msg.get_all(h) or [])] for h in RECIPIENT_HEADERS}   # encoded words decoded
+    except Exception as e:  # a header the parser cannot read
+        return False, "unreadable recipient header (%s)" % e.__class__.__name__
+    for h in RECIPIENT_HEADERS:
+        for v in raw[h] + dec[h]:
+            if CONTROL.search(v.replace("\r\n", "").replace("\n", "").replace("\t", " ")):
+                return False, "control character in %s" % h
+    if len(raw["To"]) != 1:
+        return False, "%d To headers (exactly one is allowed)" % len(raw["To"])
+    for h in RECIPIENT_HEADERS:
+        if h != "To" and any(v.strip() for v in raw[h] + dec[h]):
+            return False, "%s header carries a recipient" % h
+    to_raw = re.sub(r"\r?\n[ \t]", " ", raw["To"][0])
+    try:
+        pairs = getaddresses([to_raw])
+    except Exception as e:
+        return False, "To header does not parse (%s)" % e.__class__.__name__
+    addrs = [a for _, a in pairs]
+    if len(addrs) != 1:
+        return False, "%d addresses in To (exactly one is allowed)" % len(addrs)
+    a = addrs[0]
+    if not a or not PLAIN.match(a):
+        return False, "To address is not one plain address"
+    if not same(a):
+        return False, "To address is not the configured recipient"
+    for h in RECIPIENT_HEADERS:
+        for v in raw[h] + dec[h]:
+            if any(not same(t) for t in TOKEN.findall(v)):
+                return False, "another address-like token in %s" % h
+    for v in (to_raw,) + tuple(dec["To"]):
+        i = v.lower().find(a.lower())
+        if i < 0 or "@" in v[:i] + v[i + len(a):]:
+            return False, "To header carries another '@' besides the one address"
+    return True, None
+
+
 def run_dir_of_outdir(outdir):
     """The run dir of an <outdir> argument (its parent folder)."""
     return os.path.dirname(os.path.abspath(outdir))

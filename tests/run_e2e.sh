@@ -377,4 +377,7 @@ python3 "$T/tests/test_fellow.py" "$I" "$W/fellow" "$W/stages/stage" || fail fel
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
+# ---------------- Recipient headers checked strictly: every recipient header, one plain address (07.12.2026) ----------------
+python3 "$T/tests/test_recipient_headers.py" "$I" "$W/recipient_headers" || fail recipient_headers "tests/test_recipient_headers.py failed"
+
 echo "E2E OK: $W"

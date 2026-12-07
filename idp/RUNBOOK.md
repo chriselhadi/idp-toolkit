@@ -234,7 +234,10 @@ plain address (no comma, space or angle bracket). Preflight's INFO line names th
 every sent message against it (To, Cc and Bcc: that address and nobody else), and `preflight.py` names it in its
 INFO line. Fail closed, never a default: nothing configured, a value that is not one plain address (an empty
 `IDP_RECIPIENT` too), a recipient file that exists but cannot be read, or env and file that differ; each check
-then fails with "no recipient configured" and preflight prints a FAIL line and `PREFLIGHT FAILED`.
+then fails with "no recipient configured" and preflight prints a FAIL line and `PREFLIGHT FAILED`. The check reads every recipient header (07.12.2026): exactly one `To` header holding exactly one plain address,
+the configured one; `Cc`, `Bcc`, `Resent-To`/`-Cc`/`-Bcc`, `Reply-To` and `Apparently-To` must be empty or absent;
+a quoted local part, an IP literal, a group (`undisclosed-recipients:;`), a control character, a second `To` header
+or any other address-like text anywhere in those headers (a comment, an encoded display name) fails.
 
 ## Emails (up to four, in this order)
 
