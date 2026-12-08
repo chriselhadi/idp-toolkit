@@ -684,8 +684,11 @@ def build(a, S):
         S.note("build.py", l[:300])
     S.run("recap_html", [tool("recap_html.py"), S.p("out", "recap_email.txt"), S.p("out", "recap_email.html")], ok="RECAP HTML OK")
     cen = S.p("out", "census_wa.json") if S.has("out", "census_wa.json") else S.p("out", "census.json")
-    S.run("wa_handout", [tool("wa_handout.py"), S.p("out", "id_list_email.txt"), cen, S.p("synth.py"), S.p("out", "wa_handout.txt"),
-                         dmy(D)], ok="WA OK")
+    wo = S.run("wa_handout", [tool("wa_handout.py"), S.p("out", "id_list_email.txt"), cen, S.p("synth.py"), S.p("out", "wa_handout.txt"),
+                              dmy(D)], ok="WA OK")
+    for l in (wo or "").splitlines():   # 08.12.2026: card warnings (no numbered issue) go to the run note, never a gate
+        if l.startswith("WA WARN "):
+            S.note("wa_handout", l)
     sent = ["recap_email.txt", "recap_email.html", "wa_handout.txt", "delta2.html", "delta2.txt", "id_list_email.txt"]
     check_culture_alerts(S, S.p("out", "culture_alerts.txt"), keep_copy=True)   # the Drive file: dashes folded, never a gate
     S.run("checks_R text", [T("checks_R.py"), "text"] + [S.p("out", f) for f in sent], ok="CHECKS R OK")

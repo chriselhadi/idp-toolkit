@@ -6,11 +6,13 @@ Synthetic data only.
 Usage: test_wa_format.py <toolkit idp/idp dir> <workdir> <stage dir of test_stages.py>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TESTS OK" at the end.
 
-  W1  finished and running courses (finished struck through "~...~", running plain, start order, route unless IV,
-      frequency, no note, no AS-only "~"), a note saying stopped, a hand-written "On:" line replaced in place
+  W1  finished and running courses (a course whose last segment ended before today struck through "~...~", every
+      other one plain whatever its note says, a restart included; start order, unknown start last, route unless IV,
+      PR included, frequency, no note, no AS-only "~"), a hand-written "on abx:" line replaced in place
   W2  no course ("On: none"), many issues (On: after the last numbered issue), no numbered issue (WA WARN, never an
-      error), a culture line gets "Micro: ", a line that already says "Micro:" is kept
-  W3  checks_R text accepts the tilde; a dose in a WA line is still a WA ERROR
+      error), a culture line gets "Micro: " ("cx team" does not), "micro:" in any case is kept, "Micro BCx" gets the colon
+  W3  checks_R text accepts the tilde; a dose or a tilde in a WA line is still a WA ERROR; the rendered On: line gets the
+      full markup rule with only its paired strike tildes taken out
   D1  against the code before the change (commit pinned in tests/pinned_tree.py): run.py build gives the same files
       except out/wa_handout.txt, whose changes are On: lines and Micro: prefixes only; the Recap is byte identical
 """
@@ -48,7 +50,8 @@ open(P("idlist.txt"), "w").write("4th floor A:\n401 Alpha Example One CH\n402 Br
 SYNTH = {
     "A1": {"issues": [{"dx": "UTI (01/12) | x | improving", "abx": ["Ceftriax IV OD 01/12-04/12", "Mero IV q8h 04/12-"]}],
            "abx_other": ["Bactrim PO TIW ~20/11- (proph)", "Vanco IV x1 x1 02/12", "Fluco PO OD 03/12-06/12, 08/12-",
-                         "Cipro PO BID 05/12- (stopped 07/12)"]},
+                         "Cipro PO BID 05/12- (stopped 07/12)", "Metro PR TID 01/12-04/12", "Teico IV q12h 06/12- (to be stopped 10/12)",
+                         "Amik IV OD 01/12-03/12, 05/12- (stopped 03/12)", "Tige IV q12h ?-"]},
     "B2": {"issues": [{"dx": "Fever (06/12) | x | -", "abx": []}], "abx_other": []},
     "C3": {"issues": [{"dx": "CAP (01/12) | x | -", "abx": ["Piptazo IV q6h 01/12-"]},
                       {"dx": "CLABSI (03/12) | x | -", "abx": ["Dapto IV OD 03/12-"]},
@@ -56,11 +59,11 @@ SYNTH = {
     "D4": {"issues": [{"dx": "SSTI (07/12) | x | -", "abx": ["Cefazolin IV q8h 07/12-"]}], "abx_other": []},
 }
 WA = {
-    "A1": ["70F, DM2, CKD 3", "1. UTI, E. coli ESBL", "On: hand written story, to be replaced", "BCx 04/12 neg, UCx 01/12 ESBL",
-           "Afebrile since 05/12", "Plan: Mero 7 d"],
-    "B2": ["60M, no immunosuppression", "1. Fever, no source yet", "Micro: BCx 06/12 pending", "Plan: watch"],
+    "A1": ["70F, DM2, CKD 3", "1. UTI, E. coli ESBL", "on abx: hand written story, to be replaced", "BCx 04/12 neg, UCx 01/12 ESBL",
+           "Afebrile since 05/12, seen by the cx team", "Plan: Mero 7 d"],
+    "B2": ["60M, no immunosuppression", "1. Fever, no source yet", "micro: BCx 06/12 pending", "Plan: watch"],
     "C3": ["55M, AML on chemo", "1. CAP", "2. CLABSI, MRSA", "3. Candidemia", "Plan: TEE"],
-    "D4": ["45F, healthy", "Cellulitis left leg", "wound swab 07/12 MSSA", "Plan: 5 d"],
+    "D4": ["45F, healthy", "Cellulitis left leg", "Micro wound swab 07/12 MSSA", "Plan: 5 d"],
 }
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
 
@@ -86,19 +89,22 @@ rc, o, txt = wa()
 ok("w0_renders", rc == 0 and "WA OK: 4 patients" in o, o + txt)
 a1 = card(txt, "401").splitlines()
 ok("w1_on_line_finished_struck_running_plain", a1[3] == "On: Bactrim PO TIW 20/11-; ~Ceftriax OD 01/12-04/12~; "
-   "~Vanco x1 02/12~; Fluco PO OD 03/12-06/12, 08/12-; Mero q8h 04/12-; ~Cipro PO BID 05/12-~", a1)
+   "~Metro PR TID 01/12-04/12~; Amik OD 01/12-03/12, 05/12-; ~Vanco x1 02/12~; Fluco PO OD 03/12-06/12, 08/12-; Mero q8h 04/12-; "
+   "Cipro PO BID 05/12-; Teico q12h 06/12-; Tige q12h ?-", a1)
+ok("w1_note_never_strikes_an_open_course", "~Cipro" not in a1[3] and "~Teico" not in a1[3] and "~Amik" not in a1[3], a1[3])
 ok("w1_on_replaces_hand_written_in_place", a1[:3] == ["401 Alpha Example One CH", "70F, DM2, CKD 3", "1. UTI, E. coli ESBL"]
    and not any("hand written story" in x for x in a1), a1)
-ok("w2_culture_line_gets_micro", "Micro: BCx 04/12 neg, UCx 01/12 ESBL" in a1 and "Afebrile since 05/12" in a1, a1)
+ok("w2_culture_line_gets_micro", "Micro: BCx 04/12 neg, UCx 01/12 ESBL" in a1 and "Afebrile since 05/12, seen by the cx team" in a1, a1)
 b2 = card(txt, "402").splitlines()
 ok("w2_no_course_and_micro_kept", b2 == ["402 Bravo Example Two CH", "60M, no immunosuppression", "1. Fever, no source yet", "On: none",
-                                       "Micro: BCx 06/12 pending", "Plan: watch"], b2)
+                                       "micro: BCx 06/12 pending", "Plan: watch"], b2)
 c3 = card(txt, "403").splitlines()
 ok("w2_many_issues_on_after_last", c3[2:6] == ["1. CAP", "2. CLABSI, MRSA", "3. Candidemia",
                                                "On: Piptazo q6h 01/12-; Dapto OD 03/12-; Caspo OD 05/12-"], c3)
 d4 = card(txt, "404").splitlines()
 ok("w2_no_numbered_issue_warns", d4[1:4] == ["45F, healthy", "On: Cefazolin q8h 07/12-", "Cellulitis left leg"]
-   and "Micro: wound swab 07/12 MSSA" in d4 and "WA WARN D4: no numbered issue line" in o and rc == 0 and "WA OK" in o, (d4, o))
+   and "Micro: wound swab 07/12 MSSA" in d4 and "Micro: Micro" not in "\n".join(d4)
+   and "WA WARN D4: no numbered issue line" in o and rc == 0 and "WA OK" in o, (d4, o))
 ok("w1_running_on_the_end_day_is_plain", "~" not in wa("04.12.2026")[2].split("On: ")[1].split("\n")[0].split(";")[1], wa("04.12.2026")[2])
 rc, o, txt = wa()
 r = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", P("wa_handout.txt")], capture_output=True, text=True)
@@ -110,6 +116,11 @@ ok("w3_dose_in_wa_line_still_an_error", "WA ERROR B2: dose in:" in o, o)
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, dict(WA, B2=WA["B2"][:2] + ["fever spiking ~ daily"])))
 rc, o, _ = wa()
 ok("w3_tilde_in_a_wa_line_still_an_error", "WA ERROR B2: WhatsApp markup in:" in o, o)
+S2 = dict(SYNTH, B2={"issues": [], "abx_other": ["odd_course 01/12-"]})   # an unparsed line with an underscore
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (S2, WA))
+rc, o, _ = wa()
+ok("w3_full_markup_rule_on_the_on_line", "WA ERROR B2: WhatsApp markup in: On: odd_course 01/12-" in o, o)
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
 
 # ======================================================================= D1 against the code before the change (pinned)
 ref = pinned_tree.BEFORE_WA_FORMAT
@@ -142,6 +153,7 @@ if MAIN:
     strip = lambda L: [l[7:] if l.startswith("Micro: ") and l[7:] in mw else l for l in L if not l.startswith("On:")]
     ok("d1_wa_changes_are_on_and_micro_lines", strip(bw) == [l for l in mw if not l.startswith("On:")]
        and all(l.startswith("On:") for l in gone) and all(l.startswith(("On: ", "Micro: ")) for l in new), (gone, new))
+    ok("d1_wa_warn_in_the_build_note", "wa_handout: WA WARN " in b[2] and "STAGE OK: build" in b[2], b[2][-800:])
     ok("d1_recap_unchanged", m1[1]["out/recap_email.txt"] == b[1]["out/recap_email.txt"]
        and m1[1]["out/recap_email.html"] == b[1]["out/recap_email.html"])
 else:

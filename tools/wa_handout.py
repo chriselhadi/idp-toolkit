@@ -10,14 +10,16 @@ Card format (Chris 08.12.2026), applied by the toolkit to the synth's WA lines, 
 unchanged):
   - the active issues are numbered "1. ", "2. " ... (the synth writes them; a card without a numbered line gets a
     WA WARN, never an error);
-  - "On: " lists every antimicrobial course of the synth (issues' abx and abx_other) in start order,
-    "<Drug>[ route if not IV] <freq> <date segments>", "; "-joined; a finished course (its last segment ended before
-    today, or its note says stopped, finished or completed) is struck through, "~<course>~"; running courses stay plain;
-    no note, no dose; "On: none" when there is no course. It replaces a hand-written "On:" line in place, else it goes
-    right after the last numbered issue line (no numbered line: after the first WA line). "~" is only ever the
-    strikethrough marker (an AS-only date's "~" is left out here);
-  - a WA line that names a culture (cx, culture, BCx, UCx, Spx, swab, Gram stain) and is not an issue, On or Plan line
-    gets "Micro: " in front, unless it already starts with "Micro:"."""
+  - "On: " lists every antimicrobial course of the synth (issues' abx and abx_other) in start order (an unknown start
+    last), "<Drug>[ route if not IV] <freq> <date segments>", "; "-joined; a course whose LAST date segment has an end
+    date before today is struck through, "~<course>~" (its end date is part of the dates shown); every other course,
+    an open or restarted one included, stays plain whatever its note says; no note, no dose; "On: none" when there is no
+    course. It replaces a hand-written "On:" or "On abx:" line (any case) in place, else it goes right after the last
+    numbered issue line (no numbered line: after the first WA line). "~" is only ever the strikethrough marker: an
+    AS-only approximate date is shown without its "~";
+  - a WA line that names a culture (culture, cx, BCx, UCx, Sp, stool, swab, blood, urine, sputum, CSF, PCR, MRSA screen;
+    a whole word, not "cx team") and is not an issue, On or Plan line gets "Micro: " in front; "micro:" in any case is
+    kept, and "Micro BCx ..." without a colon becomes "Micro: BCx ..."."""
 import sys, json, re, runpy, os
 import datetime as _dt
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "idp", "idp"))
@@ -47,15 +49,17 @@ BAD = [(r"[–—]", "dash"), (r"\d+(\.\d+)?\s*(mg|mcg|g|units?|iu)\b", "dose"),
        (r"\d{1,2}/\d{1,2}\s+to\s+\d{1,2}/\d{1,2}", "' to ' between dates (use a hyphen: 14/10-19/10)")]
 
 
-CULT = re.compile(r"\b(cx|cultures?|bcx|ucx|spx|swabs?|gram\s+stain)\b", re.I)
-DONE = re.compile(r"\b(stopped|finished|completed)\b", re.I)
+CULT = re.compile(r"\b(?:cultures?|cx|bcx|ucx|spx?|stool|swabs?|blood|urine|sputum|csf|pcr|mrsa\s+screen)\b", re.I)
+CX_TEAM = re.compile(r"\bcx\s+team\b", re.I)
+ON_LINE = re.compile(r"^\s*on\s*(?:abx)?\s*:", re.I)        # a hand-written On: / On abx: line (replaced)
+MICRO = re.compile(r"^\s*micro\b\s*(:)?\s*", re.I)
 ISSUE = re.compile(r"^\d+\.\s")
+SEG = re.compile(r"^(x1 )?~?(\d{1,2}/\d{1,2}|\?)(-)?(?:~?(\d{1,2}/\d{1,2}))?$")
 
 
-def course_text(ab):
-    """'Mero IV q8h ~01/12-05/12 (note)' -> 'Mero q8h 01/12-05/12': drug, route unless IV, frequency (not '?' and not
-    x1 before an x1 segment), segments as written without the AS-only '~'; no note."""
-    m = ABX_RE.match(ab)
+def course_text(m, ab):
+    """Drug, route unless IV, frequency (not '?' and not x1 before an x1 segment), segments as written without the
+    AS-only '~' (an approximate date is shown as written, without its marker: '~' is the strikethrough); no note."""
     if not m:
         return re.sub(r"\s*\([^()]*\)\s*$", "", ab).replace("~", "").strip()
     route, fr, segs = m.group("route") or "", m.group("freq"), m.group("segs").replace("~", "")
@@ -65,17 +69,33 @@ def course_text(ab):
     return " ".join(parts + [segs])
 
 
+def course_dates(m, ref):
+    """(start, end of the last segment or None while it is open) from the ABX_RE match, as dates; None when unknown."""
+    if not m:
+        return None, None
+    segs = m.group("segs").split(", ")
+    f, l = SEG.match(segs[0]), SEG.match(segs[-1])
+    start = datamodel.parse_day(f.group(2), ref)[0] if f and f.group(2) != "?" else None
+    end = None
+    if l and l.group(2) != "?":
+        if l.group(1) or not l.group(3):          # x1 dd/mm, or a bare date: one administration
+            end = datamodel.parse_day(l.group(2), ref)[0]
+        elif l.group(4):                           # dd/mm-dd/mm
+            end = datamodel.parse_day(l.group(4), ref)[0]
+    return start, end
+
+
 def on_line(e, today_iso):
-    """The 'On:' line of one synth entry: every course in start order, finished ones struck through."""
+    """The 'On:' line of one synth entry: every course in start order (an unknown start last); a course whose last
+    date segment ended before today is struck through, "~...~"; every other course stays plain."""
     ref = _dt.date.fromisoformat(today_iso)
     lines = [ab for iss in e.get("issues") or [] for ab in iss.get("abx") or []] + list(e.get("abx_other") or [])
     rows = []
     for k, ab in enumerate(lines):
-        rec = datamodel.parse_abx(ab, ref)
-        txt = course_text(ab)
-        done = (rec.get("parse_ok") and not rec.get("running") and rec.get("stop") and rec["stop"] < today_iso) \
-            or bool(DONE.search(rec.get("note") or ""))
-        rows.append((rec.get("start") or "9999", k, "~%s~" % txt if done else txt))
+        m = ABX_RE.match(ab)
+        start, end = course_dates(m, ref)
+        txt = course_text(m, ab)
+        rows.append((start.isoformat() if start else "9999", k, "~%s~" % txt if end and end < ref else txt))
     rows.sort()
     return "On: " + ("; ".join(t for _a, _k, t in rows) if rows else "none")
 
@@ -85,15 +105,19 @@ def card_body(body, e, today_iso):
     issue line is numbered."""
     out, warn = [], []
     for i, b in enumerate(body):
-        if b.startswith("On:"):
+        if ON_LINE.match(b):
             continue                                  # replaced by the rendered line below
-        if i > 0 and not ISSUE.match(b) and not b.startswith(("Micro:", "Plan:")) and CULT.search(b):
+        mm = MICRO.match(b)
+        if mm:
+            if not mm.group(1):                       # "Micro BCx ..." -> "Micro: BCx ..."
+                b = "Micro: " + b[mm.end():]
+        elif i > 0 and not ISSUE.match(b) and not b.lower().startswith("plan:") and CULT.search(CX_TEAM.sub(" ", b)):
             b = "Micro: " + b
         out.append(b)
     on = on_line(e, today_iso)
-    pos = next((j for j, b in enumerate(body) if b.startswith("On:")), None)
+    pos = next((j for j, b in enumerate(body) if ON_LINE.match(b)), None)
     if pos is not None:
-        pos = sum(1 for b in body[:pos] if not b.startswith("On:"))
+        pos = sum(1 for b in body[:pos] if not ON_LINE.match(b))
     else:
         nums = [j for j, b in enumerate(out) if ISSUE.match(b)]
         pos = nums[-1] + 1 if nums else min(1, len(out))
@@ -158,8 +182,9 @@ for i, s in enumerate(LINES):
     body, w = card_body(body, SYNTH.get(pid) or {}, TODAY)   # Chris 08.12.2026: On:, Micro:, numbered issues
     warns += ["%s: %s" % (pid, x) for x in w]
     on = next(b for b in body if b.startswith("On: "))
-    for rx, what in BAD[:2] + BAD[3:]:   # the rendered On: line: no dash, dose, asterisk ...; "~" is its strikethrough
-        if re.search(rx, on, re.I): err.append("%s: %s in: %s" % (pid, what, on))
+    bare = re.sub(r"~([^~\s][^~]*[^~\s]|[^~\s])~", r"\1", on)   # only the paired strike tildes come out
+    for rx, what in BAD:   # the full rule on the rendered On: line (an unpaired ~, _, `, * still an error)
+        if re.search(rx, bare, re.I): err.append("%s: %s in: %s" % (pid, what, on))
     out += [s] + body + fl + [""]
 for p in P:
     if p["pid"] not in seen: err.append(p["pid"] + " on census but not in the ID list")
