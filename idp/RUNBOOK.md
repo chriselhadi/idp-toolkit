@@ -441,6 +441,26 @@ bilateral effusions, new RLL/RML consolidation" not "pan CTA on 26/08 showed lar
 loculated right and large left pleural effusions with new right lower and middle lobe
 consolidation".
 
+## Phonetic name matching (Chris 08.12.2026)
+
+Chris: "Patient names are approximated phonetically, not by letters." `phonetic.py` writes a name as a rough phoneme
+key (kh, q, c and k one sound; sh and ch one; th, dh, d and z one; j, dj and g one; a leading y before a vowel as j; ph
+as f; h before a consonant dropped; a final e after a consonant dropped; every run of vowels one vowel; double letters
+single; token order and particles el, al, abou, bin ... ignored): Marie / Mary, Kudsi / Cudsi / Codsi, Joseph / Yusuf,
+Haymari / Hemeiri, Mohamad / Mohammed / Muhammad, Jamal / Gamal, Melhem / Melhim, Chadia / Shadia, Haddad / Hadad and
+Itani / Eteni each share one key. The key is coarse on purpose (Rami and Rima share one), so it never links on its own:
+- `match.Registry.find`: exact name, then the close match exactly as before, and only then the phonetic candidate. It
+  links only when exactly one record sounds alike (a different stored MRN vetoes it) and the ages agree: the source's age
+  (the AS list row, a handoff row's stated age) and the record's one-liner age both known, at most 1 year apart. flags.txt
+  says `phonetic match: 'X' ~ P0012 (Y), age 65 and 65: accepted, check`, or, for one candidate that did not link,
+  `... not linked, no MRN or age agreement`, or, for two records alike, `... records sound alike, not linked`. A one-word
+  name never matches by sound (surname-only stays as before). Roster and email names carry no age, so they only get
+  the flag.
+- `match.ward_lookup`: a ward row whose name sounds the same links only when its stated age agrees with the patient's
+  (flag `phonetic match: ward row ...: linked, check`).
+Name matching elsewhere (id_list, email_roster, idp9 ID-list pairing, coverage gate, state merge, AMS lookup) is
+unchanged.
+
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)
 
 One module, `freq.py`, defines the frequency of an abx line; the renders are unchanged (the Recap still drops it, no

@@ -21,6 +21,7 @@ keeps as_missing_days for the next delta.
 import sys, os, re, json, argparse, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump)
+import phonetic  # noqa: E402  phonetic name keys (Chris 08.12.2026): an extra candidate, never before exact or close
 
 
 def load_opt(p):
@@ -68,7 +69,7 @@ class Registry:
         self.next = state.get("next_pid", 1)
         self.flags = []
 
-    def find(self, name, mrn=None):
+    def find(self, name, mrn=None, age=None):
         nn = norm_name(name)
         if mrn:
             for pid, rec in self.p.items():
@@ -97,6 +98,31 @@ class Registry:
         if best and score >= 0.5 and len(toks) >= 2:
             self.flags.append("close match: '%s' -> %s (%s), jaccard %.2f: accepted, check" % (name, best, self.p[best]["name"], score))
             return best, "close"
+        return self.find_phonetic(name, mrn, age)
+
+    def find_phonetic(self, name, mrn=None, age=None):
+        """Chris 08.12.2026: names are approximated phonetically. Only when neither the exact nor the close match found
+        anyone: the records whose name (or an alias) has the same phonetic key (phonetic.name_key, 2 tokens or more).
+        It links only when exactly one record has that key (a different stored MRN vetoes it) and the ages agree: the
+        caller's age (the AS list) and the record's one-liner age both known, at most 1 year apart. Otherwise nothing
+        is linked and, for one candidate, the flag says why. A key matching two or more records never links."""
+        if len(phonetic.name_key(name)) < 2:
+            return None, None
+        cands = [pid for pid, rec in self.p.items()
+                 if not (mrn and rec.get("mrn") and rec["mrn"] != mrn)
+                 and any(phonetic.phon_match(name, a) for a in [rec["name"]] + rec.get("aliases", []))]
+        if len(cands) != 1:
+            if cands:
+                self.flags.append("phonetic match: '%s' ~ %s: %d records sound alike, not linked"
+                                  % (name, ", ".join("%s (%s)" % (c, self.p[c]["name"]) for c in cands), len(cands)))
+            return None, None
+        pid = cands[0]
+        qa, ra = age_int(age), text_age((self.p[pid].get("synth") or {}).get("one_liner", ""))
+        if qa is not None and ra is not None and abs(qa - ra) <= 1:
+            self.flags.append("phonetic match: '%s' ~ %s (%s), age %d and %d: accepted, check" % (name, pid, self.p[pid]["name"], qa, ra))
+            return pid, "phonetic"
+        self.flags.append("phonetic match: '%s' ~ %s (%s): not linked, no MRN or age agreement (age %s, record %s)"
+                          % (name, pid, self.p[pid]["name"], "?" if qa is None else qa, "?" if ra is None else ra))
         return None, None
 
     def add(self, name, mrn, today):
@@ -286,6 +312,9 @@ PEDS_DOC = "Pediatrics"
 SLOTS = ("floors", "icu", "cardio", "neuro", "peds")   # parse_wards doc slots (in/<slot>.json)
 
 
+PHONETIC_FLAGS = []   # ward rows linked by sound (ward_lookup); written to flags.txt with the others
+
+
 def ward_lookup(wards, name, room=None, age=None, mrn=None):
     """Find ward rows for a patient by phonetic name, never by room (Gemini/Chris 02.11.2026: rooms change and
     are shared; a room never identifies a patient). A row whose stated age differs from the patient's by more
@@ -314,6 +343,12 @@ def ward_lookup(wards, name, room=None, age=None, mrn=None):
         j = name_sim(name, row_name(row.get("name", "")))
         if j >= 0.5:
             hits.append((j, row, False))
+        elif age and text_age(row.get("text")) is not None and abs(text_age(row.get("text")) - age) <= 1 \
+                and phonetic.phon_match(name, row_name(row.get("name", ""))):
+            # Chris 08.12.2026: a row whose name sounds the same links only when its stated age agrees too
+            hits.append((0.5, row, False))
+            PHONETIC_FLAGS.append("phonetic match: ward row '%s' (%s) ~ '%s', age %d: linked, check"
+                                  % (row_name(row.get("name", "")), row.get("doc") or "ward", name, age))
     if age:
         hits = [h for h in hits if h[2] or text_age(h[1].get("text")) is None or abs(text_age(h[1].get("text")) - age) <= 1]
     # A second-doc row (cardio/neuro) with a different admission date from the owning floors/ICU row is another
@@ -690,7 +725,7 @@ def main():
         # Rule C (Chris, 28.11.2026): no AS list by 08:00 Beirut. Yesterday's list gives rooms only: no membership
         # change and no delta from it (the delta follows when today's list arrives).
         for p in ((as_yday or {}).get("patients") or []):
-            pid, how = reg.find(p["name"], p.get("mrn"))
+            pid, how = reg.find(p["name"], p.get("mrn"), p.get("age"))
             if pid and pid in census and p.get("room") and p["room"] != "?" \
                     and not mrn_differs(census[pid].get("mrn") or reg.p[pid].get("mrn"), p.get("mrn")):
                 rec = census[pid]
@@ -701,7 +736,7 @@ def main():
                      % (dt.date.fromisoformat(today).strftime("%d.%m.%Y"), (as_yday or {}).get("list_date") or "none"))
     elif as_today:
         for p in as_today["patients"]:
-            pid, how = reg.find(p["name"], p["mrn"])
+            pid, how = reg.find(p["name"], p["mrn"], p.get("age"))
             newly = bool(Y_MRNS) and bool(p.get("mrn")) and p["mrn"] not in Y_MRNS
             if newly and not p.get("once_only") and pid in removed_today:
                 flags.append("removed today (%s) and new on today's AS list: kept off, re-enters when a later source names them" % pid)
@@ -777,7 +812,7 @@ def main():
             if rr and same[0].get("room") not in (None, "?", rr):
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, same[0].get("room"), same[0]["pid"]))
             continue
-        pid, how = reg.find(nm)
+        pid, how = reg.find(nm, None, text_age(row.get("text")))   # the row's stated age lets a phonetic match link
         if pid and how == "close":
             # never by room (02.11.2026): a fuzzy name hit is another patient only when the stated ages disagree
             ra, pa = text_age(row.get("text")), patient_age(census.get(pid) or reg.p[pid])
@@ -1015,6 +1050,7 @@ def main():
         state["run_stats"]["peds_left_out"] = bool(peds_out)
     jdump(state, os.path.join(a.out, "state_matched.json"))
     flags += reg.flags[len(flags) and 0:]  # registry flags gathered during matching
+    flags += PHONETIC_FLAGS                 # ward rows linked by sound (08.12.2026)
     seen = set(); fl = [f for f in flags if not (f in seen or seen.add(f))]
     open(os.path.join(a.out, "flags.txt"), "w", encoding="utf-8").write("\n".join(fl) + ("\n" if fl else ""))
     open(os.path.join(a.out, "pending_check.txt"), "w", encoding="utf-8").write("\n".join(pend_lines) + ("\n" if pend_lines else ""))
