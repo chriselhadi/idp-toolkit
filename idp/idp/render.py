@@ -7,22 +7,23 @@ Writes outdir/render.json and outdir/recap_concise.txt. Prints counts only.
 import sys, os, re, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm, ddmm, handout_vitals
+from segdates import seg_start, seg_end  # year boundary (08.12.2026)
 from validate_synth import load_synth, ABX_RE, PEND_RE
 import idp9  # OVERLAY_9
 
 
 def seg_days(segs, today):
     """Days inside segments, each end minus start (open segment ends today; started today = D0). None if any date unknown."""
-    y = int(today[:4]); total = 0
+    ref = dt.date.fromisoformat(today); total = 0
     for seg in segs.split(", "):
         m = re.match(r"^~?(\d{2}/\d{2})-~?(\d{2}/\d{2})?$", seg)
         if m:
-            a = iso_from_ddmm(m.group(1), y); b = iso_from_ddmm(m.group(2), y) if m.group(2) else today
+            # year boundary (08.12.2026): the start against today, the end against its own start
+            a = seg_start(m.group(1), ref)
+            b = seg_end(m.group(2), a) if m.group(2) else ref
             if not a or not b:
                 return None
-            if a > today:  # a start after today means the drug is dated last year
-                a = iso_from_ddmm(m.group(1), y - 1)
-            total += (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days  # today - start (started today = D0), as the app counts
+            total += (b - a).days  # today - start (started today = D0), as the app counts
         elif seg.startswith("x1 "):
             total += 0  # a single dose adds no day
         else:

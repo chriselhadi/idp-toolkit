@@ -441,6 +441,16 @@ bilateral effusions, new RLL/RML consolidation" not "pan CTA on 26/08 showed lar
 loculated right and large left pleural effusions with new right lower and middle lobe
 consolidation".
 
+## Course segments across the new year (08.12.2026)
+
+A course segment's dd/mm dates are resolved in order: the start against today (the year that puts it at most 31 days
+ahead and less than 330 days back, `segdates.seg_start`, datamodel.parse_day's rule), the end against its own start (the
+same year, else the next: `segdates.seg_end`), so on 05/01/2027 `Mero IV q8h 20/12-03/01` runs 20/12/2026 to 03/01/2027
+and an end more than 31 days ahead stays ahead. validate_synth (segment order), datamodel.parse_abx (data model and
+export), render.seg_days and render_wa (Recap day counts, start order) use it. validate_synth still errors on a
+segment whose end falls before its start unless it can cross the new year (start July to December, end January to
+June): `10/12-05/12` is a typo, `20/12-03/01` is not.
+
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)
 
 One module, `freq.py`, defines the frequency of an abx line; the renders are unchanged (the Recap still drops it, no

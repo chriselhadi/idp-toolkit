@@ -11,6 +11,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from segdates import seg_end  # noqa: E402
 from freq import FREQ_RE  # noqa: E402  the reader token (07.12.2026): every old token plus TIW, MWF, BIW, qod ... (freq.py)
 
 ROUTES = {"IV", "PO", "IM", "SC", "INH", "NEB", "IT", "TOP"}
@@ -69,6 +70,8 @@ def parse_abx(line, ref, issue=None):
             e_date, e_approx, is_open = None, False, True
         else:
             e_date, e_approx = parse_day(b, ref)
+            if s_date:   # year boundary (08.12.2026): the end against its own start (20/12-03/01, an end > 31 days ahead)
+                e_date = seg_end(b.lstrip("~"), s_date)
             is_open = False
         days = 0
         if s_date:
