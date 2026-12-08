@@ -441,35 +441,33 @@ bilateral effusions, new RLL/RML consolidation" not "pan CTA on 26/08 showed lar
 loculated right and large left pleural effusions with new right lower and middle lobe
 consolidation".
 
-## Phonetic name matching (Chris 08.12.2026)
+## Phonetic name matching (Chris 08.12.2026): candidates, flag only
 
 Chris: "Patient names are approximated phonetically, not by letters." `phonetic.py` writes a name as a rough phoneme
 key and keeps its consonant skeleton: kh, q, c and k one sound; sh and ch one; th, dh, d and z one; j, dj, g and gh
-one; a leading y before a vowel as j; ph as f; h before a consonant dropped; every vowel and y after the first letter
-dropped (a leading vowel kept as one "a"); double letters single; token order and particles el, al, abou, bin ...
-ignored, and a particle joined to the name (abou, abu, bou, el + a consonant) taken off. The owner's own example
-names are in the owner's request, not in this repository; the tests use invented names that exercise the same rules
-(Qudrafi / Kodrafy / Cudrafi, Vaymori / Veimauri, Polhem / Polhim, Dravelko / Travelko), plus common first names such as
-Marie / Mary, Joseph / Yusuf, Mohamad / Mohammed / Muhammad, Jamal / Gamal, Chadia / Shadia, Fatima / Fatmeh / Fatme,
-Aisha / Ayesha, Ghassan / Gassan, Haddad / Hadad and Abou Khalil / Aboukhalil. The key is coarse on purpose (Rami and
-Rima share one, so do Omar and Amar). A wrong link would attribute one patient's antimicrobials and cultures to another,
-so the key never links on its own and most paths only flag:
-- `match.Registry.find` (state records): MRN, then exact name, then the close match exactly as before, and only then
-  the sound-alike candidate. It links only when ALL hold: exactly one record sounds alike (a different stored MRN takes
-  a record out); the source carries no MRN (a source with an MRN never links by sound, so no MRN is ever written into
-  a record from a link by sound); the record is active (an archived or removed record is never revived by sound); the
-  source's age and the record's one-liner prefix age are both known and at most 1 year apart; the sexes agree when both
-  are known. flags.txt says `phonetic match: 'X' ~ P0012 (Y), age 65 and 65: accepted, check`, or
-  `phonetic candidate: 'X' ~ P0012 (Y): NOT linked (<why>)`. A one-word name never matches by sound.
-  - Flag only (never links by sound): the roster and email names (no age), the AS list rows (they carry an MRN), and
-    the Cs ID / UC ID handoff pass. in_hospital_seen and the other ward row checks use exact and close names only.
-- `match.ward_lookup`, the per-patient ward row lookup only: when no row matched by MRN or by name, a non-Pediatrics row
-  whose name sounds like the patient's links only when it sounds like exactly one known person (census and state), its
-  stated age agrees with the patient's (AS list age, else the one-liner prefix) within 1 year, and its stated sex agrees
-  when both are known; otherwise `phonetic candidate: ward row ...: NOT linked (<why>)`. A link says
-  `phonetic match: ward row ...: linked, check`. Flags are written after the age and admission date filters, per run.
-Name matching elsewhere (id_list, email_roster, idp9 ID-list pairing, coverage gate, state merge, AMS lookup) is
-unchanged.
+one; a leading y before a vowel as j; ph as f; x as ks; h before a consonant dropped; every vowel and y after the first
+letter dropped (a leading vowel kept as one "a"); double letters single; token order and particles el, al, abou, bin ...
+ignored, and a particle joined to the name (abou, abu, bou, el + a consonant) taken off. The owner's own example names
+are in the owner's request, not in this repository; the tests use invented names that exercise the same rules
+(Bexuri / Beksury, Folmay / Pholmey, Karnuto / Qarnuto / Carnuto, Wuzelin / Wudhelin) and common first names (Marie /
+Mary, Joseph / Yusuf, Mohamad / Muhammad, Jamal / Gamal, Chadia / Shadia, Fatima / Fatmeh / Fatme, Aisha / Ayesha,
+Ghassan / Gassan).
+
+FLAG ONLY. Sound linking is deliberately NOT done: the second review of PR 54 found wrong attribution risks (a link by
+sound can put one patient's antimicrobials and cultures on another). The key is coarse on purpose (Rami and Rima share
+one, so do Omar and Amar). No patient, record or ward row is ever linked by sound; census.json, ward_rows.json and the
+state are exactly what they would be without it. match.py only adds lines to out/flags.txt:
+- `phonetic candidate: 'X' ~ P0012 (Y): NOT linked, flag only (age 65 and 64: within a year; sex M and M: agree;
+  MRN ? and 1234: no conflict; active record)`: a roster, AS list, email or Cs ID / UC ID handoff name that matched no
+  record by MRN, exact or close name, one line per state record that sounds alike. Ages: the source's and the record's
+  one-liner prefix; sex: M/F after an age, or male, man, boy / female, woman, girl in the leading header; MRN: same,
+  CONFLICT or no conflict; whether the record is archived or removed.
+- `phonetic candidate: ward row 'X' (floors) ~ P0012 'Y': NOT linked, flag only (age 61 and 60: within a year; sex M and
+  M: agree; MRN 5678 and ?: no conflict)`: a non-Pediatrics ward row that sounds like a census patient none of whose rows
+  matched by MRN or name. The row's age is read from its leading header only.
+The roster and synthesis agent (with the sources) resolves each candidate: when it is the same patient, it writes the
+right name or an alias into roster.txt; otherwise it leaves it. Name matching elsewhere (id_list, email_roster, idp9
+ID-list pairing, coverage gate, state merge, AMS lookup) is unchanged.
 
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)
 

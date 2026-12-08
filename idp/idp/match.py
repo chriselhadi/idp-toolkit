@@ -21,7 +21,7 @@ keeps as_missing_days for the next delta.
 import sys, os, re, json, argparse, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump)
-import phonetic  # noqa: E402  phonetic name keys (Chris 08.12.2026): an extra candidate, never before exact or close
+import phonetic  # noqa: E402  phonetic name keys (Chris 08.12.2026): flag only, never a link
 
 
 def load_opt(p):
@@ -69,7 +69,7 @@ class Registry:
         self.next = state.get("next_pid", 1)
         self.flags = []
 
-    def find(self, name, mrn=None, age=None, sex=None, sound="link"):
+    def find(self, name, mrn=None, age=None, sex=None):
         nn = norm_name(name)
         if mrn:
             for pid, rec in self.p.items():
@@ -98,50 +98,25 @@ class Registry:
         if best and score >= 0.5 and len(toks) >= 2:
             self.flags.append("close match: '%s' -> %s (%s), jaccard %.2f: accepted, check" % (name, best, self.p[best]["name"], score))
             return best, "close"
-        return self.find_phonetic(name, mrn, age, sex, sound == "link")
-
-    def find_phonetic(self, name, mrn=None, age=None, sex=None, link=True):
-        """Chris 08.12.2026: names are approximated phonetically. Only when neither the exact nor the close match found
-        anyone: the records whose name (or an alias) has the same phonetic key (phonetic.name_key, 2 tokens or more).
-        It links only when ALL hold: exactly one such record (a different stored MRN takes a record out); the source
-        carries no MRN (a source with an MRN never links by sound: the record's MRN would have matched, and an MRN is
-        never written into a record from a link by sound); the record is active (never an archived or removed one);
-        the source's age and the record's one-liner prefix age both known and at most 1 year apart; the sexes agree
-        when both are known; and the caller allows a link (link=False: flag only). Otherwise nothing is linked and the
-        flag says why ("phonetic candidate: ... NOT linked (...)")."""
-        if len(phonetic.name_key(name)) < 2:
-            return None, None
-        cands = [pid for pid, rec in self.p.items()
-                 if not (mrn and rec.get("mrn") and rec["mrn"] != mrn)
-                 and any(phonetic.phon_match(name, a) for a in [rec["name"]] + rec.get("aliases", []))]
-        if not cands:
-            return None, None
-        if len(cands) > 1:
-            self.flags.append("phonetic candidate: '%s' ~ %s: NOT linked (%d records sound alike)"
-                              % (name, ", ".join("%s (%s)" % (c, self.p[c]["name"]) for c in cands), len(cands)))
-            return None, None
-        pid = cands[0]
-        rec = self.p[pid]
-        ol = (rec.get("synth") or {}).get("one_liner", "")
-        qa, ra, rs = age_int(age), one_liner_age(ol), sex_of(ol, True)
-        qs = (sex or "").upper()[:1] or None
-        if mrn:
-            why = "the source carries an MRN the record does not match"
-        elif rec.get("archived") or rec.get("active") is False:
-            why = "an archived or removed record is never revived by sound"
-        elif qa is None or ra is None:
-            why = "no age on both sides (age %s, record %s)" % ("?" if qa is None else qa, "?" if ra is None else ra)
-        elif abs(qa - ra) > 1:
-            why = "ages %d and %d" % (qa, ra)
-        elif qs and rs and qs != rs:
-            why = "sexes %s and %s" % (qs, rs)
-        elif not link:
-            why = "flag only on this path"
-        else:
-            self.flags.append("phonetic match: '%s' ~ %s (%s), age %d and %d: accepted, check" % (name, pid, rec["name"], qa, ra))
-            return pid, "phonetic"
-        self.flags.append("phonetic candidate: '%s' ~ %s (%s): NOT linked (%s)" % (name, pid, rec["name"], why))
+        self.phonetic_candidates(name, mrn, age, sex)
         return None, None
+
+    def phonetic_candidates(self, name, mrn=None, age=None, sex=None):
+        """Chris 08.12.2026, phonetic names: FLAG ONLY (second review of PR 54: a link by sound risks attributing one
+        patient's antimicrobials and cultures to another, so nothing is ever linked by sound). When neither MRN, exact
+        nor close match found anyone, every record whose name or an alias sounds like the source's (phonetic.phon_match,
+        2 tokens or more) gets one flag line with the facts the roster and synthesis agent needs to judge it: the ages
+        (source and the record's one-liner prefix), the sexes, the MRNs and whether the record is archived. The agent
+        resolves a true match by writing the right name or alias into roster.txt."""
+        if len(phonetic.name_key(name)) < 2:
+            return
+        for pid, rec in self.p.items():
+            if any(phonetic.phon_match(name, a) for a in [rec["name"]] + rec.get("aliases", [])):
+                ol = (rec.get("synth") or {}).get("one_liner", "")
+                state = "archived or removed record" if (rec.get("archived") or rec.get("active") is False) else "active record"
+                self.flags.append("phonetic candidate: '%s' ~ %s (%s): NOT linked, flag only (%s; %s; %s; %s)"
+                                  % (name, pid, rec["name"], age_fact(age_int(age), one_liner_age(ol)),
+                                     sex_fact((sex or "").upper()[:1] or None, sex_of(ol)), mrn_fact(mrn, rec.get("mrn")), state))
 
     def add(self, name, mrn, today):
         pid = "P%04d" % self.next; self.next += 1
@@ -330,17 +305,55 @@ PEDS_DOC = "Pediatrics"
 SLOTS = ("floors", "icu", "cardio", "neuro", "peds")   # parse_wards doc slots (in/<slot>.json)
 
 
-_SEX_OL = re.compile(r"^\W*\d{1,3}\s*-?\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b)?\s*([MF])\b", re.I)
-_SEX_TXT = re.compile(r"\b\d{1,3}\s*-?\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b)?\s*([MF])\b", re.I)
+_SEX_WORD = re.compile(r"\b(?:(female|woman|girl|lady)|(male|man|boy|gentleman))\b", re.I)
+_SEX_AGE = re.compile(r"^\W*\d{1,3}\s*-?\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b|year[- ]old\b)?\s*([MF])\b", re.I)
+_HDR_AGE = re.compile(r"^\W*(\d{1,3})\s*-?\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b|year[- ]old\b|[MF]\b)", re.I)
 
 
-def sex_of(text, prefix_only=False):
-    """'M' or 'F' stated with an age ('34M', '35 yo F'), else None; prefix_only: a one-liner's prefix only."""
-    m = (_SEX_OL.match if prefix_only else _SEX_TXT.search)(text or "")
-    return m.group(1).upper() if m else None
+def sex_of(text):
+    """'M' or 'F' from the leading header of a one-liner or ward row: an age with M or F ('34M', '35 yo F'), or the
+    words male, man, boy / female, woman, girl before its first comma, semicolon, bracket or 'with'; else None."""
+    t = (text or "")[:60]
+    m = _SEX_AGE.match(t)
+    if m:
+        return m.group(1).upper()
+    w = _SEX_WORD.search(re.split(r"[,;(]|\bwith\b", t, maxsplit=1)[0])
+    return ("F" if w.group(1) else "M") if w else None
 
 
-def ward_lookup(wards, name, room=None, age=None, mrn=None, sound=None):
+def row_header(row):
+    """A ward row's leading header: the HDR cell, else the row text without a leading 'HDR:' label or the row name."""
+    h = ((row.get("cells") or {}).get("HDR") or row.get("text") or "").strip()
+    h = re.sub(r"^HDR:\s*", "", h)
+    n = (row.get("name") or "").strip()
+    return h[len(n):] if n and h.lower().startswith(n.lower()) else h
+
+
+def header_age(row):
+    """The age at the start of a ward row's leading header ('58 yo, CAP', '61M'), else None; nothing further in."""
+    m = _HDR_AGE.match(row_header(row))
+    return int(m.group(1)) if m and 0 < int(m.group(1)) < 120 else None
+
+
+def age_fact(a, b):
+    if a is None or b is None:
+        return "age %s and %s: unknown" % ("?" if a is None else a, "?" if b is None else b)
+    return "age %d and %d: %s" % (a, b, "within a year" if abs(a - b) <= 1 else "differ")
+
+
+def sex_fact(a, b):
+    if not a or not b:
+        return "sex %s and %s: unknown" % (a or "?", b or "?")
+    return "sex %s and %s: %s" % (a, b, "agree" if a == b else "differ")
+
+
+def mrn_fact(a, b):
+    if mrn_norm(a) and mrn_norm(b):
+        return "MRN %s and %s: %s" % (a, b, "same" if mrn_norm(a) == mrn_norm(b) else "CONFLICT")
+    return "MRN %s and %s: no conflict" % (a or "?", b or "?")
+
+
+def ward_lookup(wards, name, room=None, age=None, mrn=None, flags=None, who=None):
     """Find ward rows for a patient by phonetic name, never by room (Gemini/Chris 02.11.2026: rooms change and
     are shared; a room never identifies a patient). A row whose stated age differs from the patient's by more
     than 1 year is another patient with a similar name. `room` is accepted for old callers and ignored.
@@ -350,12 +363,11 @@ def ward_lookup(wards, name, room=None, age=None, mrn=None, sound=None):
     named 'Baby ...' / 'Twin ...' links only by MRN, never by name; otherwise (no MRN on one side) the name rule, and
     a row aged under 1 never links to a patient aged 2 or more. A Pediatrics row counts as an owning-doc row (it may
     set aside a cardio / neuro row) only when it linked by MRN. Rows of the other docs keep the name rule alone.
-    sound (Chris 08.12.2026, phonetic names; only the per-patient row lookup passes it): {"people": one name list per
-    census and registry person, "age": the patient's AS list age, else the one-liner prefix age, "sex": the
-    one-liner prefix sex or None, "flags": the flag list}. Only when no row matched by MRN or by
-    name, a non-Pediatrics row whose name sounds like the patient's (phonetic.phon_match) links when it sounds like
-    exactly one known person, its stated age agrees within 1 year and its stated sex agrees when both are known;
-    any other sound-alike row is only flagged ("phonetic candidate: ... NOT linked")."""
+    flags, who (Chris 08.12.2026, phonetic names; only the per-patient row lookup passes them; who: {"pid", "one_liner",
+    "age"} for the flag's facts): when no row matched by MRN or
+    by name, each non-Pediatrics row whose name sounds like the patient's (phonetic.phon_match) adds one flag line
+    'phonetic candidate: ward row ...: NOT linked, flag only (age ...; sex ...; MRN ...)' to this list. Rows are never
+    linked by sound; the roster and synthesis agent resolves a true match through roster.txt."""
     if not wards:
         return []
     hits, pm = [], mrn_norm(mrn)
@@ -374,28 +386,15 @@ def ward_lookup(wards, name, room=None, age=None, mrn=None, sound=None):
         j = name_sim(name, row_name(row.get("name", "")))
         if j >= 0.5:
             hits.append((j, row, False))
-    sounded, cands = [], []
-    if sound is not None and not hits:
-        sa, ps = sound.get("age"), sound.get("sex")
+    if flags is not None and not hits:
+        who = who or {}
+        sx, pa = sex_of(who.get("one_liner")), who.get("age", age)
         for row in wards:
             rn = row_name(row.get("name", ""))
-            if row.get("doc") == PEDS_DOC or not phonetic.phon_match(name, rn):
-                continue
-            ra, rs = text_age(row.get("text")), sex_of(row.get("text"))
-            alike = sum(1 for names in sound.get("people") or [] if any(phonetic.phon_match(rn, n) for n in names))
-            if alike != 1:
-                why = "it sounds like %d known people" % alike
-            elif ra is None or sa is None:
-                why = "no stated age on both sides"
-            elif abs(ra - sa) > 1:
-                why = "ages %d and %d" % (ra, sa)
-            elif rs and ps and rs != ps:
-                why = "sexes %s and %s" % (rs, ps)
-            else:
-                why = ""
-                hits.append((0.5, row, False))
-                sounded.append(id(row))
-            cands.append((row, why))
+            if row.get("doc") != PEDS_DOC and phonetic.phon_match(name, rn):
+                flags.append("phonetic candidate: ward row '%s' (%s) ~ %s'%s': NOT linked, flag only (%s; %s; %s)"
+                             % (rn, row.get("doc") or "ward", (who["pid"] + " ") if who.get("pid") else "",
+                                name, age_fact(header_age(row), pa), sex_fact(sex_of(row_header(row)), sx), mrn_fact(row.get("mrn"), mrn)))
     if age:
         hits = [h for h in hits if h[2] or text_age(h[1].get("text")) is None or abs(text_age(h[1].get("text")) - age) <= 1]
     # A second-doc row (cardio/neuro) with a different admission date from the owning floors/ICU row is another
@@ -408,15 +407,6 @@ def ward_lookup(wards, name, room=None, age=None, mrn=None, sound=None):
         hits = [h for h in hits if own(h) or h[0] >= 0.8
                 or not h[1].get("doa") or h[1]["doa"] in own_doa]
     hits.sort(key=lambda h: (-own(h), -h[0]))
-    kept = {id(h[1]) for h in hits}
-    for row, why in cands:   # flags only for links that survived every filter and for candidates past the own_doa rule
-        if not why and id(row) not in kept:
-            continue
-        if why and own_doa and row.get("doc") not in OWN_DOCS and row.get("doa") and row["doa"] not in own_doa:
-            continue
-        sound.setdefault("flags", []).append(
-            "phonetic match: ward row '%s' (%s) ~ '%s', age %s: linked, check" % (row_name(row.get("name", "")), row.get("doc") or "ward", name, sound.get("age"))
-            if not why else "phonetic candidate: ward row '%s' (%s) ~ '%s': NOT linked (%s)" % (row_name(row.get("name", "")), row.get("doc") or "ward", name, why))
     return [h[1] for h in hits]
 
 
@@ -868,7 +858,7 @@ def main():
             if rr and same[0].get("room") not in (None, "?", rr):
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, same[0].get("room"), same[0]["pid"]))
             continue
-        pid, how = reg.find(nm, None, text_age(row.get("text")), sex_of(row.get("text")), sound="flag")   # Cs ID / UC ID rows: flag only
+        pid, how = reg.find(nm, None, header_age(row), sex_of(row_header(row)))   # a sound-alike name is only flagged
         if pid and how == "close":
             # never by room (02.11.2026): a fuzzy name hit is another patient only when the stated ages disagree
             ra, pa = text_age(row.get("text")), patient_age(census.get(pid) or reg.p[pid])
@@ -934,15 +924,13 @@ def main():
         flags.append("age: %d AS list age(s) dropped: the AS row matched by name carries another MRN" % _ages["dropped"])
 
     # 3. Ward rows enrich; AMS enriches and audits.
-    def _ol(pid):
-        return ((reg.p.get(pid) or {}).get("synth") or {}).get("one_liner", "")
-    PEOPLE = [[r.get("name") or ""] + (r.get("aliases") or []) for r in reg.p.values()] \
-        + [[c["name"]] for c in census.values() if c["pid"] not in reg.p]   # one name list per known person
+    def _who(pid, rec):   # facts for a phonetic candidate flag (flag only)
+        ol = ((reg.p.get(pid) or {}).get("synth") or {}).get("one_liner", "")
+        return {"pid": pid, "one_liner": ol, "age": age_int(rec.get("as_age")) or one_liner_age(ol)}
     for pid, rec in census.items():
         rows = ward_lookup(wards, rec["name"], age=patient_age(rec) or patient_age(reg.p.get(rec["pid"])),
                            mrn=rec.get("mrn") or reg.p[pid].get("mrn"),
-                           sound={"people": PEOPLE, "flags": flags, "sex": sex_of(_ol(pid), True),
-                                  "age": age_int(rec.get("as_age")) or one_liner_age(_ol(pid))})
+                           flags=flags, who=_who(pid, rec))
         rec["ward_rows"] = rows
         if not rows and str(rec.get("age_source") or "").startswith("AS list"):
             # 30.11.2026: the AS age kept a similar name handoff row apart; say so, the handoff age may be the wrong one

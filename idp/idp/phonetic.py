@@ -18,9 +18,9 @@ phon_token() writes one name token as a rough phoneme string, then keeps its con
 name_key() is the sorted tuple of the token keys of a name (order tolerant), particles (el, al, abou, bin ...) and
 one-letter tokens left out. Two names are a phonetic match when their keys are equal and have at least 2 tokens.
 
-A key is deliberately coarse (Rami and Rima share one, so do Omar and Amar): callers never link on it alone; see
-match.Registry.find_phonetic and match.ward_lookup for the safeguards (exact and close matches first, one candidate
-only, age and sex agreement, never an MRN or an archived record by sound, flag only on most paths).
+A key is deliberately coarse (Rami and Rima share one, so do Omar and Amar), so it is FLAG ONLY (second review of
+PR 54): match.py never links a patient by sound; it writes 'phonetic candidate: ... NOT linked, flag only (age, sex,
+MRN facts)' lines into flags.txt, and the roster and synthesis agent resolves a true match through roster.txt.
 """
 import re
 import unicodedata
