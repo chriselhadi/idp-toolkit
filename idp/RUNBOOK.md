@@ -444,20 +444,30 @@ consolidation".
 ## Phonetic name matching (Chris 08.12.2026)
 
 Chris: "Patient names are approximated phonetically, not by letters." `phonetic.py` writes a name as a rough phoneme
-key (kh, q, c and k one sound; sh and ch one; th, dh, d and z one; j, dj and g one; a leading y before a vowel as j; ph
-as f; h before a consonant dropped; a final e after a consonant dropped; every run of vowels one vowel; double letters
-single; token order and particles el, al, abou, bin ... ignored): Marie / Mary, Kudsi / Cudsi / Codsi, Joseph / Yusuf,
-Haymari / Hemeiri, Mohamad / Mohammed / Muhammad, Jamal / Gamal, Melhem / Melhim, Chadia / Shadia, Haddad / Hadad and
-Itani / Eteni each share one key. The key is coarse on purpose (Rami and Rima share one), so it never links on its own:
-- `match.Registry.find`: exact name, then the close match exactly as before, and only then the phonetic candidate. It
-  links only when exactly one record sounds alike (a different stored MRN vetoes it) and the ages agree: the source's age
-  (the AS list row, a handoff row's stated age) and the record's one-liner age both known, at most 1 year apart. flags.txt
-  says `phonetic match: 'X' ~ P0012 (Y), age 65 and 65: accepted, check`, or, for one candidate that did not link,
-  `... not linked, no MRN or age agreement`, or, for two records alike, `... records sound alike, not linked`. A one-word
-  name never matches by sound (surname-only stays as before). Roster and email names carry no age, so they only get
-  the flag.
-- `match.ward_lookup`: a ward row whose name sounds the same links only when its stated age agrees with the patient's
-  (flag `phonetic match: ward row ...: linked, check`).
+key and keeps its consonant skeleton: kh, q, c and k one sound; sh and ch one; th, dh, d and z one; j, dj, g and gh
+one; a leading y before a vowel as j; ph as f; h before a consonant dropped; every vowel and y after the first letter
+dropped (a leading vowel kept as one "a"); double letters single; token order and particles el, al, abou, bin ...
+ignored, and a particle joined to the name (abou, abu, bou, el + a consonant) taken off. The owner's own example
+names are in the owner's request, not in this repository; the tests use invented names that exercise the same rules
+(Qudrafi / Kodrafy / Cudrafi, Vaymori / Veimauri, Polhem / Polhim, Dravelko / Travelko), plus common first names such as
+Marie / Mary, Joseph / Yusuf, Mohamad / Mohammed / Muhammad, Jamal / Gamal, Chadia / Shadia, Fatima / Fatmeh / Fatme,
+Aisha / Ayesha, Ghassan / Gassan, Haddad / Hadad and Abou Khalil / Aboukhalil. The key is coarse on purpose (Rami and
+Rima share one, so do Omar and Amar). A wrong link would attribute one patient's antimicrobials and cultures to another,
+so the key never links on its own and most paths only flag:
+- `match.Registry.find` (state records): MRN, then exact name, then the close match exactly as before, and only then
+  the sound-alike candidate. It links only when ALL hold: exactly one record sounds alike (a different stored MRN takes
+  a record out); the source carries no MRN (a source with an MRN never links by sound, so no MRN is ever written into
+  a record from a link by sound); the record is active (an archived or removed record is never revived by sound); the
+  source's age and the record's one-liner prefix age are both known and at most 1 year apart; the sexes agree when both
+  are known. flags.txt says `phonetic match: 'X' ~ P0012 (Y), age 65 and 65: accepted, check`, or
+  `phonetic candidate: 'X' ~ P0012 (Y): NOT linked (<why>)`. A one-word name never matches by sound.
+  - Flag only (never links by sound): the roster and email names (no age), the AS list rows (they carry an MRN), and
+    the Cs ID / UC ID handoff pass. in_hospital_seen and the other ward row checks use exact and close names only.
+- `match.ward_lookup`, the per-patient ward row lookup only: when no row matched by MRN or by name, a non-Pediatrics row
+  whose name sounds like the patient's links only when it sounds like exactly one known person (census and state), its
+  stated age agrees with the patient's (AS list age, else the one-liner prefix) within 1 year, and its stated sex agrees
+  when both are known; otherwise `phonetic candidate: ward row ...: NOT linked (<why>)`. A link says
+  `phonetic match: ward row ...: linked, check`. Flags are written after the age and admission date filters, per run.
 Name matching elsewhere (id_list, email_roster, idp9 ID-list pairing, coverage gate, state merge, AMS lookup) is
 unchanged.
 

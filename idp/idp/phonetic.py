@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
 """Phonetic name keys (Chris 08.12.2026): "Patient names are approximated phonetically, not by letters. Write the name
-by phonemes, then approximate." (Marie / Mary, Kudsi / Cudsi / Codsi.)
+by phonemes, then approximate." (The owner's own example names are in the owner's request, not in this repository;
+the tests use invented names that exercise the same rules.)
 
 The sources (AS list, handoffs, emails, app edits, AMS workbook) spell one name many ways (Arabic transliteration).
-phon_token() writes one name token as a rough phoneme string, then folds the spellings that sound alike:
+phon_token() writes one name token as a rough phoneme string, then keeps its consonant skeleton:
   - letters: diacritics dropped, lower case, letters only
+  - joined particles: a token starting with abou or abu (rest 4 letters or more) or bou or el (rest 5 or more), the
+    rest starting with a consonant, loses the particle (Abou Khalil / Aboukhalil, as the particle words are ignored)
   - kh, q, ck, k and c (before a, o, u or a consonant) -> k; c before e, i or y -> s; x -> ks
-  - ph -> f; sh and ch -> x (one sound); th, dh, d and z -> t (Arabic emphatics: Haddad / Hadad, Itani / Eteni)
-  - j, dj and g -> j (Jamal / Gamal); a y that starts the name before a vowel -> j (Yusuf / Joseph)
-  - h not followed by a vowel is dropped (Fatmeh / Fatme), a final e after a consonant is dropped (Jamale / Jamal)
-  - every run of vowels (a e i o u, and y between consonants or at the end: ou, oo, u, ei, ai, ay, ie, ee, y ...)
-    becomes one "a": vowels vary freely between spellings (Melhem / Melhim, Marie / Mary, Kudsi / Codsi)
+  - ph -> f; sh and ch -> x (one sound); th, dh, d and z -> t (Arabic emphatics: Haddad / Hadad)
+  - j, dj, g and gh -> j (Jamal / Gamal, Ghassan / Gassan); a y that starts the name before a vowel -> j (Yusuf / Joseph)
+  - h not followed by a vowel is dropped (Fatmeh / Fatme)
+  - vowels vary freely between spellings (Fatima / Fatmeh / Fatme, Aisha / Ayesha, Marie / Mary): every vowel and
+    every y after the first letter is dropped; a token that starts with a vowel keeps one "a" for it (Itani / Eteni)
   - double letters -> one
 name_key() is the sorted tuple of the token keys of a name (order tolerant), particles (el, al, abou, bin ...) and
 one-letter tokens left out. Two names are a phonetic match when their keys are equal and have at least 2 tokens.
 
-A key is deliberately coarse (Rami and Rima share one): callers never link on it alone; see match.Registry.find
-and match.ward_lookup for the safeguards (exact and close matches first, one candidate only, age agreement).
+A key is deliberately coarse (Rami and Rima share one, so do Omar and Amar): callers never link on it alone; see
+match.Registry.find_phonetic and match.ward_lookup for the safeguards (exact and close matches first, one candidate
+only, age and sex agreement, never an MRN or an archived record by sound, flag only on most paths).
 """
 import re
 import unicodedata
@@ -30,24 +34,26 @@ def _ascii(s):
     return re.sub(r"[^a-z]", "", "".join(ch for ch in s if not unicodedata.combining(ch)).lower())
 
 
+_JOINED = re.compile(r"^(?:(?:abou|abu)(?=[^aeiouy][a-z]{3})|(?:bou|el)(?=[^aeiouy][a-z]{4}))")
+
+
 def phon_token(tok):
     """One name token -> its phonetic key (see the module text)."""
-    t = _ascii(tok)
+    t = _JOINED.sub("", _ascii(tok))
     if not t:
         return ""
     t = re.sub(r"^y(?=[aeiou])", "j", t)                     # Yusuf -> Jusuf
-    t = re.sub(r"(?<=[^aeiou])e$", "", t) if len(t) > 3 else t   # Jamale -> Jamal, Rayane -> Rayan
     t = t.replace("x", "ks")                                  # before sh and ch become x
-    for a, b in (("dj", "j"), ("kh", "k"), ("ck", "k"), ("ph", "f"), ("sh", "x"), ("ch", "x"), ("th", "t"), ("dh", "t")):
+    for a, b in (("dj", "j"), ("gh", "g"), ("kh", "k"), ("ck", "k"), ("ph", "f"), ("sh", "x"), ("ch", "x"),
+                 ("th", "t"), ("dh", "t")):
         t = t.replace(a, b)
     t = re.sub(r"c(?=[eiy])", "s", t)
     t = t.replace("c", "k").replace("q", "k").replace("g", "j").replace("z", "t").replace("d", "t")
     t = re.sub(r"h(?![aeiouy])", "", t)                      # h before a consonant or at the end
-    t = re.sub(r"(?<=[aeiou])y(?=[aeiou])", "Y", t)          # y between vowels is a consonant (Rayan)
-    t = re.sub(r"y", "i", t).replace("Y", "y")               # any other y is a vowel (Mary, Haymari)
-    t = re.sub(r"[aeiou]+", "a", t)
-    t = re.sub(r"(.)\1+", r"\1", t)
-    return t
+    if not t:
+        return ""
+    t = ("a" if t[0] in "aeiouy" else t[0]) + re.sub(r"[aeiouy]", "", t[1:])
+    return re.sub(r"(.)\1+", r"\1", t)
 
 
 def name_tokens(name):
