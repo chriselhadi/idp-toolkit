@@ -108,10 +108,11 @@ class Registry:
         2 tokens or more) gets one flag line with the facts the roster and synthesis agent needs to judge it: the ages
         (source and the record's one-liner prefix), the sexes, the MRNs and whether the record is archived. The agent
         resolves a true match by writing the right name or alias into roster.txt."""
-        if len(phonetic.name_key(name)) < 2:
+        key = phonetic.name_key(name)   # computed once per source; the record keys are cached (phonetic.name_key)
+        if len(key) < 2:
             return
         for pid, rec in self.p.items():
-            if any(phonetic.phon_match(name, a) for a in [rec["name"]] + rec.get("aliases", [])):
+            if any(phonetic.name_key(a) == key for a in [rec["name"]] + rec.get("aliases", [])):
                 ol = (rec.get("synth") or {}).get("one_liner", "")
                 state = "archived or removed record" if (rec.get("archived") or rec.get("active") is False) else "active record"
                 self.flags.append("phonetic candidate: '%s' ~ %s (%s): NOT linked, flag only (%s; %s; %s; %s)"
@@ -349,8 +350,38 @@ def sex_fact(a, b):
 
 def mrn_fact(a, b):
     if mrn_norm(a) and mrn_norm(b):
-        return "MRN %s and %s: %s" % (a, b, "same" if mrn_norm(a) == mrn_norm(b) else "CONFLICT")
-    return "MRN %s and %s: no conflict" % (a or "?", b or "?")
+        return "MRNs %s" % ("equal" if mrn_norm(a) == mrn_norm(b) else "differ (%s and %s)" % (a, b))
+    return "MRN not compared (%s and %s)" % (a or "?", b or "?")
+
+
+PHON_CAP = 30   # at most this many 'phonetic candidate' lines per run (review of PR 54); the rest are counted
+_PH_REC = re.compile(r"^phonetic candidate: '(.*?)' ~ (P\d+) ")
+_PH_ROW = re.compile(r"^phonetic candidate: ward row '(.*?)' \((.*?)\) ~ (?:(P\d+) )?'(.*?)'")
+
+
+def cap_phonetic(fl, cap=PHON_CAP):
+    """The flag list with its 'phonetic candidate' lines deduplicated per (source name, record) pair (the most
+    informative line kept), ordered most informative first (ages within a year, sexes agree, MRNs not differing;
+    archived records last) and capped at `cap`, then 'phonetic candidate: N more not listed'. They go after every
+    other flag; a list without candidates is returned unchanged."""
+    other = [f for f in fl if not f.startswith("phonetic candidate:")]
+    cands = [f for f in fl if f.startswith("phonetic candidate:")]
+    if not cands:
+        return fl
+
+    def rank(f):
+        return ("archived or removed record" in f, "within a year" not in f, ": agree" not in f, "MRNs differ" in f)
+
+    def key(f):
+        m = _PH_REC.match(f) or _PH_ROW.match(f)
+        return ("row",) + m.groups() if m and m.re is _PH_ROW else (m.groups() if m else (f,))
+    seen, keep = set(), []
+    for f in sorted(cands, key=rank):   # sorted() is stable: the run order breaks ties
+        k = key(f)
+        if k not in seen:
+            seen.add(k); keep.append(f)
+    more = len(keep) - cap
+    return other + keep[:cap] + (["phonetic candidate: %d more not listed" % more] if more > 0 else [])
 
 
 def ward_lookup(wards, name, room=None, age=None, mrn=None, flags=None, who=None):
@@ -1100,7 +1131,7 @@ def main():
         state["run_stats"]["peds_left_out"] = bool(peds_out)
     jdump(state, os.path.join(a.out, "state_matched.json"))
     flags += reg.flags[len(flags) and 0:]  # registry flags gathered during matching
-    seen = set(); fl = [f for f in flags if not (f in seen or seen.add(f))]
+    seen = set(); fl = cap_phonetic([f for f in flags if not (f in seen or seen.add(f))])
     open(os.path.join(a.out, "flags.txt"), "w", encoding="utf-8").write("\n".join(fl) + ("\n" if fl else ""))
     open(os.path.join(a.out, "pending_check.txt"), "w", encoding="utf-8").write("\n".join(pend_lines) + ("\n" if pend_lines else ""))
 

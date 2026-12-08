@@ -458,15 +458,19 @@ sound can put one patient's antimicrobials and cultures on another). The key is 
 one, so do Omar and Amar). No patient, record or ward row is ever linked by sound; census.json, ward_rows.json and the
 state are exactly what they would be without it. match.py only adds lines to out/flags.txt:
 - `phonetic candidate: 'X' ~ P0012 (Y): NOT linked, flag only (age 65 and 64: within a year; sex M and M: agree;
-  MRN ? and 1234: no conflict; active record)`: a roster, AS list, email or Cs ID / UC ID handoff name that matched no
+  MRN not compared (? and 1234); active record)`: a roster, AS list, email or Cs ID / UC ID handoff name that matched no
   record by MRN, exact or close name, one line per state record that sounds alike. Ages: the source's and the record's
   one-liner prefix; sex: M/F after an age, or male, man, boy / female, woman, girl in the leading header; MRN: same,
-  CONFLICT or no conflict; whether the record is archived or removed.
+  "MRNs equal", "MRNs differ (a and b)" or "MRN not compared"; whether the record is archived or removed.
 - `phonetic candidate: ward row 'X' (floors) ~ P0012 'Y': NOT linked, flag only (age 61 and 60: within a year; sex M and
-  M: agree; MRN 5678 and ?: no conflict)`: a non-Pediatrics ward row that sounds like a census patient none of whose rows
+  M: agree; MRN not compared (5678 and ?))`: a non-Pediatrics ward row that sounds like a census patient none of whose rows
   matched by MRN or name. The row's age is read from its leading header only.
-The roster and synthesis agent (with the sources) resolves each candidate: when it is the same patient, it writes the
-right name or an alias into roster.txt; otherwise it leaves it. Name matching elsewhere (id_list, email_roster, idp9
+At most 30 candidate lines per run, one per (source name, record), most informative first (ages within a year, sexes
+agree, MRNs not differing; archived records last), then `phonetic candidate: N more not listed`. report.py leaves them
+out of the delta report's AMS conflicts. The roster and synthesis agent (with the sources) resolves each candidate:
+when it is the same patient, it writes the right name or an alias into roster.txt. An unresolved candidate goes ONLY
+into the reconciliation email, as a [membership] or [decision] run item (patient names only there); never into chat,
+the closing note or the push. Name matching elsewhere (id_list, email_roster, idp9
 ID-list pairing, coverage gate, state merge, AMS lookup) is unchanged.
 
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)

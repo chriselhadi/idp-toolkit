@@ -20,7 +20,11 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "PHONETIC TESTS
       unmatched sound-alike flagged
   D1  against the code before the change (commit pinned in tests/pinned_tree.py): run.py prep and build on the stage
       give the same files, census.json, ward_rows.json, state_new.json and state_matched.json byte-identical; a file
-      may differ only by added 'phonetic candidate' flag lines
+      may differ only by added 'phonetic candidate' flag lines; on a stage with one sound-alike ward row (prep then
+      build), only flags.txt differs, by that one line (delta.txt and delta.html identical)
+  N5  at most 30 candidate lines, most informative first, archived last, one per (source, record), then 'N more not
+      listed'; no 'CONFLICT' wording; report.py skips them; the added pass keeps 200 unmatched finds on 2000 records
+      within 1.5x of main
 """
 import os, shutil, subprocess, sys
 
@@ -53,7 +57,7 @@ SAME = [("Alpha Bexuri", "Alpha Beksury"), ("Alpha Karnuto", "Alpha Qarnuto"), (
         ("Joseph Exampleton", "Yusuf Exampleton"), ("Mohamad Testerian", "Mohammed Testerian"),
         ("Muhammad Testerian", "Mohamad Testerian"), ("Jamale Exampleton", "Jamal Exampleton"),
         ("Jamal Exampleton", "Gamal Exampleton"), ("Rayane Testerian", "Rayan Testerian"),
-        ("Chadia Exampleton", "Shadia Exampleton"), ("Tony Testerian", "Toni Testerian"), ("Delta Haddad", "Delta Hadad"),
+        ("Chadia Exampleton", "Shadia Exampleton"), ("Tony Testerian", "Toni Testerian"), ("Delta Wuddax", "Delta Wudax"),
         ("Testerian Tony", "Toni Testerian"), ("Mohamad El Testerian", "Mohammed Testerian"),
         ("Marie Testerian", "TESTERIAN, Mary"), ("Fatima Exampleton", "Fatmeh Exampleton"),
         ("Fatima Exampleton", "Fatme Exampleton"), ("Aisha Testerian", "Ayesha Testerian"),
@@ -67,8 +71,8 @@ DIFF = [("Marie Testerian", "Maha Testerian"), ("Rami Exampleton", "Ramzi Exampl
         ("Elias Testerian", "Lias Testerian")]
 bad = [(a, b) for a, b in DIFF if phonetic.phon_match(a, b)]
 ok("n1_different_names_do_not", not bad, bad)
-ok("n1_coarse_by_design", phonetic.phon_match("Rami Exampleton", "Rima Exampleton") and phonetic.phon_match("Foxtrot Haddad", "Foxtrot Hadid")
-   and phonetic.phon_match("Omar Saleh", "Amar Saleh"))
+ok("n1_coarse_by_design", phonetic.phon_match("Rami Exampleton", "Rima Exampleton") and phonetic.phon_match("Foxtrot Budduk", "Foxtrot Budik")
+   and phonetic.phon_match("Omar Testerian", "Amar Testerian"))
 
 
 # ======================================================================= N2 Registry.find: flag only
@@ -86,15 +90,15 @@ ok("n2_exact_first", R.find("Marie Testerian") == ("P0001", "name") and not R.fl
 R = reg({"P0001": rec("Alpha Karnuto", 65)})
 ok("n2_sound_alike_never_links_even_when_every_fact_agrees", R.find("Alfa Qarnoto", None, "65", "F") == (None, None)
    and R.flags == ["phonetic candidate: 'Alfa Qarnoto' ~ P0001 (Alpha Karnuto): NOT linked, flag only "
-                   "(age 65 and 65: within a year; sex F and F: agree; MRN ? and ?: no conflict; active record)"], R.flags)
+                   "(age 65 and 65: within a year; sex F and F: agree; MRN not compared (? and ?); active record)"], R.flags)
 R = reg({"P0001": rec("Alpha Karnuto", 65)})
 ok("n2_unknown_facts_stated", R.find("Alfa Qarnoto") == (None, None)
    and R.flags == ["phonetic candidate: 'Alfa Qarnoto' ~ P0001 (Alpha Karnuto): NOT linked, flag only "
-                   "(age ? and 65: unknown; sex ? and F: unknown; MRN ? and ?: no conflict; active record)"], R.flags)
+                   "(age ? and 65: unknown; sex ? and F: unknown; MRN not compared (? and ?); active record)"], R.flags)
 R = reg({"P0001": rec("Yusuf Exampleton", 50, mrn="900101", sex="M", active=False, archived="2026-12-01")})
-ok("n2_conflicts_stated", R.find("Joseph Exampleton", "900999", "40", "F") == (None, None)
+ok("n2_differences_stated", R.find("Joseph Exampleton", "900999", "40", "F") == (None, None)
    and R.flags == ["phonetic candidate: 'Joseph Exampleton' ~ P0001 (Yusuf Exampleton): NOT linked, flag only "
-                   "(age 40 and 50: differ; sex F and M: differ; MRN 900999 and 900101: CONFLICT; archived or removed record)"]
+                   "(age 40 and 50: differ; sex F and M: differ; MRNs differ (900999 and 900101); archived or removed record)"]
    and R.p["P0001"]["mrn"] == "900101" and R.p["P0001"]["active"] is False, R.flags)
 R = reg({"P0001": rec("Rami Exampleton", 30), "P0002": rec("Rima Exampleton", 30)})
 ok("n2_one_line_per_candidate", R.find("Remy Eksampleton", None, "30") == (None, None)
@@ -126,21 +130,21 @@ rows = [{"doc": "floors", "name": "Gamal Exampleton", "text": "HDR: Gamal Exampl
 got, fl = look(rows, "Jamale Exampleton", 58, ol="58M, CAP")
 ok("n3_sound_alike_row_never_links_even_when_every_fact_agrees", got == []
    and fl == ["phonetic candidate: ward row 'Gamal Exampleton' (floors) ~ P0007 'Jamale Exampleton': NOT linked, flag only "
-              "(age 58 and 58: within a year; sex M and M: agree; MRN 880001 and ?: no conflict)"], fl)
+              "(age 58 and 58: within a year; sex M and M: agree; MRN not compared (880001 and ?))"], fl)
 got, fl = look(rows, "Jamale Exampleton", 58, mrn="880999", ol="58F, CAP")
-ok("n3_row_mrn_conflict_and_sex_stated", got == [] and "(age 58 and 58: within a year; sex M and F: differ; MRN 880001 and 880999: CONFLICT)" in fl[0], fl)
+ok("n3_row_mrn_conflict_and_sex_stated", got == [] and "(age 58 and 58: within a year; sex M and F: differ; MRNs differ (880001 and 880999))" in fl[0], fl)
 far = [{"doc": "floors", "name": "Gamal Exampleton", "text": "HDR: Gamal Exampleton, CAP, father 58 yo"}]
 got, fl = look(far, "Jamale Exampleton", 58)
 ok("n3_row_age_from_the_leading_header_only", got == [] and "(age ? and 58: unknown;" in fl[0], fl)
-rows2 = [{"doc": "floors", "name": "Rami Haddad", "text": "Rami Haddad 34M, cellulitis"},
-         {"doc": "floors", "name": "Rima Haddad", "text": "Rima Haddad 35 yo woman, pyelonephritis"}]
-got, fl = look(rows2, "Rami Haddad", 34, ol="34M")
+rows2 = [{"doc": "floors", "name": "Rami Vexbury", "text": "Rami Vexbury 34M, cellulitis"},
+         {"doc": "floors", "name": "Rima Vexbury", "text": "Rima Vexbury 35 yo woman, pyelonephritis"}]
+got, fl = look(rows2, "Rami Vexbury", 34, ol="34M")
 ok("n3_exact_row_only_no_sound_flags", got == [rows2[0]] and fl == [], (got, fl))
-got, fl = look(rows2, "Remmo Haddad", 34, ol="34M")
+got, fl = look(rows2, "Remmo Vexbury", 34, ol="34M")
 ok("n3_several_sound_alike_rows_none_linked", got == [] and len(fl) == 2 and "sex F and M: differ" in fl[1], fl)
-orow = [{"doc": "floors", "name": "Amar Saleh", "text": "Amar Saleh 61M, endocarditis"}]
-ok("n3_omar_amar_flag_only", look(orow, "Omar Saleh", 60, ol="60M")[0] == [] and look(orow, "Omar Saleh", 60, ol="60M")[1]
-   and match.ward_lookup(orow, "Omar Saleh", age=60) == [])
+orow = [{"doc": "floors", "name": "Amar Quilmont", "text": "Amar Quilmont 61M, endocarditis"}]
+ok("n3_omar_amar_flag_only", look(orow, "Omar Quilmont", 60, ol="60M")[0] == [] and look(orow, "Omar Quilmont", 60, ol="60M")[1]
+   and match.ward_lookup(orow, "Omar Quilmont", age=60) == [])
 ok("n3_pediatrics_rows_never_flagged", look([{"doc": "Pediatrics", "name": "Gamal Exampleton", "text": "5 yo"}], "Jamale Exampleton", 5)[1] == [])
 
 # ======================================================================= N4 collision corpus
@@ -221,6 +225,57 @@ ok("n4_corpus_size", pairs >= 900, pairs)
 ok("n4_zero_links_by_sound", links == 0, link_cases[:10])
 ok("n4_every_unmatched_sound_alike_is_flagged", not unflagged, unflagged[:10])
 
+# ======================================================================= N5 cap, dedupe, report, wording, speed
+def cand(i, facts):
+    return "phonetic candidate: 'Src%02d Exampleton' ~ P%04d (Rec Exampleton): NOT linked, flag only (%s)" % (i, i, facts)
+
+
+GOOD = "age 50 and 50: within a year; sex M and M: agree; MRN not compared (? and ?); active record"
+BAD = "age 50 and 70: differ; sex M and F: differ; MRNs differ (1 and 2); active record"
+ARCH = "age 50 and 50: within a year; sex M and M: agree; MRN not compared (? and ?); archived or removed record"
+fl = ["other flag A"] + [cand(i, ARCH) for i in range(10)] + [cand(i, BAD) for i in range(10, 30)] + [cand(i, GOOD) for i in range(30, 50)] \
+    + [cand(31, BAD), "other flag B"]
+out = match.cap_phonetic(fl)
+ph = [f for f in out if f.startswith("phonetic candidate:")]
+ok("n5_cap_30_most_informative_first_archived_last_dedupe",
+   out[:2] == ["other flag A", "other flag B"] and len(ph) == 31 and ph[-1] == "phonetic candidate: 20 more not listed"
+   and all(GOOD in f for f in ph[:20]) and all(BAD in f for f in ph[20:30]) and not any(ARCH in f for f in ph)
+   and sum("'Src31 " in f for f in out) == 1 and match.cap_phonetic(["a", "b"]) == ["a", "b"], out)
+ok("n5_no_conflict_word_in_candidate_lines", not any("CONFLICT" in f for f in R.flags + fl)
+   and match.mrn_fact("12", "13") == "MRNs differ (12 and 13)" and match.mrn_fact("12", "0012") == "MRNs equal"
+   and match.mrn_fact(None, "13") == "MRN not compared (? and 13)")
+RSRC = open(os.path.join(I, "report.py")).read()
+ok("n5_report_skips_candidate_lines", 'if not f.startswith("phonetic candidate:")' in RSRC)
+
+import random, time  # noqa: E402
+random.seed(7)
+SYL = ["ka", "lo", "mi", "ra", "tu", "ze", "vo", "ni", "sa", "be", "do", "fi", "gu", "ha", "je", "xu", "po", "qi", "wa", "ye"]
+
+
+def tok(n):
+    return "".join(random.choice(SYL) for _ in range(n)).capitalize()
+
+
+RECS = {"P%04d" % i: {"name": "%s %s" % (tok(2), tok(3)), "aliases": [], "mrn": "", "active": True, "archived": None,
+                      "synth": {"one_liner": "50M, x"}} for i in range(2000)}
+QS = ["%s %s" % (tok(2), tok(3)) for _ in range(200)]
+orig = match.Registry.phonetic_candidates
+match.Registry.phonetic_candidates = lambda self, *a, **k: None   # main's find: MRN, exact, close only
+R0 = match.Registry({"patients": RECS})
+t = time.perf_counter()
+for q in QS[:40]:
+    R0.find(q)
+base = (time.perf_counter() - t) * 5                             # main's time for 200 finds (linear in the finds)
+match.Registry.phonetic_candidates = orig
+phonetic.name_key.cache_clear()
+R1 = match.Registry({"patients": RECS})
+t = time.perf_counter()
+for q in QS:
+    R1.phonetic_candidates(q)                                    # the added work, cold key cache, all 200 finds
+extra = time.perf_counter() - t
+print("N5 speed: 200 unmatched finds on 2000 records: main %.2fs, added candidate pass %.2fs, ratio %.2f" % (base, extra, (base + extra) / base))
+ok("n5_within_1_5x_of_main", (base + extra) / base <= 1.5, (base, extra))
+
 # ======================================================================= D1 against the code before the change (pinned)
 ref = pinned_tree.BEFORE_PHONETIC
 MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), paths=())
@@ -256,6 +311,36 @@ if MAIN:
         ok("d1_%s_identical_except_phonetic_candidate_flags" % stage, m1[0] == b[0] == 0 and not extra
            and not [k for k in KEY if k in diffb or k in noisy or (stage == "prep" and k not in b[1])]
            and "out/flags.txt" in b[1], (m1[0], b[0], diffb, extra, b[2][-600:]))
+    # a stage that does produce a candidate: a ward row for an unknown person whose name sounds like a census patient
+    # with no ward row of his own; prep then build in one directory, for main (twice) and the branch
+    import json  # noqa: E402
+    res = {}
+    for who, tk in (("main1", MAIN), ("main2", MAIN), ("branch", I)):
+        d = os.path.join(W, "cand_%s" % who)
+        shutil.copytree(STAGE, d)
+        wp = os.path.join(d, "in", "wards.json")
+        rows = json.load(open(wp))
+        rows.append({"doc": "floors", "section": "", "room": "426", "name": "Sharly Taysdur Tirih",
+                     "cells": {"HDR": "80M, CAP", "SYNTHESIS": "Adm 05/09 for CAP."}, "text": "", "dated_lines": [],
+                     "id_consult": False, "uc_id": False, "active": []})
+        json.dump(rows, open(wp, "w"))
+        rc, log = 0, ""
+        for args in (["prep", "--date", "2026-09-07"], ["build", "--date", "2026-09-07", "--long-date", "07 September 2026"]):
+            r = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", d], capture_output=True, text=True)
+            rc, log = rc or r.returncode, log + r.stdout + r.stderr
+        res[who] = (rc, outputs(d), log)
+    m1, m2, b = res["main1"], res["main2"], res["branch"]
+    noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
+    diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))
+    added = [x for x in (b[1].get("out/flags.txt") or b"").decode().splitlines() if x.startswith("phonetic candidate:")]
+    print("DIFF vs %s (stage with a candidate, prep + build): %d files compared, %d time-stamped files left out, differences %s, "
+          "%d candidate line(s)" % (ref[:7], len(set(m1[1]) - noisy), len(noisy), diffb, len(added)))
+    ok("d1_candidate_stage_only_flags_txt_gains_lines", m1[0] == b[0] == 0 and diffb == ["out/flags.txt"] and len(added) == 1
+       and "'Sharly Taysdur Tirih'" in added[0] and "'Charlie Tester Three'" in added[0]
+       and [x for x in b[1]["out/flags.txt"].decode().splitlines() if not x.startswith("phonetic candidate:")]
+       == m1[1]["out/flags.txt"].decode().splitlines()
+       and all(k in b[1] and k not in noisy for k in ("out/delta.txt", "out/delta.html", "out/census.json", "out/ward_rows.json")),
+       (m1[0], b[0], diffb, added, b[2][-800:]))
 else:
     print(pinned_tree.skip_note(ref, "d1"))
 

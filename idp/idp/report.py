@@ -77,7 +77,8 @@ def main():
             for t in b.get("todos", []):
                 todos.setdefault(b.get("fellow") or "?", []).append("%s: %s" % (b.get("name", "?"), t))
     L.append("AMS conflicts and audit items:")
-    L += ["  " + f for f in flags if any(k in f.lower() for k in ("ams", "conflict", "close match", "no room"))] or ["  none"]
+    L += ["  " + f for f in flags if not f.startswith("phonetic candidate:")   # name candidates are not AMS items (08.12.2026)
+          and any(k in f.lower() for k in ("ams", "conflict", "close match", "no room"))] or ["  none"]
     L.append("Outstanding AMS to-dos by fellow:")
     for f in sorted(todos):
         L.append("  %s:" % f); L += ["    " + t for t in todos[f]]

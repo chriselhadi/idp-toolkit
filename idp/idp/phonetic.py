@@ -9,7 +9,7 @@ phon_token() writes one name token as a rough phoneme string, then keeps its con
   - joined particles: a token starting with abou or abu (rest 4 letters or more) or bou or el (rest 5 or more), the
     rest starting with a consonant, loses the particle (Abou Khalil / Aboukhalil, as the particle words are ignored)
   - kh, q, ck, k and c (before a, o, u or a consonant) -> k; c before e, i or y -> s; x -> ks
-  - ph -> f; sh and ch -> x (one sound); th, dh, d and z -> t (Arabic emphatics: Haddad / Hadad)
+  - ph -> f; sh and ch -> x (one sound); th, dh, d and z -> t (Arabic emphatics: a doubled or dotted d)
   - j, dj, g and gh -> j (Jamal / Gamal, Ghassan / Gassan); a y that starts the name before a vowel -> j (Yusuf / Joseph)
   - h not followed by a vowel is dropped (Fatmeh / Fatme)
   - vowels vary freely between spellings (Fatima / Fatmeh / Fatme, Aisha / Ayesha, Marie / Mary): every vowel and
@@ -22,6 +22,7 @@ A key is deliberately coarse (Rami and Rima share one, so do Omar and Amar), so 
 PR 54): match.py never links a patient by sound; it writes 'phonetic candidate: ... NOT linked, flag only (age, sex,
 MRN facts)' lines into flags.txt, and the roster and synthesis agent resolves a true match through roster.txt.
 """
+import functools
 import re
 import unicodedata
 
@@ -62,6 +63,7 @@ def name_tokens(name):
     return [t for t in re.sub(r"[^A-Za-z ]+", " ", s).lower().split() if len(t) > 1 and t not in PARTICLES]
 
 
+@functools.lru_cache(maxsize=65536)
 def name_key(name):
     """The sorted tuple of a name's token keys (particles and one-letter tokens left out)."""
     return tuple(sorted(k for k in (phon_token(t) for t in name_tokens(name)) if k))
