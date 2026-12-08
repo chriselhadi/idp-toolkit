@@ -15,6 +15,7 @@ BEFORE_FELLOW = "b549088"                                        # before PR 45 
 BEFORE_RECIPIENT_CONFIG = "14eb08f"                              # before PR 48 (recipient from configuration)
 BEFORE_RECIPIENT_HEADERS = "0d2a4a7ff01f2e9c1f7b9b420eed723b3f7ae1b6"   # before PR 49 (strict recipient headers)
 BEFORE_SENDCHECK_RECIPIENT = "8d53b121e0b2c05cd751f9268ffe4a1b19be95fc"  # before PR 50 (sendcheck recipient rule)
+BEFORE_WA_FORMAT = "ee97b5b"                                   # before the WhatsApp Handout card format (Chris 08.12.2026)
 BEFORE_FREQUENCY = "ccad0f9"                                   # before the frequency module (stage 1, Chris 07.12.2026)
 BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the culture alerts change (Chris 07.12.2026)
 
@@ -70,6 +71,7 @@ def without_culture_alerts(outputs):
     change with it left out: cards_rendered.json (changes shape), cards_unmatched.txt (no longer written) and
     culture_alerts.txt (new)."""
     res = {}
+    outputs = without_wa_format(outputs)   # and the later WhatsApp Handout card format (08.12.2026)
     for k, v in outputs.items():
         if os.path.basename(k) in CULTURE_FILES:
             continue
@@ -77,3 +79,16 @@ def without_culture_alerts(outputs):
             v = b"\n".join(l for l in v.split(b"\n") if not CULTURE_CARD_LINE.match(l))
         res[k] = v
     return res
+
+
+def wa_without_card_format(text):
+    """A WhatsApp Handout text with the card format of 08.12.2026 taken out, for a differential against a commit
+    before it: "On:" lines dropped and a leading "Micro: " removed (applied to both sides)."""
+    t = text.decode("utf-8") if isinstance(text, bytes) else text
+    out = "\n".join(l[7:] if l.startswith("Micro: ") else l for l in t.split("\n") if not l.startswith("On:"))
+    return out.encode("utf-8") if isinstance(text, bytes) else out
+
+
+def without_wa_format(outputs):
+    """{relpath: bytes} with wa_without_card_format applied to every wa_handout.txt."""
+    return {k: (wa_without_card_format(v) if os.path.basename(k) == "wa_handout.txt" else v) for k, v in outputs.items()}

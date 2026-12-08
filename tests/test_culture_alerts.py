@@ -166,6 +166,8 @@ if MAIN:
         if f in skip or os.path.isdir(os.path.join(B, "out", f)):
             continue
         m, b = read(M, f), read(B, f)
+        if f == "wa_handout.txt":   # the later card format (08.12.2026) taken out of both sides
+            m, b = pinned_tree.wa_without_card_format(m), pinned_tree.wa_without_card_format(b)
         if f in ("whatsapp.txt", "wa_handout.txt"):
             m = "\n".join(l for l in m.split("\n") if not CULT.match(l))
         elif f == "recap_email.html":

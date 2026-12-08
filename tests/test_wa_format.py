@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""WhatsApp Handout card format (Chris 08.12.2026): numbered issues, an "On:" line of every antimicrobial course with
+finished courses struck through, "Micro:" on culture lines. WhatsApp Handout only; the Recap is unchanged.
+Synthetic data only.
+
+Usage: test_wa_format.py <toolkit idp/idp dir> <workdir> <stage dir of test_stages.py>
+Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TESTS OK" at the end.
+
+  W1  finished and running courses (finished struck through "~...~", running plain, start order, route unless IV,
+      frequency, no note, no AS-only "~"), a note saying stopped, a hand-written "On:" line replaced in place
+  W2  no course ("On: none"), many issues (On: after the last numbered issue), no numbered issue (WA WARN, never an
+      error), a culture line gets "Micro: ", a line that already says "Micro:" is kept
+  W3  checks_R text accepts the tilde; a dose in a WA line is still a WA ERROR
+  D1  against the code before the change (commit pinned in tests/pinned_tree.py): run.py build gives the same files
+      except out/wa_handout.txt, whose changes are On: lines and Micro: prefixes only; the Recap is byte identical
+"""
+import json, os, re, shutil, subprocess, sys
+
+I, W, STAGE = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3]
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.isabs(W) or os.path.abspath(W) in (_REPO, os.path.dirname(_REPO), "/") or os.path.abspath(W).startswith(_REPO + os.sep):
+    sys.exit("refusing workdir %r: give an absolute path outside the repository (it is deleted first)" % W)
+W = os.path.abspath(W)
+shutil.rmtree(W, ignore_errors=True)
+os.makedirs(W)
+PY = sys.executable
+TOOLS = os.path.join(os.path.dirname(os.path.dirname(I)), "tools")
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pinned_tree  # noqa: E402
+
+
+def ok(name, cond, detail=""):
+    if not cond:
+        print("CHECK %s FAILED%s" % (name, (": " + str(detail)[-2500:]) if detail else ""))
+        sys.exit(1)
+    print("CHECK %s OK" % name)
+
+
+def P(*n):
+    return os.path.join(W, *n)
+
+
+PATS = [{"pid": "A1", "room": "401", "name": "Alpha Example One"}, {"pid": "B2", "room": "402", "name": "Bravo Example Two"},
+        {"pid": "C3", "room": "403", "name": "Charlie Example Three"}, {"pid": "D4", "room": "404", "name": "Delta Example Four"}]
+json.dump({"patients": PATS}, open(P("census.json"), "w"))
+open(P("idlist.txt"), "w").write("4th floor A:\n401 Alpha Example One CH\n402 Bravo Example Two CH\n403 Charlie Example Three CH\n"
+                                 "404 Delta Example Four CH\n")
+SYNTH = {
+    "A1": {"issues": [{"dx": "UTI (01/12) | x | improving", "abx": ["Ceftriax IV OD 01/12-04/12", "Mero IV q8h 04/12-"]}],
+           "abx_other": ["Bactrim PO TIW ~20/11- (proph)", "Vanco IV x1 x1 02/12", "Fluco PO OD 03/12-06/12, 08/12-",
+                         "Cipro PO BID 05/12- (stopped 07/12)"]},
+    "B2": {"issues": [{"dx": "Fever (06/12) | x | -", "abx": []}], "abx_other": []},
+    "C3": {"issues": [{"dx": "CAP (01/12) | x | -", "abx": ["Piptazo IV q6h 01/12-"]},
+                      {"dx": "CLABSI (03/12) | x | -", "abx": ["Dapto IV OD 03/12-"]},
+                      {"dx": "Candida (05/12) | x | -", "abx": ["Caspo IV OD 05/12-"]}], "abx_other": []},
+    "D4": {"issues": [{"dx": "SSTI (07/12) | x | -", "abx": ["Cefazolin IV q8h 07/12-"]}], "abx_other": []},
+}
+WA = {
+    "A1": ["70F, DM2, CKD 3", "1. UTI, E. coli ESBL", "On: hand written story, to be replaced", "BCx 04/12 neg, UCx 01/12 ESBL",
+           "Afebrile since 05/12", "Plan: Mero 7 d"],
+    "B2": ["60M, no immunosuppression", "1. Fever, no source yet", "Micro: BCx 06/12 pending", "Plan: watch"],
+    "C3": ["55M, AML on chemo", "1. CAP", "2. CLABSI, MRSA", "3. Candidemia", "Plan: TEE"],
+    "D4": ["45F, healthy", "Cellulitis left leg", "wound swab 07/12 MSSA", "Plan: 5 d"],
+}
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
+
+
+def wa(day="08.12.2026"):
+    out = P("wa_handout.txt")
+    r = subprocess.run([PY, os.path.join(TOOLS, "wa_handout.py"), P("idlist.txt"), P("census.json"), P("synth.py"), out, day],
+                       capture_output=True, text=True)
+    return r.returncode, r.stdout + r.stderr, open(out, encoding="utf-8").read() if os.path.exists(out) else ""
+
+
+def card(txt, head):
+    """The card whose header line starts with head (a group header above it left out)."""
+    for b in txt.split("\n\n"):
+        L = b.splitlines()
+        for i, l in enumerate(L):
+            if l.startswith(head):
+                return "\n".join(L[i:])
+    return ""
+
+
+rc, o, txt = wa()
+ok("w0_renders", rc == 0 and "WA OK: 4 patients" in o, o + txt)
+a1 = card(txt, "401").splitlines()
+ok("w1_on_line_finished_struck_running_plain", a1[3] == "On: Bactrim PO TIW 20/11-; ~Ceftriax OD 01/12-04/12~; "
+   "~Vanco x1 02/12~; Fluco PO OD 03/12-06/12, 08/12-; Mero q8h 04/12-; ~Cipro PO BID 05/12-~", a1)
+ok("w1_on_replaces_hand_written_in_place", a1[:3] == ["401 Alpha Example One CH", "70F, DM2, CKD 3", "1. UTI, E. coli ESBL"]
+   and not any("hand written story" in x for x in a1), a1)
+ok("w2_culture_line_gets_micro", "Micro: BCx 04/12 neg, UCx 01/12 ESBL" in a1 and "Afebrile since 05/12" in a1, a1)
+b2 = card(txt, "402").splitlines()
+ok("w2_no_course_and_micro_kept", b2 == ["402 Bravo Example Two CH", "60M, no immunosuppression", "1. Fever, no source yet", "On: none",
+                                       "Micro: BCx 06/12 pending", "Plan: watch"], b2)
+c3 = card(txt, "403").splitlines()
+ok("w2_many_issues_on_after_last", c3[2:6] == ["1. CAP", "2. CLABSI, MRSA", "3. Candidemia",
+                                               "On: Piptazo q6h 01/12-; Dapto OD 03/12-; Caspo OD 05/12-"], c3)
+d4 = card(txt, "404").splitlines()
+ok("w2_no_numbered_issue_warns", d4[1:4] == ["45F, healthy", "On: Cefazolin q8h 07/12-", "Cellulitis left leg"]
+   and "Micro: wound swab 07/12 MSSA" in d4 and "WA WARN D4: no numbered issue line" in o and rc == 0 and "WA OK" in o, (d4, o))
+ok("w1_running_on_the_end_day_is_plain", "~" not in wa("04.12.2026")[2].split("On: ")[1].split("\n")[0].split(";")[1], wa("04.12.2026")[2])
+rc, o, txt = wa()
+r = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", P("wa_handout.txt")], capture_output=True, text=True)
+ok("w3_checks_R_accepts_tilde", r.returncode == 0 and "~" in txt, r.stdout)
+WA2 = dict(WA, B2=WA["B2"][:2] + ["Vanco %d %s IV" % (1, "g")])   # a dose built at run time
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA2))
+rc, o, _ = wa()
+ok("w3_dose_in_wa_line_still_an_error", "WA ERROR B2: dose in:" in o, o)
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, dict(WA, B2=WA["B2"][:2] + ["fever spiking ~ daily"])))
+rc, o, _ = wa()
+ok("w3_tilde_in_a_wa_line_still_an_error", "WA ERROR B2: WhatsApp markup in:" in o, o)
+
+# ======================================================================= D1 against the code before the change (pinned)
+ref = pinned_tree.BEFORE_WA_FORMAT
+MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), paths=())
+if MAIN:
+    def outputs(d):
+        res = {}
+        for root, dirs, fs in os.walk(d):
+            dirs[:] = [x for x in dirs if x != "stage_logs"]
+            for f in fs:
+                res[os.path.relpath(os.path.join(root, f), d)] = open(os.path.join(root, f), "rb").read()
+        return res
+    res = {}
+    for who, tk in (("main1", MAIN), ("main2", MAIN), ("branch", I)):
+        d = os.path.join(W, "build_%s" % who)
+        shutil.copytree(STAGE, d)
+        r = subprocess.run([PY, os.path.join(tk, "run.py"), "build", "--date", "2026-09-07", "--long-date", "07 September 2026",
+                            "--work", d], capture_output=True, text=True)
+        res[who] = (r.returncode, outputs(d), r.stdout + r.stderr)
+    m1, m2, b = res["main1"], res["main2"], res["branch"]
+    noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
+    diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))
+    print("DIFF vs %s (build): %d files compared, %d time-stamped files left out, %d differences: %s"
+          % (ref[:7], len(set(m1[1]) - noisy), len(noisy), len(diffb), diffb))
+    ok("d1_build_only_the_wa_handout_changes", m1[0] == b[0] == 0 and diffb == ["out/wa_handout.txt"], (diffb, b[2][-500:]))
+    mw = m1[1]["out/wa_handout.txt"].decode().splitlines()
+    bw = b[1]["out/wa_handout.txt"].decode().splitlines()
+    gone = [l for l in mw if l not in bw]
+    new = [l for l in bw if l not in mw]
+    strip = lambda L: [l[7:] if l.startswith("Micro: ") and l[7:] in mw else l for l in L if not l.startswith("On:")]
+    ok("d1_wa_changes_are_on_and_micro_lines", strip(bw) == [l for l in mw if not l.startswith("On:")]
+       and all(l.startswith("On:") for l in gone) and all(l.startswith(("On: ", "Micro: ")) for l in new), (gone, new))
+    ok("d1_recap_unchanged", m1[1]["out/recap_email.txt"] == b[1]["out/recap_email.txt"]
+       and m1[1]["out/recap_email.html"] == b[1]["out/recap_email.html"])
+else:
+    print(pinned_tree.skip_note(ref, "d1"))
+
+print("WA FORMAT TESTS OK")

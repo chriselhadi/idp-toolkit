@@ -4,11 +4,26 @@
 not applied, conflicts; no culture or test line since 07.12.2026, those are in out/culture_alerts.txt). They are taken from out/cards_rendered.json,
 written by render_wa.py for the Recap the same day, so both cards carry the same lines for the same patient whatever
 census file each reads; without it (or for a patient it lacks) cards.card_set computes them here from the
-missing_cultures file (6th argument, else out/missing_cultures.txt next to the output)."""
+missing_cultures file (6th argument, else out/missing_cultures.txt next to the output).
+
+Card format (Chris 08.12.2026), applied by the toolkit to the synth's WA lines, WhatsApp Handout only (the Recap is
+unchanged):
+  - the active issues are numbered "1. ", "2. " ... (the synth writes them; a card without a numbered line gets a
+    WA WARN, never an error);
+  - "On: " lists every antimicrobial course of the synth (issues' abx and abx_other) in start order,
+    "<Drug>[ route if not IV] <freq> <date segments>", "; "-joined; a finished course (its last segment ended before
+    today, or its note says stopped, finished or completed) is struck through, "~<course>~"; running courses stay plain;
+    no note, no dose; "On: none" when there is no course. It replaces a hand-written "On:" line in place, else it goes
+    right after the last numbered issue line (no numbered line: after the first WA line). "~" is only ever the
+    strikethrough marker (an AS-only date's "~" is left out here);
+  - a WA line that names a culture (cx, culture, BCx, UCx, Spx, swab, Gram stain) and is not an issue, On or Plan line
+    gets "Micro: " in front, unless it already starts with "Micro:"."""
 import sys, json, re, runpy, os
 import datetime as _dt
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "idp", "idp"))
 import cards
+import datamodel
+from validate_synth import ABX_RE
 idl, cen, syn, outp, d = sys.argv[1:6]
 MISSING_P = sys.argv[6] if len(sys.argv) > 6 else os.path.join(os.path.dirname(os.path.abspath(outp)), "missing_cultures.txt")
 TODAY = _dt.date(int(d[6:10]), int(d[3:5]), int(d[0:2])).isoformat()
@@ -25,11 +40,67 @@ if _rec.get("date") == TODAY:
 byroom = {}
 for p in P:
     byroom.setdefault(p["room"].upper(), []).append(p)
-out, err, seen = ["ID Handout " + d, ""], [], set()
+out, err, seen, warns = ["ID Handout " + d, ""], [], set(), []
 BAD = [(r"[–—]", "dash"), (r"\d+(\.\d+)?\s*(mg|mcg|g|units?|iu)\b", "dose"), (r"[_~`]", "WhatsApp markup"),
        (r"\*", "asterisk"), (r"\((ID email|Floors doc|ICU doc|GS doc|AS list|app edit|updates email|handoff)[^)]*\)", "source tag"),
        (r"\bper ID\b", "'per ID' (Chris is the ID fellow: write the plan as ours)"),
        (r"\d{1,2}/\d{1,2}\s+to\s+\d{1,2}/\d{1,2}", "' to ' between dates (use a hyphen: 14/10-19/10)")]
+
+
+CULT = re.compile(r"\b(cx|cultures?|bcx|ucx|spx|swabs?|gram\s+stain)\b", re.I)
+DONE = re.compile(r"\b(stopped|finished|completed)\b", re.I)
+ISSUE = re.compile(r"^\d+\.\s")
+
+
+def course_text(ab):
+    """'Mero IV q8h ~01/12-05/12 (note)' -> 'Mero q8h 01/12-05/12': drug, route unless IV, frequency (not '?' and not
+    x1 before an x1 segment), segments as written without the AS-only '~'; no note."""
+    m = ABX_RE.match(ab)
+    if not m:
+        return re.sub(r"\s*\([^()]*\)\s*$", "", ab).replace("~", "").strip()
+    route, fr, segs = m.group("route") or "", m.group("freq"), m.group("segs").replace("~", "")
+    parts = [m.group("drug")] + ([route] if route not in ("", "IV") else [])
+    if fr != "?" and not (fr == "x1" and segs.startswith("x1 ")):
+        parts.append(fr)
+    return " ".join(parts + [segs])
+
+
+def on_line(e, today_iso):
+    """The 'On:' line of one synth entry: every course in start order, finished ones struck through."""
+    ref = _dt.date.fromisoformat(today_iso)
+    lines = [ab for iss in e.get("issues") or [] for ab in iss.get("abx") or []] + list(e.get("abx_other") or [])
+    rows = []
+    for k, ab in enumerate(lines):
+        rec = datamodel.parse_abx(ab, ref)
+        txt = course_text(ab)
+        done = (rec.get("parse_ok") and not rec.get("running") and rec.get("stop") and rec["stop"] < today_iso) \
+            or bool(DONE.search(rec.get("note") or ""))
+        rows.append((rec.get("start") or "9999", k, "~%s~" % txt if done else txt))
+    rows.sort()
+    return "On: " + ("; ".join(t for _a, _k, t in rows) if rows else "none")
+
+
+def card_body(body, e, today_iso):
+    """The WA lines with the card format: a rendered 'On:' line, 'Micro: ' on culture lines; and a warning when no
+    issue line is numbered."""
+    out, warn = [], []
+    for i, b in enumerate(body):
+        if b.startswith("On:"):
+            continue                                  # replaced by the rendered line below
+        if i > 0 and not ISSUE.match(b) and not b.startswith(("Micro:", "Plan:")) and CULT.search(b):
+            b = "Micro: " + b
+        out.append(b)
+    on = on_line(e, today_iso)
+    pos = next((j for j, b in enumerate(body) if b.startswith("On:")), None)
+    if pos is not None:
+        pos = sum(1 for b in body[:pos] if not b.startswith("On:"))
+    else:
+        nums = [j for j, b in enumerate(out) if ISSUE.match(b)]
+        pos = nums[-1] + 1 if nums else min(1, len(out))
+    out.insert(pos, on)
+    if body and not any(ISSUE.match(b) for b in body):
+        warn.append("no numbered issue line (write the active issues as '1. ...')")
+    return out, warn
 
 
 def toks(s):
@@ -84,6 +155,11 @@ for i, s in enumerate(LINES):
     for b in fl:   # "!!" lines name both sources by design: dash, dose and markup rules only
         for rx, what in BAD[:4]:
             if re.search(rx, b, re.I): err.append("%s: %s in: %s" % (pid, what, b))
+    body, w = card_body(body, SYNTH.get(pid) or {}, TODAY)   # Chris 08.12.2026: On:, Micro:, numbered issues
+    warns += ["%s: %s" % (pid, x) for x in w]
+    on = next(b for b in body if b.startswith("On: "))
+    for rx, what in BAD[:2] + BAD[3:]:   # the rendered On: line: no dash, dose, asterisk ...; "~" is its strikethrough
+        if re.search(rx, on, re.I): err.append("%s: %s in: %s" % (pid, what, on))
     out += [s] + body + fl + [""]
 for p in P:
     if p["pid"] not in seen: err.append(p["pid"] + " on census but not in the ID list")
@@ -92,3 +168,5 @@ for k in WA:
 txt = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip() + "\n"
 open(outp, "w", encoding="utf-8").write(txt)
 print("\n".join("WA ERROR " + e for e in err) if err else "WA OK: %d patients, %d lines" % (len(seen), txt.count("\n")))
+for w in warns:   # after the verdict line: a warning never blocks the send
+    print("WA WARN " + w)

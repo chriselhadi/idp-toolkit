@@ -375,6 +375,7 @@ python3 "$T/tests/test_peds.py" "$I" "$W/peds" "$W/stages/stage" "$D1" "$D2" || 
 # ---------------- Fellow-edited service list text as a source (06.12.2026): extract, prep, build warning, vs main ----------------
 python3 "$T/tests/test_fellow.py" "$I" "$W/fellow" "$W/stages/stage" || fail fellow "tests/test_fellow.py failed"
 python3 "$T/tests/test_freq.py" "$I" "$W/freq" "$W/stages/stage" || fail freq "tests/test_freq.py failed"
+python3 "$T/tests/test_wa_format.py" "$I" "$W/wa_format" "$W/stages/stage" || fail wa_format "tests/test_wa_format.py failed"
 
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
