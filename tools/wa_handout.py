@@ -8,18 +8,21 @@ missing_cultures file (6th argument, else out/missing_cultures.txt next to the o
 
 Card format (Chris 08.12.2026), applied by the toolkit to the synth's WA lines, WhatsApp Handout only (the Recap is
 unchanged):
-  - the active issues are numbered "1. ", "2. " ... (the synth writes them; a card without a numbered line gets a
-    WA WARN, never an error);
+  - the active issues are numbered "1. ", "1.x" or "1) " (the synth writes them; a card without a numbered line gets
+    a WA WARN, never an error);
   - "On: " lists every antimicrobial course of the synth (issues' abx and abx_other) in start order (an unknown start
     last), "<Drug>[ route if not IV] <freq> <date segments>", "; "-joined; a course whose LAST date segment has an end
-    date before today is struck through, "~<course>~" (its end date is part of the dates shown); every other course,
-    an open or restarted one included, stays plain whatever its note says; no note, no dose; "On: none" when there is no
-    course. It replaces a hand-written "On:" or "On abx:" line (any case) in place, else it goes right after the last
-    numbered issue line (no numbered line: after the first WA line). "~" is only ever the strikethrough marker: an
-    AS-only approximate date is shown without its "~";
-  - a WA line that names a culture (culture, cx, BCx, UCx, Sp, stool, swab, blood, urine, sputum, CSF, PCR, MRSA screen;
-    a whole word, not "cx team") and is not an issue, On or Plan line gets "Micro: " in front; "micro:" in any case is
-    kept, and "Micro BCx ..." without a colon becomes "Micro: BCx ..."."""
+    date before today is struck through, "~<course>~" (its end date is part of the dates shown). The end date is read
+    against its own segment start (the next year when it falls before the start: 28/12-02/01), so an end any distance
+    ahead is running; every other course, an open or restarted one included, stays plain whatever its note says; no
+    note, no dose; "On: none" when there is no course. It replaces a hand-written "On:" or "On abx:" line (any case) in
+    place, which does not count toward the 6 line limit; else it goes right after the last numbered issue line (no
+    numbered line: after the first WA line). "~" is only ever the strikethrough marker: an AS-only approximate date is
+    shown without its "~";
+  - a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA screen, MRSA nares;
+    not bare blood, urine or stool, and not "cx team") and is not the first, an issue, On or Plan line gets "Micro: " in
+    front; a line that already holds "Micro:" anywhere (any case) is left as is, and "Micro BCx ..." or
+    "MICRO - BCx ..." becomes "Micro: BCx ..."."""
 import sys, json, re, runpy, os
 import datetime as _dt
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "idp", "idp"))
@@ -49,11 +52,12 @@ BAD = [(r"[–—]", "dash"), (r"\d+(\.\d+)?\s*(mg|mcg|g|units?|iu)\b", "dose"),
        (r"\d{1,2}/\d{1,2}\s+to\s+\d{1,2}/\d{1,2}", "' to ' between dates (use a hyphen: 14/10-19/10)")]
 
 
-CULT = re.compile(r"\b(?:cultures?|cx|bcx|ucx|spx?|stool|swabs?|blood|urine|sputum|csf|pcr|mrsa\s+screen)\b", re.I)
+CULT = re.compile(r"\b(?:cultures?|cx|bcx|ucx|spx|csf|pcr|mrsa\s+(?:screen|nares))\b", re.I)   # whole words; not bare blood, urine, stool
 CX_TEAM = re.compile(r"\bcx\s+team\b", re.I)
 ON_LINE = re.compile(r"^\s*on\s*(?:abx)?\s*:", re.I)        # a hand-written On: / On abx: line (replaced)
-MICRO = re.compile(r"^\s*micro\b\s*(:)?\s*", re.I)
-ISSUE = re.compile(r"^\d+\.\s")
+MICRO = re.compile(r"^\s*micro\b\s*(:|-)?\s*", re.I)    # "Micro:", "Micro BCx", "MICRO - BCx"
+MICRO_ANY = re.compile(r"\bmicro\s*:", re.I)
+ISSUE = re.compile(r"^\d+(?:\)|\.(?!\d))")                  # "1. x", "1.x", "1) x"; not "2.5 L"
 SEG = re.compile(r"^(x1 )?~?(\d{1,2}/\d{1,2}|\?)(-)?(?:~?(\d{1,2}/\d{1,2}))?$")
 
 
@@ -70,7 +74,9 @@ def course_text(m, ab):
 
 
 def course_dates(m, ref):
-    """(start, end of the last segment or None while it is open) from the ABX_RE match, as dates; None when unknown."""
+    """(start, end of the last segment or None while it is open) from the ABX_RE match, as dates; None when unknown.
+    A start is read against today (datamodel.parse_day: a past date); an end against its OWN segment start: the same
+    year, or the next one when it falls before the start (28/12-02/01), so an end any distance ahead stays ahead."""
     if not m:
         return None, None
     segs = m.group("segs").split(", ")
@@ -80,9 +86,23 @@ def course_dates(m, ref):
     if l and l.group(2) != "?":
         if l.group(1) or not l.group(3):          # x1 dd/mm, or a bare date: one administration
             end = datamodel.parse_day(l.group(2), ref)[0]
-        elif l.group(4):                           # dd/mm-dd/mm
-            end = datamodel.parse_day(l.group(4), ref)[0]
+        elif l.group(4):                           # dd/mm-dd/mm: the end against this segment's own start
+            s0 = datamodel.parse_day(l.group(2), ref)[0]
+            end = _after(s0, l.group(4)) if s0 else None
     return start, end
+
+
+def _after(start, ddmm):
+    """dd/mm as the first such date on or after start (the same year, else the next)."""
+    dd, mm = (int(x) for x in ddmm.split("/"))
+    for y in (start.year, start.year + 1):
+        try:
+            d = _dt.date(y, mm, dd)
+        except ValueError:
+            continue
+        if d >= start:
+            return d
+    return None
 
 
 def on_line(e, today_iso):
@@ -108,9 +128,10 @@ def card_body(body, e, today_iso):
         if ON_LINE.match(b):
             continue                                  # replaced by the rendered line below
         mm = MICRO.match(b)
-        if mm:
-            if not mm.group(1):                       # "Micro BCx ..." -> "Micro: BCx ..."
-                b = "Micro: " + b[mm.end():]
+        if MICRO_ANY.search(b) and not (mm and mm.group(1) == "-"):
+            pass                                      # already carries "Micro:" somewhere: never doubled
+        elif mm:                                      # "Micro BCx ...", "MICRO - BCx ..." -> "Micro: BCx ..."
+            b = "Micro: " + b[mm.end():]
         elif i > 0 and not ISSUE.match(b) and not b.lower().startswith("plan:") and CULT.search(CX_TEAM.sub(" ", b)):
             b = "Micro: " + b
         out.append(b)
@@ -171,7 +192,8 @@ for i, s in enumerate(LINES):
     if not pid: err.append("no census pid for: " + s); continue
     seen.add(pid); body = WA.get(pid)
     if not body: err.append(pid + ": no WA entry"); body = []
-    if len(body) > 6: err.append(pid + ": %d lines, max 6 under the header" % len(body))
+    n_body = sum(1 for b in body if not ON_LINE.match(b))   # a hand-written On: line is replaced, it does not count
+    if n_body > 6: err.append(pid + ": %d lines, max 6 under the header" % n_body)
     for b in body:
         for rx, what in BAD:
             if re.search(rx, b, re.I): err.append("%s: %s in: %s" % (pid, what, b))

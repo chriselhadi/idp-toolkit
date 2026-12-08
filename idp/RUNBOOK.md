@@ -445,22 +445,26 @@ consolidation".
 
 `tools/wa_handout.py` puts the synth's WA lines (spec 6.8) into this card shape; the Recap (which the AMS app reads) is
 unchanged:
-- the active issues are numbered, `1. ...`, `2. ...`, as the synth writes them; a card with no numbered line gets a
+- the active issues are numbered, `1. ...`, `2. ...` (`1.x` and `1) x` count too; `2.5 L` does not), as the synth
+  writes them; a card with no numbered line gets a
   `WA WARN ... no numbered issue line` (never an error, printed after the `WA OK` line; build copies it into its run
   note);
 - `On: ` is the complete list of antimicrobial courses from the synth (the issues' abx lines and abx_other), in start
   order (an unknown start last): `<Drug>[ route unless IV] <freq> <date segments>`, `; `-joined, no note and no dose.
   A course whose LAST date segment has an end date before today is struck through with WhatsApp tildes,
-  `~Ceftriax OD 01/12-04/12~` (its end date is part of the dates); every other course stays plain, an open or
+  `~Ceftriax OD 01/12-04/12~` (its end date is part of the dates). The end date is read against its own segment
+  start (the next year when it falls before the start, `28/12-02/01`), so an end any distance after today is running;
+  every other course stays plain, an open or
   restarted one included, whatever its note says. `On: none` when there is none. It replaces a hand-written `On:` or
-  `On abx:` line (any case) where that line stood, else it goes right after the last numbered issue (no numbered line:
+  `On abx:` line (any case) where that line stood (that line does not count toward the 6 line limit), else it goes right after the last numbered issue (no numbered line:
   after the first WA line); a drug story line the synth wrote without `On:` stays as written (it is not deduplicated).
   `~` is only the strikethrough marker: an AS-only approximate date is shown without its `~`, and a `~` in a WA line
   the synth writes is still a `WA ERROR`; the rendered line gets the full markup rule with only its paired strike
   tildes taken out;
-- a WA line that names a culture (culture, cx, BCx, UCx, Sp, stool, swab, blood, urine, sputum, CSF, PCR, MRSA screen,
-  as a whole word; not "cx team") and is not an issue, On or Plan line gets `Micro: ` in front; `micro:` in any case is
-  kept, and `Micro BCx ...` without a colon becomes `Micro: BCx ...`.
+- a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA screen, MRSA nares;
+  not the bare words blood, urine or stool, and not "cx team") and is not the first, an issue, On or Plan line gets
+  `Micro: ` in front; a line that already holds `Micro:` anywhere (any case) is left as is (never doubled), and
+  `Micro BCx ...` or `MICRO - BCx ...` becomes `Micro: BCx ...`.
 Doses and dashes stay forbidden (spec 1.3); checks_R text accepts the tilde.
 
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)

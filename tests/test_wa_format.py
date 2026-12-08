@@ -13,6 +13,11 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
       error), a culture line gets "Micro: " ("cx team" does not), "micro:" in any case is kept, "Micro BCx" gets the colon
   W3  checks_R text accepts the tilde; a dose or a tilde in a WA line is still a WA ERROR; the rendered On: line gets the
       full markup rule with only its paired strike tildes taken out
+  Y1  (second review) an end date is read against its own segment start: ends 32, 60 and 120 days ahead run; year wrap
+      28/12-02/01 struck on 05/01, plain on 02/01; an end today plain, yesterday struck
+  M1  'Micro:' only on whole culture words (not blood, urine, stool), never doubled (a line holding 'Micro:' anywhere is
+      left as is), 'MICRO - BCx' gets the colon form; '1) x' and '1.x' are numbered lines, '2.5 L' is not; a hand
+      written On: line does not count toward the 6 line limit
   D1  against the code before the change (commit pinned in tests/pinned_tree.py): run.py build gives the same files
       except out/wa_handout.txt, whose changes are On: lines and Micro: prefixes only; the Recap is byte identical
 """
@@ -120,6 +125,41 @@ S2 = dict(SYNTH, B2={"issues": [], "abx_other": ["odd_course 01/12-"]})   # an u
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (S2, WA))
 rc, o, _ = wa()
 ok("w3_full_markup_rule_on_the_on_line", "WA ERROR B2: WhatsApp markup in: On: odd_course 01/12-" in o, o)
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
+
+
+def b2_card(abx_other, day, wa_b2=None):
+    """Render with B2's courses (and WA lines) replaced; returns (stdout, B2's On: line, B2's card lines)."""
+    open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (dict(SYNTH, B2={"issues": [], "abx_other": abx_other}),
+                                                               dict(WA, B2=wa_b2 or WA["B2"])))
+    rc, o, txt = wa(day)
+    c = card(txt, "402").splitlines()
+    return o, next((x for x in c if x.startswith("On: ")), ""), c
+
+
+# second review (Chris 08.12.2026): an end date is read against its own segment start, not 31 days around today
+o, on, _ = b2_card(["Ceftriax IV OD 04/09-09/10", "Mero IV q8h 04/09-06/11", "Vanco IV q12h 04/09-05/01"], "07.09.2026")
+ok("y1_end_dates_32_60_120_days_ahead_are_running", on == "On: Ceftriax OD 04/09-09/10; Mero q8h 04/09-06/11; Vanco q12h 04/09-05/01", (on, o))
+o, on, _ = b2_card(["Ceftriax IV OD 04/09-15/10"], "07.09.2026")
+ok("y1_review_case_not_struck", on == "On: Ceftriax OD 04/09-15/10", on)
+ok("y2_year_wrap_struck_after_the_end", b2_card(["Mero IV q8h 28/12-02/01"], "05.01.2027")[1] == "On: ~Mero q8h 28/12-02/01~"
+   and b2_card(["Mero IV q8h 28/12-02/01"], "02.01.2027")[1] == "On: Mero q8h 28/12-02/01"
+   and b2_card(["Mero IV q8h 28/12-02/01"], "30.12.2026")[1] == "On: Mero q8h 28/12-02/01")
+ok("y2_end_today_plain_yesterday_struck", b2_card(["Mero IV q8h 01/12-07/12"], "07.12.2026")[1] == "On: Mero q8h 01/12-07/12"
+   and b2_card(["Mero IV q8h 01/12-07/12"], "08.12.2026")[1] == "On: ~Mero q8h 01/12-07/12~")
+LINES = ["60M, no immunosuppression", "1) Fever, no source yet", "2.Line infection", "on: hand written", "no blood products, stool soft, urine output ok",
+         "MRSA nares neg, sputum cx 05/12 pending", "MICRO - BCx 06/12 neg"]
+o, on, c = b2_card([], "08.12.2026", LINES)
+ok("m1_micro_only_on_real_culture_words", c[1:] == ["60M, no immunosuppression", "1) Fever, no source yet", "2.Line infection", "On: none",
+                                                    "no blood products, stool soft, urine output ok",
+                                                    "Micro: MRSA nares neg, sputum cx 05/12 pending", "Micro: BCx 06/12 neg"], c)
+ok("m1_other_numbering_forms_and_on_line_not_counted", "WA WARN B2" not in o and "B2: 7 lines" not in o and "WA OK" in o, o)
+o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "Repeat CSF PCR, as in Micro: above", "CSF PCR HSV neg"])
+ok("m2_never_doubled", c[1:] == ["60M", "1. Fever", "On: none", "Repeat CSF PCR, as in Micro: above", "Micro: CSF PCR HSV neg"], c)
+o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "2.5 L positive balance", "Plan: watch"])
+ok("m2_a_decimal_is_not_an_issue_number", c[1:4] == ["60M", "1. Fever", "On: none"], c)
+o, _on, _c = b2_card([], "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "6. f"])
+ok("m2_seven_real_lines_still_an_error", "WA ERROR B2: 7 lines, max 6 under the header" in o, o)
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
 
 # ======================================================================= D1 against the code before the change (pinned)
