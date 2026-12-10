@@ -486,8 +486,9 @@ BLOCK_MIN = 3   # roster lines that make a full roster block
 
 
 def load_updates(paths, today):
-    """--update-text files -> (service list dict or None, [{"ts", "text"}] update emails). A text file may hold several
-    emails, each starting with a line "=== <ISO time>"; text without such a line is an email received today."""
+    """--update-text files -> (service list dict or None, [{"ts", "text", "quoted"}] update emails). A text file may hold
+    several emails, each starting with a line "=== <ISO time>"; text without such a line is an email received today.
+    Quoted and forwarded text goes to "quoted" (split_quoted)."""
     svc, emails = None, []
     for f in paths or []:
         try:
@@ -514,9 +515,23 @@ def load_updates(paths, today):
         if any(x.strip() for x in cur["text"]):
             emails.append(cur)
     for e in emails:
-        e["text"] = "\n".join(e["text"])
+        e["text"], e["quoted"] = split_quoted(e["text"])
     emails.sort(key=lambda e: e["ts"])
     return svc, emails
+
+
+QUOTE_HEAD = re.compile(r"^\s*(?:On\s.+wrote:\s*$|-{2,}\s*(?:Forwarded|Original)\s+message)", re.I)
+
+
+def split_quoted(lines):
+    """(new text, quoted text) of one email (round 4): everything from an 'On ... wrote:' or '---------- Forwarded
+    message' line on, and every line starting with '>', is quoted, never read as new. Quoted text can at most raise a
+    question."""
+    new, old, cut = [], [], False
+    for ln in lines:
+        cut = cut or bool(QUOTE_HEAD.match(ln))
+        (old if cut or ln.lstrip().startswith(">") else new).append(ln)
+    return "\n".join(new), "\n".join(re.sub(r"^\s*(?:>\s?)+", "", ln) for ln in old)
 
 
 def _parse_roster_line(s):
@@ -562,15 +577,44 @@ def names_line(line, name, mrn=None):
     return has(toks[-1]) and any(has(t) for t in toks[:-1])
 
 
-ID_EVENT = re.compile(r"\b(?:re-?consult\w*|consult\w*|seen\s+by\s+ID|re-?involved|we\s+(?:will\s+)?follow)\b|(?-i:\bID\b)", re.I)
+ID_EVENT = re.compile(r"\b(?:re-?consulted|consulted|re-?consult\s+requested|(?-i:ID)\s+re-?consult\w*|seen\s+by\s+(?-i:ID)|"
+                      r"(?-i:ID)\s+(?:is\s+)?following|re-?involved|we\s+(?:will\s+)?follow)\b", re.I)
+NOT_ID_EVENT = re.compile(r"\bno\s+(?-i:ID)\b|\b(?-i:ID)\s+clinic\b|\bconsultant\b|\bconsult\s+note\b|\bnot\s+(?:re-?)?consulted\b|"
+                          r"\bno\s+need\b|\bdeclined\b", re.I)
 
 
-def named_for_id(text, name, mrn=None):
-    """An email line that names the patient for ID (consult, re-consult, ID, seen by ID, we follow, or a roster line of
-    the ID list '<room> <name> <initials>'), with no sign-off or discharge word anywhere on it (round 3), else None."""
+def surname_exact(ln, name, known=()):
+    """True when the line carries the patient's surname exactly; False when it carries it only by a near spelling;
+    None when another known patient's surname is on the line exactly and this one's only by a near spelling (round 4:
+    'Ali Hassani' is never 'Ali Hassan')."""
+    words = set(re.sub(r"[^a-z ]+", " ", (ln or "").lower()).split())
+    sur = _surname(name)
+    if not sur or sur in words:
+        return True
+    own = norm_name(name)
+    if any(norm_name(k) != own and _surname(k) in words and names_line(ln, k) for k in known):
+        return None
+    return False
+
+
+def id_event_line(text, name, mrn=None, known=()):
+    """A line naming the patient (exact surname) with a consult verb (consulted, re-consulted, re-consult requested,
+    seen by ID, ID following, re-involved, we follow), no negation ('no ID issues', 'consultant aware', 'consult note',
+    'ID clinic') and no discharge or sign-off word, else None (round 4)."""
+    for ln in (text or "").splitlines():
+        if ln.strip() and ID_EVENT.search(ln) and not NOT_ID_EVENT.search(ln) and not SIGNOFF.search(ln) and not DC_WORD.search(ln) \
+                and names_line(ln, name, mrn) and surname_exact(ln, name, known):
+            return ln
+    return None
+
+
+def named_for_id(text, name, mrn=None, known=()):
+    """An email line that names the patient (exact surname) for ID: a consult verb (id_event_line) or a roster line of
+    the ID list '<room> <name> <initials>', with no sign-off or discharge word anywhere on it, else None (round 4)."""
     for ln in (text or "").splitlines():
         if ln.strip() and not SIGNOFF.search(ln) and not DC_WORD.search(ln) and names_line(ln, name, mrn) \
-                and (ID_EVENT.search(ln) or _parse_roster_line(ln)):   # a roster line of the ID list is an ID event
+                and surname_exact(ln, name, known) and ((ID_EVENT.search(ln) and not NOT_ID_EVENT.search(ln))
+                                                        or _parse_roster_line(ln)):   # a roster line of the ID list is an ID event
             return ln
     return None
 
@@ -623,18 +667,47 @@ def removal_cause(rec, pid, svc, emails, block, extra=None, known=(), asks=None)
     for n in extra["notes"]:
         if n["pid"] == pid and not back(n["at"]):
             return "removed by a fellow in the app (final note %s)" % n["at"][:10], n["at"]
-    # round 3, strict or ask: newest email first; a later email naming them for ID undoes an earlier sign-off or discharge
-    for e in reversed(emails or []):
-        if named_for_id(e["text"], rec.get("name") or "", rec.get("mrn")):
-            break
+    # strict or ask (rounds 3 and 4), newest email first. A later email with a real ID event (id_event_line) undoes an
+    # earlier sign-off or discharge; a later mention that is not one, quoted text naming them, or a roster line or ID
+    # event in the same email turns the removal into a question.
+    nm, mr = rec.get("name") or "", rec.get("mrn")
+    asks = asks if asks is not None else []
+    def ask(e, ln):
+        if not asks:
+            asks.append({"ts": e["ts"], "line": ln.strip()[:140]})
+    def mention(ln):
+        return names_line(ln, nm, mr) and surname_exact(ln, nm, known) and not DC_WORD.search(ln)
+    evs = list(reversed(emails or []))
+    for i, e in enumerate(evs):
+        strict = None
         for ln in e["text"].splitlines():
-            v = email_dc_verdict(ln, rec.get("name") or "", rec.get("mrn"), known)
+            v = email_dc_verdict(ln, nm, mr, known)
             if v == "ask":
-                if asks is not None and not asks:
-                    asks.append({"ts": e["ts"], "line": ln.strip()[:140]})
-            elif v:
-                return "update email %s: %s" % (e["ts"][:10], v), None
+                ask(e, ln)
+            elif v and not strict:
+                strict = (v, ln)
+        for ln in (e.get("quoted") or "").splitlines():
+            if names_line(ln, nm, mr) and (DC_WORD.search(ln) or ID_EVENT.search(ln)) and surname_exact(ln, nm, known):
+                ask(e, "(quoted) " + ln)
+        if strict:
+            newer = evs[:i]
+            if any(id_event_line(n["text"], nm, mr, known) for n in newer):
+                break
+            same = [ln for ln in e["text"].splitlines() if ln != strict[1] and mention(ln)
+                    and (_parse_roster_line(ln) or ID_EVENT.search(ln))]
+            later = [ln for n in newer for ln in (n["text"] + "\n" + (n.get("quoted") or "")).splitlines() if mention(ln)]
+            if same or later:
+                ask(e, strict[1])
+                break
+            return "update email %s: %s" % (e["ts"][:10], strict[0]), None
+        if id_event_line(e["text"], nm, mr, known):
+            break
     if block and not any(_in_block(l["name"], a) for l in block["lines"] for a in [rec.get("name", "")] + rec.get("aliases", [])):
+        bl = next((e for e in emails or [] if e["ts"] == block["ts"]), None)
+        hit = [ln for ln in (bl or {}).get("text", "").splitlines() if names_line(ln, nm, mr) and surname_exact(ln, nm, known)]
+        if hit:   # round 4: the email that omits them from its block names them elsewhere: a question
+            ask(bl, hit[0])
+            return None, None
         return "omitted from the full roster block of the update email %s" % block["ts"][:10], None
     return None, None
 
@@ -644,13 +717,14 @@ def removal_cause(rec, pid, svc, emails, block, extra=None, known=(), asks=None)
 # subject is their name and whose predicate is the sign-off or discharge verb with optional time and place words
 # ('X discharged home', 'X: ID signed off today', 'ID signed off X', 'Discharged: X, Y' when every token is a known
 # patient). Any other line naming them with such a word removes nobody and becomes one [membership] question.
-DC_WORD = re.compile(r"\b(?:discharg\w*|d/?c(?:'?e?d\b|\s+home)|went\s+home|going\s+home)|" + SIGNOFF.pattern, re.I)
+DC_WORD = re.compile(r"\b(?:discharg\w*|d/?c(?:'?e?d\b|\s+home)|went\s+home|going\s+home|passed\s+away|expired|"
+                     r"left\s+the\s+hospital|off\s+our\s+list)|" + SIGNOFF.pattern, re.I)
 DC_VERB = re.compile(r"\b(?:discharged|d/?c'?e?d\b|dc'd|(?:d/?c|went)\s+home|signed\s+(?:off|out)|signing\s+off)", re.I)
 DC_LIST = re.compile(r"^\s*(?:discharged|d/?c'?e?d|(?:ID\s+)?signed\s+(?:off|out))\s*:\s*(.+)$", re.I)
 DC_SPLIT = re.compile(r"[;,]|\.(?=\s|$)|\s-\s|\b(?:and|but|while|vs)\b", re.I)
 DC_OK = {"id", "was", "is", "has", "been", "got", "today", "yesterday", "overnight", "this", "morning", "evening", "afternoon",
          "last", "night", "home", "discharged", "d/c", "dc", "d/c'd", "dc'd", "dced", "d/ced", "went", "signed", "signing", "off",
-         "out", "by", "team", "the", "against", "medical", "advice", "ama", "pt", "patient", "mr", "mrs", "ms"}
+         "out", "by", "team", "the", "against", "medical", "advice", "ama", "pt", "patient", "mr", "mrs", "ms", "we", "our"}
 DC_GUARD = re.compile(r"\b(?:tomorrow|will|can|ok(?:ay)?\s+to|if|hopefully|plan\w*|ready|not|never|no|ER|ED|emergency|now\s+in|"
                       r"called\b.{0,12}\bin|presented|re-?present\w*|came\s+back|back|re-?admi\w*|admitted|still\s+in(?:\s+the)?\s+"
                       r"(?:house|hospital)|again|return\w*|vs|to\s+(?:the\s+)?(?:\d+\w*\s+)?(?:room|floor|unit|ward))\b|n't\b|\?", re.I)
@@ -682,6 +756,24 @@ def email_dc_verdict(ln, name, mrn=None, known=()):
     as Will or May neither vetoes nor triggers."""
     if not ln.strip() or not DC_WORD.search(ln) or not names_line(ln, name, mrn):
         return None
+    if ln.lstrip().startswith(">"):   # quoted text (round 4): a question at most
+        return "ask" if email_dc_verdict(re.sub(r"^\s*(?:>\s?)+", "", ln), name, mrn, known) else None
+    ex = surname_exact(ln, name, known)
+    if ex is None:      # another known patient's exact surname, this one's only by a near spelling: not about them
+        return None
+    v = _dc_verdict(ln, name, mrn, known)
+    if v and v != "ask":
+        # another known patient with the same surname also fits the line ('Baby Khoury' with twins): only a line with
+        # this patient's every name token decides
+        own, sur = norm_name(name), _surname(name)
+        words = set(re.sub(r"[^a-z ]+", " ", ln.lower()).split())
+        if any(norm_name(k) != own and _surname(k) == sur and names_line(ln, k) for k in known) and not all(
+                t in words for t in re.sub(r"[^a-z ]+", " ", name.lower()).split() if len(t) >= 3):
+            return "ask"
+    return "ask" if v and not ex else v
+
+
+def _dc_verdict(ln, name, mrn, known):
     m = DC_LIST.match(ln)
     if m:
         toks = [t.strip(" .:") for t in re.split(r"[,;]|\band\b", m.group(1)) if t.strip(" .:")]
@@ -856,27 +948,41 @@ def _utc(ts):
     return d if d.tzinfo else None
 
 
-def slot_ok(st, base):
-    """One handoff doc counts as read for the absence count (round 2): its file was present, it gave patient rows, and
-    at least SLOT_KEEP of the rows it gave on the last complete run. With no baseline yet (nobody was being counted), a
-    doc marked failed needs a row per 6 table lines (cardiology, 25 of 131, passes; a truncated 10 of 90 does not)."""
-    st = st if isinstance(st, dict) else {}
-    rows, tl = st.get("rows") or 0, st.get("table_lines") or 0
-    if st.get("status") not in ("read", "failed") or rows <= 0:
+def _slot(wstats, s):
+    """One slot of parse_wards --stats, cleaned: {"status": str, "rows": int} (a malformed file never crashes)."""
+    st = wstats.get(s) if isinstance(wstats, dict) and isinstance(wstats.get(s), dict) else {}
+    rows = st.get("rows")
+    return {"status": st.get("status") if isinstance(st.get("status"), str) else "missing",
+            "rows": rows if isinstance(rows, int) and not isinstance(rows, bool) else 0}
+
+
+def slot_ok(st, hist):
+    """One handoff doc counts as read for the absence count (round 4): its file was present and it gave at least
+    SLOT_KEEP of the median of its last 3 runs' rows (whatever its 'looks failed' flag); with no history, any rows. The
+    history follows the doc, so a doc that shrinks for good passes again after two runs."""
+    rows = st["rows"]
+    if st["status"] not in ("read", "failed") or rows <= 0:
         return False
-    if base:
-        return rows >= SLOT_KEEP * base
-    return st.get("status") == "read" or rows * 6 >= tl   # no baseline yet (round 3): the old rows x 6 >= table lines rule
+    h = sorted(x for x in (hist or []) if isinstance(x, int))
+    return not h or rows >= SLOT_KEEP * h[len(h) // 2]
 
 
-def ward_complete(wstats, base=None):
-    """(adult docs all read, Pediatrics Handoff read too) for a complete run (Chris 10.12.2026); `base`: rows per slot on
-    the last complete run. An adult patient needs the four adult docs, a paediatric patient the Pediatrics Handoff too."""
+def ward_complete(wstats, hist=None, prev_adult=None):
+    """({slot: read?}, adult docs all read, Pediatrics Handoff read too) for a complete run (Chris 10.12.2026); `hist`:
+    rows per slot on the last runs while someone is being counted; `prev_adult`: the adult docs' rows on the last run
+    (run_stats), which also gates a run with no slot history (a truncated doc on the first absent run does not pass).
+    An adult patient needs the four adult docs, a paediatric patient the Pediatrics Handoff too."""
     if not isinstance(wstats, dict) or not wstats:
-        return False, False
-    base = base or {}
-    adult = all(slot_ok(wstats.get(s), base.get(s)) for s in ADULT_SLOTS)
-    return adult, adult and slot_ok(wstats.get("peds"), base.get("peds"))
+        return {}, False, False
+    hist = hist if isinstance(hist, dict) else {}
+    ok = {s: slot_ok(_slot(wstats, s), hist.get(s) if isinstance(hist.get(s), list) else None) for s in SLOTS}
+    if isinstance(prev_adult, int) and prev_adult and not any(hist.get(s) for s in ADULT_SLOTS):
+        tot = sum(_slot(wstats, s)["rows"] for s in ADULT_SLOTS)
+        if tot < SLOT_KEEP * prev_adult:   # the docs marked failed take the blame, else all four
+            bad = [s for s in ADULT_SLOTS if _slot(wstats, s)["status"] != "read"] or list(ADULT_SLOTS)
+            ok.update({s: False for s in bad})
+    adult = all(ok[s] for s in ADULT_SLOTS)
+    return ok, adult, adult and ok["peds"]
 
 
 def delta_baseline(state, last_delta_sent):
@@ -1067,7 +1173,7 @@ def main():
                 et, rt = _utc(em["ts"]), (removal_time(pid, rec, svc, extra_rm) if removal_date(rec) else None)
                 if not (et and rt and et > rt):
                     continue
-            hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"))
+            hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"), known_names)
             if hit:
                 prev = rec.get("synth", {})
                 pr = parse_line_room(hit) or (prev.get("_room"), prev.get("_group"))
@@ -1339,7 +1445,8 @@ def main():
     except Exception:
         wst0 = None
     base0 = state.get("absent_slots") if isinstance(state.get("absent_slots"), dict) else {}
-    w_adult, w_peds = ward_complete(wst0, base0)
+    w_ok, w_adult, w_peds = ward_complete(wst0, base0, (state.get("run_stats") or {}).get("ward_rows"))
+    paused = set()
     as_ok = bool(as_today) and not a.as_missing
     # absent_runs: pid -> [n, last counted run, first absent run], compact (it rides on one line of a state part)
     absent = {k: list(v) for k, v in (state.get("absent_runs") or {}).items() if k in census and isinstance(v, list) and len(v) == 3}
@@ -1353,6 +1460,9 @@ def main():
             absent.pop(pid, None)
             continue
         paed = "paeds" in (rec.get("tags") or []) or str(rec.get("room") or "").upper().startswith(("NICU", "PICU"))
+        if as_ok and not (w_peds if paed else w_adult):
+            # a missing doc has its own [note] already (run.py ward reads): name only a doc read short
+            paused |= {s for s, v in w_ok.items() if not v and (paed or s != "peds") and _slot(wst0, s)["status"] in ("read", "failed")}
         if as_ok and (w_peds if paed else w_adult):
             e = absent.get(pid) or [0, "", today]
             if e[1] != today:
@@ -1370,6 +1480,10 @@ def main():
                 continue
         rec["possibly_gone"] = True
         flags.append("possibly gone: %s absent from AS list, handoffs and emails" % pid)
+    for sl in sorted(paused):   # round 4: say which doc paused the count
+        st0, h0 = _slot(wst0, sl), (base0.get(sl) if isinstance(base0.get(sl), list) else [])[-3:]
+        member_q.append({"kind": "paused", "slot": sl, "rows": st0["rows"], "status": st0["status"], "hist": h0})
+        flags.append("absence count paused: the %s doc (%s, %s rows; last runs %s)" % (sl, st0["status"], st0["rows"], h0))
     # a same-day re-run from the finalized state: the patient dropped today is archived already; the item comes again
     for pid, r0 in reg.p.items():
         if r0.get("archived") == today and not r0.get("active") and pid not in census and (r0.get("archived_reason") or "").startswith(
@@ -1378,11 +1492,12 @@ def main():
                              "reason": r0["archived_reason"]})
     if absent:
         state["absent_runs"] = absent
-        nb = dict(base0)   # rows per slot on the last complete run, kept while someone is being counted
-        if as_ok and w_adult:
-            nb.update({s: (wst0.get(s) or {}).get("rows") or 0 for s in ADULT_SLOTS})
-        if as_ok and w_peds:
-            nb["peds"] = (wst0.get("peds") or {}).get("rows") or 0
+        # rows per slot on the last 3 runs, every run while someone is being counted (absent when nobody is)
+        nb = {k: list(v)[-3:] for k, v in base0.items() if isinstance(v, list)}
+        for sl in SLOTS:
+            st0 = _slot(wst0, sl)
+            if st0["status"] in ("read", "failed"):
+                nb[sl] = (nb.get(sl, []) + [st0["rows"]])[-3:]
         if nb:
             state["absent_slots"] = nb
     else:
