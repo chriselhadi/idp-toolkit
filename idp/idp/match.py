@@ -101,8 +101,10 @@ class Registry:
         # rounds 9, 10: exact hits by the sorted name key (a name with no Latin letter: its own text); a record whose
         # stored MRN differs from the incoming one is another patient; prefer the same words in the same order, then an
         # active record (a removed homonym never shadows today's patient, yesterday's new record is found again)
+        # round 11: the MRN skip is for off-list records only; an active record keeps main's rule (matched by name, the
+        # other MRN flagged by the caller, no facts taken from it)
         exact = [pid for pid in self._index().get(name_key(name), []) if pid in self.p
-                 and not (mrn and self.p[pid].get("mrn") and mrn_differs(self.p[pid]["mrn"], mrn))]
+                 and not (mrn and not self.p[pid].get("active") and self.p[pid].get("mrn") and mrn_differs(self.p[pid]["mrn"], mrn))]
         if exact:
             exact.sort(key=lambda pid: (not same_words(name, self.p[pid]), not self.p[pid].get("active")))
             return exact[0], "name"
@@ -152,8 +154,8 @@ class Registry:
 
     def alias(self, pid, name, mrn=None):
         rec = self.p[pid]
-        if name and norm_name(name) not in [norm_name(a) for a in [rec["name"]] + rec["aliases"]]:
-            rec["aliases"].append(name)
+        if isinstance(name, str) and name.strip() and name_key(name) not in [name_key(a) for a in [rec.get("name")] + list(rec.get("aliases") or [])]:
+            rec.setdefault("aliases", []).append(name)   # round 11: deduped on name_key (an Arabic variant is kept)
             self._idx = None
         if mrn and not rec.get("mrn"):
             rec["mrn"] = mrn
@@ -595,11 +597,11 @@ def _fold(t):
     return "".join(ch for ch in t if not unicodedata.combining(ch)).lower().replace("'", "").replace("\u2019", "")
 
 
-_TITLE = re.compile(r"^\s*(?:mr|mrs|ms|miss|dr|baby)\.?\s+", re.I)
+_TITLE = re.compile(r"^\s*(?:mr|mrs|ms|dr)\.?\s+", re.I)   # round 11: never 'Baby' ('Baby Sara Khoury' is not 'Sara Khoury')
 
 
 def _clean_name(name):
-    """A name without a trailing bracketed tag ('X (UC)') or leading titles ('Mr', 'Mrs', 'Ms', 'Dr', 'Baby'; round 10);
+    """A name without a trailing bracketed tag ('X (UC)') or leading titles ('Mr', 'Mrs', 'Ms', 'Dr'; rounds 10, 11);
     not text: ''."""
     if not isinstance(name, str):
         return ""
@@ -619,6 +621,7 @@ def name_key(name):
     letter (Arabic script), its own text with spaces folded; '' for no name."""
     if not isinstance(name, str):
         return ""
+    name = _clean_name(name)   # round 11: the key is cleaned like the comparison
     k = norm_name(name)
     return k if k else ("text:" + " ".join(name.split()) if name.strip() else "")
 
@@ -1297,8 +1300,15 @@ def main():
     _clean_orders(as_today)
     as_yday = load_opt(a.as_yday) or delta_baseline(state, a.last_delta_sent)
     roster = parse_roster(a.roster) if a.roster and os.path.exists(a.roster) else None
+    for _pid0, _r0 in list(state["patients"].items()):   # round 11: a malformed record never crashes the run
+        if not isinstance(_r0.get("name"), str):
+            _r0["name"] = ""
+            reg_bad = "state record %s has no name: read as ''" % _pid0
+            state.setdefault("_bad_records", []).append(reg_bad)
+        if not isinstance(_r0.get("aliases"), list) or any(not isinstance(x, str) for x in _r0.get("aliases") or []):
+            _r0["aliases"] = [x for x in (_r0.get("aliases") or []) if isinstance(x, str)] if isinstance(_r0.get("aliases"), list) else []
     reg = Registry(state)
-    flags = list(reg.flags)
+    flags = list(reg.flags) + list(state.pop("_bad_records", []))
     if cold:
         flags.append("state rebuilt cold: no prior state found; every patient renders NEW to roster, no baseline")
 
@@ -1338,9 +1348,15 @@ def main():
     cand = []   # (pid, room, group, prov, fellow, tags)
     name_qs = []   # round 8: roster lines that only resemble a removed record (asked below)
     if roster:
-        for r in roster:
-            pid, how = reg.find(r["name"])
-            if pid and any(c[0] == pid for c in cand) and not same_words(r["name"], reg.p[pid]):
+        # round 11: lines whose words are a record's name exactly claim their record first, then the rest ('Hassan Ali'
+        # listed before 'Ali Hassan' never takes the 'Ali Hassan' record)
+        found = [reg.find(r["name"])[0] for r in roster]
+        exact_first = [i for i, r in enumerate(roster) if found[i] and same_words(r["name"], reg.p[found[i]])]
+        pids, claimed = [None] * len(roster), set()
+        for i in exact_first + [i for i in range(len(roster)) if i not in exact_first]:
+            r = roster[i]
+            pid = found[i] or (reg.find(r["name"])[0] if claimed else None)   # a name added by an earlier line
+            if pid and pid in claimed and not same_words(r["name"], reg.p[pid]):
                 # round 10: two roster lines whose words only sort alike ('Ali Hassan', 'Hassan Ali') are two patients
                 name_qs.append({"kind": "name_check", "line": r["name"], "other": reg.p[pid]["name"], "room": r["room"], "other_is": "also on today's roster"})
                 pid = reg.add(r["name"], None, today)
@@ -1353,7 +1369,9 @@ def main():
                 name_qs[-1]["pid"], name_qs[-1]["name"] = pid, r["name"]
             if not pid:
                 pid = reg.add(r["name"], None, today)
-            cand.append((pid, r["name"], None, r["room"], r["group"], "roster", r["fellow"], r["tags"]))
+            pids[i] = pid; claimed.add(pid)
+        for i, r in enumerate(roster):
+            cand.append((pids[i], r["name"], None, r["room"], r["group"], "roster", r["fellow"], r["tags"]))
         state["roster_last"] = {"date": today, "lines": [r["raw"] for r in roster]}
     on_roster = {c[0] for c in cand}
     for pid in prior_active:
@@ -1598,6 +1616,17 @@ def main():
                         flags.append("not re-entered: %s %s %s row DOA %s after the removal, but the row tells of a transfer: asked"
                                      % (pid, row.get("doc"), tag, ddmm(doa.isoformat())))
                     ev = ""
+                    continue
+                if ev and mrn_norm(reg.p[pid].get("mrn")) and mrn_norm(row.get("mrn")) != mrn_norm(reg.p[pid].get("mrn")):
+                    # round 11: the row names the patient by name alone and the removed record has an MRN: it may be another
+                    # patient with the same name (and would carry this record's history): a question, the re-entry withheld
+                    r9 = reg.p[pid]
+                    if (r9.get("asked_byname") != rem or r9.get("asked_on") == today) and ask_q(
+                            {"kind": "reentry_name", "pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
+                             "doc": row.get("doc"), "tag": tag, "removed_on": rem, "event": ev, "mrn": r9.get("mrn")}):
+                        r9["asked_byname"] = rem; r9["asked_on"] = today
+                        flags.append("not re-entered: %s %s %s row %s after the removal names them by name only (the record has MRN %s): asked"
+                                     % (pid, row.get("doc"), tag, ev, r9.get("mrn")))
                     continue
                 if ev:
                     reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""

@@ -103,9 +103,9 @@ P = {
     "P0001": rec("Alpha Member", "800001"),
     # handoff rows of removed patients
     "P0002": rec("Kilo Member", "800002", removed=-9),                    # same-stay Cs ID tag, night note after removal
-    "P0003": rec("Lima Member", "800003", removed=-9),                    # DOA after the removal: new admission
+    "P0003": rec("Lima Member", "", removed=-9),                          # DOA after the removal: new admission (no MRN: see round 11)
     "P0004": rec("Mike Member", "800004", removed=-9),                    # UC ID, no DOA, nothing dated after
-    "P0005": rec("November Member", "800005", removed=-9),                # dated ID consult line after the removal
+    "P0005": rec("November Member", "", removed=-9),                      # dated ID consult line after the removal (no MRN)
     "P0006": rec("Oscar Member", "800006", removed=-9),                   # 'ID approved', 'ID signed off' lines: no
     "P0007": rec("Bravo Second", "800007", active=False),                 # archived later than the reason's removal date
     # AS list
@@ -695,7 +695,7 @@ c6, f6, q6 = xrun("DOA_transfer", E0, P1(), R1, wards=[ward(r["name"], r["synth"
 ok("r6_DOA_transfer_asks", "P0004" not in c6 and qpids(q6) == ["P0004"] and "tells of a transfer" in f6, (f6, q6))
 c6, f6, q6 = xrun("DOA_new_adm", E0, P1(), R1, wards=[ward(r["name"], r["synth"]["_room"], "(%s) stable" % dm(0), consult=False)
                   for r in P1().values() if r["active"]] + [ward("Delta Comma", "705", "adm %s with fever, (%s) stable" % (dm(-2), dm(0)), doa=dmy(-2))])
-ok("r6_DOA_new_admission_reenters", "P0004" in c6, f6)
+ok("r6_DOA_new_admission_by_name_asks", "P0004" not in c6 and [x["kind"] for x in q6 if x.get("pid") == "P0004"] == ["reentry_name"], f6)   # round 11
 # one question per patient per run, even with several sources (discharge line, quoted text, block omission)
 c6, f6, q6 = xrun("dedupe", "=== %sT10:00:00Z\n701 Alpha Keeper CH\n703 Hotel Rest CH\n705 Other Person CH\nGolf Will discharged home\n"
                   "On Mon, Fellow wrote:\n> Golf Will signed off\n" % T, P1(), R1)
@@ -761,10 +761,11 @@ for tag, t, doa, doc, room, want in [("H1_icu_from_7th", "Admitted to ICU from 7
                                      ("H3_transferred", "transferred from 4D for hypotension", dm(-2), "icu", "ICU3B", "ask"),
                                      ("H4_doa_same_day", "stable", dm(-5), "floors", "704", "off"), ("H5_doa_lastyear", "stable", dm(-2) + "/2025", "floors", "704", "off"),
                                      ("H6_doa_garbage", "stable", "yesterday", "floors", "704", "off"), ("H7_doa_none", "stable", None, "floors", "704", "off"),
-                                     ("H8_doa_new", "new admission for pneumonia", dm(0), "floors", "704", "in"),
+                                     ("H8_doa_new", "new admission for pneumonia", dm(0), "floors", "704", "byname"),
                                      ("H9_shifted", "shifted to CCU after STEMI", dm(-1), "cardio", "CCU2", "ask")]:
     c7, f7, q7 = xrun("r7" + tag, E0, P7h(), R7h, wards=W7(t, doa, doc, room))
-    ok("r7_" + tag, {"ask": "P0004" not in c7 and [x["kind"] for x in q7 if x.get("pid") == "P0004"] == ["doa_transfer"],
+    ok("r7_" + tag, {"byname": "P0004" not in c7 and [x["kind"] for x in q7 if x.get("pid") == "P0004"] == ["reentry_name"],
+                     "ask": "P0004" not in c7 and [x["kind"] for x in q7 if x.get("pid") == "P0004"] == ["doa_transfer"],
                      "off": "P0004" not in c7 and [x["kind"] for x in q7 if x.get("pid") == "P0004"] == ["reentry"], "in": "P0004" in c7}[want], (f7, q7))
 # the transfer question once per removal: the next day's run from today's state asks nothing
 d7 = os.path.join(X6, "r7H3_transferred", "o", "state_matched.json")
@@ -899,7 +900,8 @@ for n in (3, 4, 5):
         ok("r9_b_day3_email_asks_only", "P0003" not in c9 and any(x["pid"] == "P0003" and x["kind"] == "email" for x in q9)
            and any(x["pid"] == "P0002" and x["kind"] == "roster" for x in q9), q9)
     if n == 4:
-        ok("r9_b_day4_reentries", {"P0002", "P0003"} <= c9 and "re-entered: P0003 AS list" in f9 and "re-entered: P0002 handoff floors Cs ID row DOA" in f9, f9)
+        ok("r9_b_day4_reentries", "P0003" in c9 and "re-entered: P0003 AS list" in f9 and "P0002" not in c9
+           and any(x["pid"] == "P0002" and x["kind"] in ("reentry_name", "roster") for x in q9), (f9, q9))   # round 11: by name only asks
 # five days with the resembling patient in a handoff row every day: one record, one question, on the first day only
 st = S90
 for n in range(5):
@@ -1000,8 +1002,9 @@ ok("r10_roster_two_orders", sorted(v["name"] for v in st10["patients"].values())
    and [x["kind"] for x in q10] == ["name_check"] and "also on today's roster" in runmod.membership_item(q10[0]), (f10, q10))
 # an exact name under another stored MRN is another patient (never merged into the record)
 reg10 = matchmod.Registry({"patients": {"P0006": rec("Golf Will", "900006")}, "next_pid": 10})
-ok("r10_exact_name_other_mrn", reg10.find("Golf Will", "900777")[0] is None and reg10.find("Golf Will", "900006")[0] == "P0006"
-   and reg10.find("Golf Will")[0] == "P0006")
+ok("r10_exact_name_other_mrn", reg10.find("Golf Will", "900777")[0] == "P0006" and reg10.find("Golf Will", "900006")[0] == "P0006"
+   and matchmod.Registry({"patients": {"P0006": dict(rec("Golf Will", "900006"), active=False)}, "next_pid": 10}).find("Golf Will", "900777")[0] is None)
+   # round 11: the MRN skip is for off-list records only
 # ten days: a removed Golf Will, a different Golf Will (later on the AS list under MRN 900777), a removal by that MRN
 st = {"version": 2, "next_pid": 40, "observations": [], "roster_last": None, "run_stats": {"ward_rows": 117},
       "patients": {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"), "P0005": rec("India Ink", "900005", room="705")}}
@@ -1038,6 +1041,65 @@ qsb = [big["P%04d" % random.randint(0, 1999)]["name"] for _ in range(50)]
 t0 = time.time()
 hits = sum(1 for q in qsb if regb.find(q)[0])
 ok("r10_find_indexed", hits == 50 and time.time() - t0 < 2.0, time.time() - t0)
+
+# ======================================================================= round 11: babies, active MRNs, name-only re-entry
+A11 = lambda: rec("Alpha Keeper", "900001")
+asA11 = as_pt("Alpha Keeper", "900001", "701", [order("Mero", -5)])
+SK11 = lambda removed=None: rec("Sara Khoury", "900010", room="710", removed=removed)
+for tag, P11, ros, rm, chk in [
+        ("baby_entry_name_only", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\n", [{"name": "Baby Sara Khoury", "removed_at": at8}],
+         lambda c, f, q, st: "P0010" in c and notes(q) and "removed:" not in f),
+        ("baby_of_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\n", [{"name": "Baby of Sara Khoury", "removed_at": at8}],
+         lambda c, f, q, st: "P0010" in c and notes(q)),
+        ("tag_only_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\n", [{"name": "(UC)", "removed_at": at8}],
+         lambda c, f, q, st: "P0010" in c and notes(q)),
+        ("title_only_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\n", [{"name": "Dr", "removed_at": at8}],
+         lambda c, f, q, st: "P0010" in c and notes(q)),
+        ("mr_title_entry", {"P0001": A11(), "P0006": rec("Golf Will", "900006", room="706")}, "701 Alpha Keeper CH\n706 Golf Will CH\n",
+         [{"name": "Mr. Golf Will", "removed_at": at8}], lambda c, f, q, st: "P0006" not in c),
+        ("mrn_leading_zero_entry", {"P0001": A11(), "P0006": rec("Golf Will", "0900006", room="706")}, "701 Alpha Keeper CH\n706 Golf Will CH\n",
+         [{"mrn": "900006", "removed_at": at8}], lambda c, f, q, st: "P0006" not in c),
+        ("baby_next_to_removed_mother", {"P0001": A11(), "P0010": SK11(removed=-3)}, "701 Alpha Keeper CH\nNICU Baby Sara Khoury CH\n", [],
+         lambda c, f, q, st: "P0010" not in c and any(v["name"] == "Baby Sara Khoury" and k in c for k, v in st["patients"].items())),
+        ("baby_next_to_mother", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\nNICU Baby Sara Khoury CH\n", [],
+         lambda c, f, q, st: "P0010" in c and any(v["name"] == "Baby Sara Khoury" and k in c for k, v in st["patients"].items())),
+        ("roster_swap_first", {"P0001": A11(), "P0004": rec("Ali Hassan", "900004", room="704")}, "701 Alpha Keeper CH\n709 Hassan Ali CH\n704 Ali Hassan CH\n", [],
+         lambda c, f, q, st: "P0004" in c and any(v["name"] == "Hassan Ali" and k in c for k, v in st["patients"].items()) and [x["kind"] for x in q] == ["name_check"]),
+        ("dr_title_record", {"P0001": A11(), "P0011": rec("Dr Rami Haddoun", "900011", removed=-3, room="711")}, "701 Alpha Keeper CH\n711 Rami Haddoun CH\n", [],
+         lambda c, f, q, st: "P0011" not in c and len(st["patients"]) == 2 and [x["kind"] for x in q] == ["roster"])]:
+    c11, f11, q11 = xrun("r11_" + tag, E0, P11, ros, svc=sv8(rm))
+    st11 = J(os.path.join(X6, "r11_" + tag, "o", "state_matched.json"))
+    ok("r11_" + tag, chk(c11, f11, q11, st11), (sorted(c11), f11, q11))
+ok("r11_baby_not_title", not matchmod.names_equal("Baby Sara Khoury", "Sara Khoury") and matchmod.names_equal("Dr. Golf Will", "Golf Will")
+   and matchmod.name_key("محمد (UC)") == matchmod.name_key("محمد") != matchmod.name_key("علي (UC)"))
+# an active record keeps main's rule for another MRN: matched, membership kept, no facts, flagged (no second record)
+for tag, stored, yd in [("active_mrn_changed", "900006", "900006"), ("active_mrn_typo", "900060", "900006")]:
+    c11, f11, q11 = xrun("r11_" + tag, E0, {"P0001": A11(), "P0006": rec("Golf Will", stored, room="706")}, "701 Alpha Keeper CH\n706 Golf Will CH\n",
+                         asl=[asA11, as_pt("Golf Will", "900777" if tag == "active_mrn_changed" else "900006", "706", [order("Vanco", -3)])],
+                         yday={"list_date": iso(-1), "patients": [asA11, as_pt("Golf Will", yd, "706", [order("Vanco", -3)])]})
+    st11 = J(os.path.join(X6, "r11_" + tag, "o", "state_matched.json"))
+    ok("r11_" + tag, c11 == {"P0001", "P0006"} and len(st11["patients"]) == 2 and "carries another MRN" in f11, (c11, f11))
+# a malformed record (no name, None aliases) never crashes the run
+P11n = {"P0001": A11(), "P0006": dict(rec("Golf Will", "900006", room="706"), name=None, aliases=[None, 3])}
+c11, f11, q11 = xrun("r11_none_name_record", E0, P11n, "701 Alpha Keeper CH\n706 Golf Will CH\n")
+ok("r11_none_name_record", "state record P0006 has no name" in f11, f11)
+reg11 = matchmod.Registry({"patients": {"P0010": rec("محمد علي", "")}, "next_pid": 11})
+reg11.alias("P0010", "محمد  عليّ")
+ok("r11_alias_arabic_variant_kept", len(reg11.p["P0010"]["aliases"]) == 1, reg11.p["P0010"])
+# three days: a removed record with an MRN, a Cs ID row by the same name with a new DOA (by name only: asked, withheld), then the
+# AS list gives the new patient's own MRN: a new record; the removed one stays off and carries its history alone
+P11 = {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706", removed=-4), "P0005": rec("India Ink", "900005", room="705")}
+st = {"version": 2, "next_pid": 40, "observations": [], "roster_last": None, "patients": P11, "run_stats": {"ward_rows": 117}}
+cs11 = lambda n: ward("Golf Will", "712", "Cs ID (%s) new consult" % dm(n), doa=dmy(-2))
+GW11 = as_pt("Golf Will", "900777", "712", [order("Vanco", -1)])
+st, f11, q11, c11 = sim_day("l", -1, st, R100, [AK9, II9], [AK9, II9], Wd9(-1, [cs11(-1)]))
+ok("r11_l_day1_byname_asks", "P0006" not in c11 and [x["kind"] for x in q11 if x.get("pid") == "P0006"] == ["reentry_name"]
+   and "same patient (re-add) or a new patient" in runmod.membership_item([x for x in q11 if x.get("pid") == "P0006"][0]), (f11, q11))
+st, f11, q11, c11 = sim_day("l", 0, st, R100, [AK9, II9, GW11], [AK9, II9], Wd9(0, [cs11(-1)]))
+new11 = [k for k, v in st["patients"].items() if v.get("mrn") == "900777"]
+ok("r11_l_day2_new_record", len(new11) == 1 and new11[0] in c11 and "P0006" not in c11 and not [x for x in q11 if x.get("pid") == "P0006"], (f11, q11))
+st, f11, q11, c11 = sim_day("l", 1, st, R100, [AK9, II9, GW11], [AK9, II9, GW11], Wd9(1, [cs11(-1)]))
+ok("r11_l_day3_stable", "P0006" not in c11 and new11[0] in c11 and len([v for v in st["patients"].values() if v["name"] == "Golf Will"]) == 2, f11)
 
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")

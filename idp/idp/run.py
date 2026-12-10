@@ -367,6 +367,11 @@ def _dm(iso):
 
 def membership_item(x):
     """A [membership] run item from match.py's out/membership_q.json (Chris 10.12.2026)."""
+    if x.get("kind") == "reentry_name":   # round 11: a re-entry by name alone, withheld
+        return ("[membership] %s %s: %s handoff %s row %s after the removal %s names them by name only (that record: MRN %s): "
+                "kept off the list; same patient (re-add) or a new patient with the same name?"
+                % (x.get("room") or "?", x.get("name") or "?", x.get("doc") or "?", x.get("tag") or "Cs ID", x.get("event") or "",
+                   _dm(x.get("removed_on")), x.get("mrn") or "?"))
     if x.get("kind") == "name_check":   # round 8: a line that only resembles a removed record
         other = ("%s (%s)" % (x.get("other") or "?", x["other_is"])) if x.get("other_is") else "the removed %s" % (x.get("other") or "?")
         return "[membership] %s %s: %s \"%s\" is not %s by its name words: %s" % (
