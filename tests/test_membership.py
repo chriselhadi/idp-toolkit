@@ -783,6 +783,70 @@ rc, o = run(os.path.join(I, "id_list.py"), os.path.join(W, "ro7.txt"), "--state"
             "--census", os.path.join(W, "cen7.json"))
 ok("r7_id_list_same_record_only", rc == 0 and "703 Lima Member CH" in o and "(new)" not in o, o)
 
+# ======================================================================= round 8: one entry, one record
+P8 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"),
+              "P0002": rec("Ali Hassan", "900002", removed=-5, room="702")}
+R8 = "701 Alpha Keeper CH\n706 Golf Will CH\n"
+AK = as_pt("Alpha Keeper", "900001", "701", [order("Mero", -5)])
+YD8 = {"list_date": iso(-1), "patients": [AK]}
+at8 = T + "T06:00:00+00:00"
+sv8 = lambda rm=(), pt=(): {"last_edit_at": T + "T06:30:00+00:00", "removed": list(rm), "patients": list(pt)}
+def cen_names(tag):
+    return {(p["pid"], p["name"]) for p in J(os.path.join(X6, tag, "o", "census.json"))["patients"]}
+# the registry's word-order match never re-enters or keeps off the wrong record
+c8, f8, q8 = xrun("R1_as_swap_newmrn", E0, P8(), R8, asl=[AK, as_pt("Hassan Ali", "900099", "709", [order("Vanco", -1)])], yday=YD8)
+ok("r8_R1_as_swap_newmrn", "P0002" not in c8 and any(n == "Hassan Ali" and p not in P8() for p, n in cen_names("R1_as_swap_newmrn")), f8)
+c8, f8, q8 = xrun("R2_as_homonym_newmrn", E0, P8(), R8, asl=[AK, as_pt("Ali Hassan", "900099", "709", [order("Vanco", -1)])], yday=YD8)
+ok("r8_R2_as_homonym_newmrn", "P0002" not in c8 and any(n == "Ali Hassan" and p not in P8() for p, n in cen_names("R2_as_homonym_newmrn")), f8)
+c8, f8, q8 = xrun("R3_roster_swap_new", E0, P8(), R8 + "709 Hassan Ali CH\n")
+ok("r8_R3_roster_swap_new", "P0002" not in c8 and [x["kind"] for x in q8 if x.get("kind") == "name_check"] == ["name_check"]
+   and any(n == "Hassan Ali" for p, n in cen_names("R3_roster_swap_new"))
+   and runmod.membership_item([x for x in q8 if x["kind"] == "name_check"][0]).endswith("added as a new patient; same patient?"), (f8, q8))
+c8, f8, q8 = xrun("R4_handoff_swap_doa", E0, P8(), R8, wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False),
+                  ward("Golf Will", "706", "(%s) ok" % dm(0), consult=False), ward("Hassan Ali", "709", "new adm / (%s) afebrile" % dm(0), doa=dm(-1))])
+ok("r8_R4_handoff_swap_doa", "P0002" not in c8 and [x["kind"] for x in q8 if x.get("pid") == "P0002"] == ["name_check"], (f8, q8))
+# structured identity
+for tag, rm, chk in [("I1_stale_pid", [{"pid": "P0099", "name": "Golf Will", "mrn": "900006", "removed_at": at8}], "note"),
+                     ("I2_pid_lower", [{"pid": "p0006", "name": "Golf Will", "mrn": "900006", "removed_at": at8}], "removed"),
+                     ("I3_mrn_fmt", [{"name": "G Will", "mrn": " 00900-006 ", "removed_at": at8}], "removed"),
+                     ("I4_name_prefix", [{"name": "Golf", "removed_at": at8}], "note"),
+                     ("I6_two_entries", [{"pid": "P0099", "name": "Golf Will", "removed_at": at8}, {"pid": "P0006", "name": "Golf Will", "removed_at": at8}], "removed"),
+                     ("X3_pid_spaces", [{"pid": " P0006 ", "removed_at": at8}], "removed"), ("X4_pid_str_num", [{"pid": "6", "removed_at": at8}], "removed"),
+                     ("X5_pid_p6", [{"pid": "p6", "removed_at": at8}], "removed")]:
+    c8, f8, q8 = xrun("r8" + tag, E0, P8(), R8, svc=sv8(rm))
+    ok("r8_" + tag, {"note": "P0006" in c8 and notes(q8), "removed": "P0006" not in c8}[chk], (f8, q8))
+# BLOCKER: an entry with an MRN never matches a record by its name: one entry removes one record
+P5 = lambda: dict(P8(), P0007=rec("Golf Will", "", room="707"))
+c8, f8, q8 = xrun("r8I5_mrn_vs_nomrn_homonym", E0, P5(), R8 + "707 Golf Will CH\n", svc=sv8([{"name": "Golf Will", "mrn": "900006", "removed_at": at8}]))
+ok("r8_I5_one_entry_one_record", "P0006" not in c8 and "P0007" in c8 and f8.count("removed: ") == 1, f8)
+P5b = lambda: dict(P8(), P0007=rec("Golf Will", "", room="707"))
+c8, f8, q8 = xrun("r8I7_name_only_two_records", E0, P5b(), R8 + "707 Golf Will CH\n", svc=sv8([{"name": "Golf Will", "removed_at": at8}]))
+ok("r8_I7_name_fits_two_asks", "P0006" in c8 and "P0007" in c8 and "removed:" not in f8 and set(qpids(q8)) == {"P0006", "P0007"}, (f8, q8))
+# a pid contradicted by both the entry's name and MRN: ask, remove nobody
+c8, f8, q8 = xrun("r8X1_pid_contradicted", E0, dict(P8(), P0008=rec("Hotel Rest", "900008", room="708")), R8 + "708 Hotel Rest CH\n",
+                  svc=sv8([{"pid": "P0006", "name": "Hotel Rest", "mrn": "900008", "removed_at": at8}]))
+ok("r8_X1_pid_contradicted_asks", "P0006" in c8 and "P0008" in c8 and "removed:" not in f8 and set(qpids(q8)) == {"P0006", "P0008"}, (f8, q8))
+c8, f8, q8 = xrun("r8X2_old_pid_same_mrn", E0, dict(P8(), P0003=dict(rec("Golf Will", "900006", room="706"), active=False, archived=iso(-20),
+                  archived_reason="removed by a fellow in the service list (%s)" % iso(-21))), R8,
+                  svc=sv8([{"pid": "P0003", "name": "Golf Will", "mrn": "900006", "removed_at": at8}]))
+ok("r8_X2_old_pid_leaves_current_alone", "P0006" in c8 and "removed:" not in f8, f8)
+# Beirut dates
+c8, f8, q8 = xrun("r8D1_beirut_midnight_yday", E0, P8(), R8, svc=sv8([{"pid": "P0006", "removed_at": iso(-1) + "T00:30:00+02:00"}]))
+ok("r8_D1_beirut_midnight_yday", "removed: Golf Will (P0006): removed by a fellow in the service list (%s)" % iso(-1) in f8, f8)
+c8, f8, q8 = xrun("r8D2_beirut_day_after_tomorrow", E0, P8(), R8, svc=sv8([{"pid": "P0006", "removed_at": iso(2) + "T01:00:00+02:00"}]))
+ok("r8_D2_beirut_day_after_tomorrow", "P0006" in c8 and any("removed in the future" in n["text"] for n in notes(q8)), (f8, q8))
+c8, f8, q8 = xrun("r8D3_removed_twice", E0, P8(), R8, svcs=[sv8([{"pid": "P0006", "removed_at": iso(-1) + "T09:00:00Z"}])],
+                  svc=sv8([{"pid": "P0006", "removed_at": at8}], [{"pid": "P0006", "updated_at": iso(-1) + "T12:00:00Z"}]))
+ok("r8_D3_removed_twice", "P0006" not in c8, f8)
+c8, f8, q8 = xrun("r8D4_readd_later_file", E0, P8(), R8, svcs=[sv8([{"pid": "P0006", "removed_at": iso(-1) + "T09:00:00Z"}]),
+                  sv8([], [{"pid": "P0006", "name": "Golf Will", "updated_at": iso(-1) + "T12:00:00Z"}])])
+ok("r8_D4_readd_later_file", "P0006" in c8, f8)
+ok("r8_pid_forms", [matchmod._pid(x) for x in ("p6", "6", " P0006 ", "p0006", 6)] == ["P0006"] * 5)
+# pinned_tree: the one-argument call PR 57 makes gives the same bytes as PR 57's own helper would
+import pinned_tree as _pt  # noqa: E402
+ok("r8_without_listed_since_one_arg", _pt.without_listed_since({"c.json": b'{"b":1,"listed_since":"x"}', "t.txt": b"a"})
+   == {"c.json": b'{"b":1}', "t.txt": b"a"})
+
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
 os.makedirs(B)

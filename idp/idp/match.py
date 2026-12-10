@@ -672,17 +672,59 @@ def parse_line_room(line):
     return None
 
 
-def _svc_match(q, rec, pid):
-    """A service list entry is this record (round 7): a set pid decides alone; two set MRNs decide alone; only an entry
-    with neither falls back to the name, every token the same and in the same order ('Hassan Ali' is not 'Ali Hassan')."""
-    qp = _pid(q.get("pid"))
+def same_words(name, rec):
+    """The name's words are the record's name or an alias, the same tokens in the same order (round 8)."""
+    w = _name_words(name)
+    return bool(w) and any(w == _name_words(a) for a in [rec.get("name", "")] + (rec.get("aliases") or []))
+
+
+def svc_resolve(q, recs):
+    """The ONE registry record a service list entry names (round 8): ('one', pid), ('amb', [pids]) or ('none', why).
+    A pid decides (lenient form: 'p6', '6', ' P0006 '), unless the entry's name and MRN both contradict that record (then
+    ambiguous: a question); else the MRN (two set MRNs only; an entry with an MRN never matches by name); else the name,
+    every token the same and in the same order. More than one record: ambiguous, nobody is removed."""
+    qp, qm, qn = _pid(q.get("pid")), mrn_norm(q.get("mrn")), _name_words(q.get("name") or "")
+    def name_is(r):
+        return bool(qn) and any(qn == _name_words(a) for a in [r.get("name", "")] + (r.get("aliases") or []))
+    def pick(hits, why):
+        return ("one", hits[0]) if len(hits) == 1 else ("amb", hits[:4]) if hits else ("none", why)
     if qp:
-        return qp == pid
-    qm, rm = mrn_norm(q.get("mrn")), mrn_norm(rec.get("mrn"))
-    if qm and rm:
-        return qm == rm
-    qn = _name_words(q.get("name") or "")
-    return bool(qn) and any(qn == _name_words(a) for a in [rec.get("name", "")] + rec.get("aliases", []))
+        if qp not in recs:
+            return "none", "pid %s is no record" % qp
+        r, rm = recs[qp], mrn_norm(recs[qp].get("mrn"))
+        if qn and qm and rm and rm != qm and not name_is(r):
+            return "amb", [qp] + [k for k, x in recs.items() if k != qp and (mrn_norm(x.get("mrn")) == qm or name_is(x))][:3]
+        return "one", qp
+    if qm:
+        return pick([k for k, x in recs.items() if mrn_norm(x.get("mrn")) == qm], "MRN %s is no record" % qm)
+    if qn:
+        return pick([k for k, x in recs.items() if name_is(x)], "name '%s' is no record" % (q.get("name") or ""))
+    return "none", "no pid, MRN or name"
+
+
+def resolve_removals(extra, recs):
+    """Index the checked removal sources by the one record each names (svc_resolve): removed_by, listed_by, undated_by,
+    amb_by (pid -> entries); entries that name no record go to extra['bad'] for the [note]."""
+    for k in ("removed_by", "listed_by", "undated_by", "amb_by"):
+        extra[k] = {}
+    for key, src in (("removed_by", extra.get("removed") or []), ("undated_by", extra.get("undated_q") or [])):
+        for q in src:
+            kind, v = svc_resolve(q, recs)
+            if kind == "one":
+                extra[key].setdefault(v, []).append(q)
+            elif kind == "amb":
+                for pid in v:
+                    extra["amb_by"].setdefault(pid, []).append(q)
+            else:
+                extra.setdefault("bad", []).append("a removed entry (%s) names no record: %s" % (_pid(q.get("pid")) or q.get("name") or "?", v))
+    for q in extra.get("patients") or []:
+        kind, v = svc_resolve(q, recs)
+        if kind == "one":
+            extra["listed_by"].setdefault(v, []).append(q)
+    for n in extra.get("notes") or []:
+        if n["pid"] not in recs:
+            extra.setdefault("bad", []).append("an app final note for %s, which is no record" % n["pid"])
+    return extra
 
 
 def _in_block(line_name, rec_name):
@@ -717,6 +759,24 @@ def _after(a, b):
     return bool(x and y and x > y)   # an unparseable time is no time (round 6)
 
 
+try:
+    from zoneinfo import ZoneInfo
+    BEIRUT = ZoneInfo("Asia/Beirut")
+except Exception:   # no tz database: Beirut's winter offset
+    BEIRUT = dt.timezone(dt.timedelta(hours=2))
+
+
+def _local_date(at):
+    """The Beirut date (YYYY-MM-DD) of a timestamp (round 8: '...T01:00:00+02:00' is that day in Beirut), else ''."""
+    d = _parse_ts(at)
+    return d.astimezone(BEIRUT).date().isoformat() if d else ""
+
+
+def _beirut_midnight(day):
+    """Midnight starting `day` (YYYY-MM-DD) in Beirut, as an aware datetime."""
+    return dt.datetime.combine(dt.date.fromisoformat(day), dt.time(0), BEIRUT)
+
+
 def _hhmm(at):
     d = _parse_ts(at)
     return d.strftime("%H:%M UTC %d/%m") if d else (str(at)[:10] or "?")
@@ -730,14 +790,15 @@ def removal_cause(rec, pid, svc, emails, block, extra=None, known=(), asks=None)
     naming them so, or a full roster block that omits them adds one question to `asks`. A later email naming them for ID
     after a fellow removal does not cancel it: a question too. An app final note with no date is a question."""
     extra = extra or {"removed": [], "patients": [], "notes": [], "undated": []}
-    listed = list(extra["patients"])
+    if "removed_by" not in extra:
+        resolve_removals(extra, {pid: rec})
     nm, mr = rec.get("name") or "", rec.get("mrn")
     asks = asks if asks is not None else []
     def ask(ts, ln, why):
         if not asks:
             asks.append({"ts": ts or "", "line": _quote(ln), "why": why})
-    def back(at):   # listed again, in any file read, after the removal
-        return any(isinstance(p, dict) and _svc_match(p, rec, pid) and _after(p.get("updated_at"), at) for p in listed)
+    def back(at):   # listed again, in any file read, after the removal (entries that name this record only)
+        return any(_after(p.get("updated_at"), at) for p in extra.get("listed_by", {}).get(pid, []))
     def later_id(at):
         rt, day = _parse_ts(at) if isinstance(at, str) and "T" in at else None, str(at or "")[:10]
         for e in reversed(emails or []):
@@ -749,18 +810,22 @@ def removal_cause(rec, pid, svc, emails, block, extra=None, known=(), asks=None)
                 continue
             ask(e["ts"], ln, "removed on the app at %s, later email mentions ID: re-add?" % _hhmm(at))
             return
-    for q in extra["removed"]:
-        if isinstance(q, dict) and _svc_match(q, rec, pid) and not back(q.get("removed_at")):
+    if extra.get("amb_by", {}).get(pid):   # round 8: an entry that fits more than one record removes nobody
+        ask("", "removed in the service list: the entry fits more than one patient",
+            "removed entry fits more than one patient: is it this one?")
+        return None, None
+    for q in extra.get("removed_by", {}).get(pid, []):
+        if not back(q.get("removed_at")):
             at = q.get("removed_at") if isinstance(q.get("removed_at"), str) else ""
             later_id(at)
-            return "removed by a fellow in the service list (%s)" % (at[:10] or "no date"), at
+            return "removed by a fellow in the service list (%s)" % (_local_date(at) or "no date"), at
     for n in extra["notes"]:
         if n["pid"] == pid and not back(n["at"]):
             later_id(n["at"])
-            return "removed by a fellow in the app (final note %s)" % n["at"][:10], n["at"]
+            return "removed by a fellow in the app (final note %s)" % _local_date(n["at"]), n["at"]
     if pid in extra.get("undated", []):
         ask("", "app final note on leaving the ID list, no date", "final note with no date: remove from the list?")
-    if any(_svc_match(q, rec, pid) for q in extra.get("undated_q", [])):
+    if extra.get("undated_by", {}).get(pid):
         ask("", "removed in the service list, no time", "removed with no time: remove from the list?")
     for e in reversed(emails or []):
         for ln in e["text"].splitlines():
@@ -859,7 +924,10 @@ def _pid(v):
         return ""
     if isinstance(v, int):
         return "P%04d" % v
-    return str(v).strip() if isinstance(v, str) else ""
+    if not isinstance(v, str):
+        return ""
+    m = re.match(r"^\s*[Pp]?\s*0*(\d{1,6})\s*$", v)   # round 8: 'p6', '6', ' P0006 ', 'p0006'
+    return "P%04d" % int(m.group(1)) if m else v.strip()
 
 
 def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
@@ -870,10 +938,14 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
     a patient who came back since), a later one is an error. A removed[] entry or note with no usable time is a question
     ('undated'), never a removal. Malformed files and entries are read as absent and named in `bad` for a [note]."""
     out = {"removed": [], "patients": [], "notes": [], "undated": [], "undated_q": [], "bad": []}
-    cut = (cutoff or "")[:19]
-    top = (dt.date.fromisoformat(today) + dt.timedelta(days=2)).isoformat() + "T00:00:00" if today else ""
+    lo = _beirut_midnight(cutoff[:10]) if cutoff else None   # the start of the last run's day, Beirut time (round 8)
+    hi = _beirut_midnight((dt.date.fromisoformat(today) + dt.timedelta(days=2)).isoformat()) if today else None
     def in_window(at):
-        return (not cut or not _after(cut, at)) and (not top or _after(top, at))
+        d = _parse_ts(at)
+        return bool(d) and (lo is None or d >= lo) and (hi is None or d < hi)
+    def future(at):
+        d = _parse_ts(at)
+        return bool(d and hi is not None and d >= hi)
     srcs = [("today's service list", svc_today)] if svc_today is not None else []
     for f in svc_paths or []:
         try:
@@ -895,7 +967,7 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
             elif not _parse_ts(q.get("removed_at")):
                 out["undated_q"].append(q)   # round 7: no usable time: a question, never a removal
             elif not in_window(q.get("removed_at")):
-                if top and not _after(top, q.get("removed_at")):
+                if future(q.get("removed_at")):
                     out["bad"].append("%s (%s removed in the future: %s)" % (name, _pid(q.get("pid")) or q.get("name") or "?", q.get("removed_at")))
             else:
                 out["removed"].append(q)
@@ -921,7 +993,7 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
                 out["undated"].append(pid)   # an undated final note: a question, not a removal
             elif in_window(at):
                 out["notes"].append({"pid": pid, "at": at})
-            elif top and not _after(top, at):
+            elif future(at):
                 out["bad"].append("%s (%s final note in the future: %s)" % (os.path.basename(edits_path), pid, at))
     return out
 
@@ -1193,9 +1265,16 @@ def main():
     blk_mail = latest_block(emails, (svc or {}).get("last_edit_at"))
     prior_active = [pid for pid, rec in reg.p.items() if rec.get("active")]
     cand = []   # (pid, room, group, prov, fellow, tags)
+    name_qs = []   # round 8: roster lines that only resemble a removed record (asked below)
     if roster:
         for r in roster:
             pid, how = reg.find(r["name"])
+            if pid and not reg.p[pid].get("active") and removal_date(reg.p[pid]) and not same_words(r["name"], reg.p[pid]):
+                # round 8: the registry's match ignores word order; a removed record is kept off or comes back only by its
+                # own name words: this roster line is another patient, added new, with a question
+                name_qs.append({"kind": "name_check", "line": r["name"], "other": reg.p[pid]["name"], "room": r["room"]})
+                pid = reg.add(r["name"], None, today)
+                name_qs[-1]["pid"], name_qs[-1]["name"] = pid, r["name"]
             if not pid:
                 pid = reg.add(r["name"], None, today)
             cand.append((pid, r["name"], None, r["room"], r["group"], "roster", r["fellow"], r["tags"]))
@@ -1225,7 +1304,11 @@ def main():
             return False
         member_q.append(item)
         return True
+    for nq in name_qs:
+        if ask_q(nq):
+            flags.append("new record: %s (%s) from the roster, not the removed %s (other word order or name): asked" % (nq["name"], nq["pid"], nq["other"]))
     known_names = sorted({r.get("name") or "" for r in reg.p.values()} - {""})
+    resolve_removals(extra_rm, reg.p)
     if extra_rm.get("bad"):   # round 7: the [note] names the file and the pid
         member_q.append({"kind": "note", "text": "Removal sources read as absent: %s" % "; ".join(extra_rm["bad"][:6])
                          + ("; %d more" % (len(extra_rm["bad"]) - 6) if len(extra_rm["bad"]) > 6 else "")})
@@ -1301,6 +1384,8 @@ def main():
     elif as_today:
         for p in as_today["patients"]:
             pid, how = reg.find(p["name"], p["mrn"], p.get("age"))
+            if pid and not reg.p[pid].get("active") and pid not in census and mrn_differs(reg.p[pid].get("mrn"), p.get("mrn")):
+                pid = None   # round 8: an off-list record with another MRN is another patient (added new, never a re-entry)
             newly = bool(Y_MRNS) and bool(p.get("mrn")) and p["mrn"] not in Y_MRNS
             rem = removal_date(reg.p[pid]) if pid and pid not in census and pid not in removed_today \
                 and not reg.p[pid].get("active") and reg.p[pid].get("archived") else None
@@ -1411,6 +1496,12 @@ def main():
             arc = reg.p[pid]["archived"]
             rem = removal_date(reg.p[pid])
             tag = "UC ID" if row.get("uc_id") else "Cs ID"
+            if rem and pid not in removed_today and arc < today and not same_words(nm, reg.p[pid]):
+                # round 8: the row's name words are not this removed record's: never a re-entry; a question
+                if ask_q({"kind": "name_check", "pid": pid, "name": reg.p[pid]["name"], "line": nm, "other": reg.p[pid]["name"],
+                          "room": row.get("room") or "?", "doc": row.get("doc")}):
+                    flags.append("not re-entered: %s %s handoff row '%s' does not carry the record's name words: asked" % (pid, row.get("doc"), nm))
+                continue
             if rem and pid not in removed_today and arc < today:
                 # Chris 10.12.2026: a removed patient returns by a handoff row only on an event dated after the removal:
                 # the row's own DOA (a new admission), or a line dated after the removal that states an ID consult.
@@ -1475,7 +1566,10 @@ def main():
     # 2c. A fresh Pediatrics row tagged Cs ID (or UC ID) whose MRN is neither on the census nor in the service list's
     # removed[] becomes one question for Chris (run.py prep: a [membership] run item); it changes nothing here.
     cen_mrns = {mrn_norm(c.get("mrn")) for c in census.values()} - {""}
-    rem_mrns = {mrn_norm(q.get("mrn")) for q in ((svc or {}).get("removed") or [])} - {""}
+    # round 8: the same removal sources as the main path (every service list file read, app final notes)
+    rem_mrns = ({mrn_norm(q.get("mrn")) for q in (extra_rm.get("removed") or []) + (extra_rm.get("undated_q") or [])}
+                | {mrn_norm((reg.p.get(k) or {}).get("mrn")) for k in list(extra_rm.get("removed_by") or {}) + [n["pid"] for n in extra_rm.get("notes") or []]}
+                | {mrn_norm(q.get("mrn")) for q in ((svc or {}).get("removed") or []) if isinstance(q, dict)}) - {""}
     peds_cs = []
     for row in (wards or []):
         if row.get("doc") != PEDS_DOC or not (row.get("id_consult") or row.get("uc_id")) or not row_is_fresh(row, today):

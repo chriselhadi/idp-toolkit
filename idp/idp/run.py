@@ -367,6 +367,10 @@ def _dm(iso):
 
 def membership_item(x):
     """A [membership] run item from match.py's out/membership_q.json (Chris 10.12.2026)."""
+    if x.get("kind") == "name_check":   # round 8: a line that only resembles a removed record
+        return "[membership] %s %s: %s \"%s\" is not the removed %s by its name words: %s" % (
+            x.get("room") or "?", x.get("name") or "?", ("%s handoff row" % x["doc"]) if x.get("doc") else "roster line",
+            x.get("line") or "?", x.get("other") or "?", "same patient?" if x.get("doc") else "added as a new patient; same patient?")
     if x.get("kind") == "note":   # round 6: malformed inputs read as absent
         return "[note] " + str(x.get("text") or "")
     if x.get("kind") in ("email", "doa_transfer", "as_nodate"):
