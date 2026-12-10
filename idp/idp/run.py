@@ -49,7 +49,7 @@ prep (after the morning gather; inputs under in/):
                  no delta, the state records the missed day (rule C); out/peds_cs_id.json -> one [membership] run item per fresh
                  Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]; --service-lists
                  in/service_lists/*.json (every other service list file since the last run) and --edits in/edits.json
-                 (app 'Final note on leaving the ID list' edits): removals since the last run; out/membership_q.json ->
+                 (app 'Final note on leaving the ID list' edits): removals from the last run's day on; out/membership_q.json ->
                  one [membership] run item per stale handoff tag of a removed patient (once per removal) and per
                  patient dropped after 2 complete runs absent from every source (Chris 10.12.2026)
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt

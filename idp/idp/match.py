@@ -633,14 +633,17 @@ DISCHARGED = re.compile(r"\b(?:discharged|(?:d/?c(?:'?e?d)?|dc'd)\s+home|went\s+
 NOT_DISCHARGED = re.compile(r"\b(?:to\s+be|will\s+be|would\s+be|can\s+be|could\s+be|may\s+be|for|plan(?:ned|ning)?|possible|"
                             r"possibly|pending|awaiting|await|if|once|before|after|until|upon|ready|fit|not|nearly|almost|"
                             r"probably|likely|soon)\s+(?:\w+\s+)?(?:be\s+)?(?:discharg|d/?c\b|dc'd|home)", re.I)
+NOT_DISCHARGED_BACK = re.compile(r"\b(?:re-?admi\w*|back|returned|again|re-?consult\w*|re-?present\w*)\b", re.I)
 NOT_DISCHARGED_PLACE = re.compile(r"\bdischarged\s+(?:\w+\s+)?(?:from|to|out\s+of)\s+(?:the\s+)?(?:ICU|CCU|CSU|SICU|MICU|NICU|PICU|"
                                   r"unit|floor|ward|OR|ER|step-?down|PACU)\b", re.I)
 
 
 def is_discharge_line(ln):
     """An update email line saying the patient went home ('discharged', 'dc home', 'went home'); never a plan
-    ('to be discharged', 'for discharge tomorrow') or a transfer ('discharged from ICU')."""
-    return bool(DISCHARGED.search(ln)) and not NOT_DISCHARGED.search(ln) and not NOT_DISCHARGED_PLACE.search(ln)
+    ('to be discharged', 'for discharge tomorrow'), a transfer ('discharged from ICU') or a return ('discharged 02/12,
+    readmitted overnight')."""
+    return bool(DISCHARGED.search(ln)) and not NOT_DISCHARGED.search(ln) and not NOT_DISCHARGED_PLACE.search(ln) \
+        and not NOT_DISCHARGED_BACK.search(ln)
 
 
 REMOVAL_REASONS = ("removed by a fellow", "update email", "omitted from the full roster block", "absent from every source")
@@ -661,8 +664,9 @@ def removal_date(rec):
 def load_removals(svc_paths, edits_path, cutoff):
     """Removals beyond today's service list (Chris 10.12.2026, 'every removal since the last run'): removed[] and
     patients[] of the other service list files, and the app edit files whose Plan starts 'Final note on leaving the
-    ID list' (any pid). Only removals after `cutoff` (the last run, UTC ISO) count: an older one was read by an earlier
-    run, and reading it again would remove a patient who came back since."""
+    ID list' (any pid). Only removals from `cutoff` on (the start of the last run's day) count: an older one was read
+    by an earlier run, and reading it again would remove a patient who came back since (re-entry needs an event dated
+    after the removal day, so a removal of the last run's own day read again removes nobody who came back)."""
     out = {"removed": [], "patients": [], "notes": []}
     cut = (cutoff or "")[:19]
     for f in svc_paths or []:
@@ -673,7 +677,7 @@ def load_removals(svc_paths, edits_path, cutoff):
         if not isinstance(o, dict):
             continue
         out["patients"] += [p for p in o.get("patients") or [] if isinstance(p, dict)]
-        out["removed"] += [q for q in o.get("removed") or [] if isinstance(q, dict) and (q.get("removed_at") or "")[:19] > cut]
+        out["removed"] += [q for q in o.get("removed") or [] if isinstance(q, dict) and (q.get("removed_at") or "")[:19] >= cut]
     if edits_path and os.path.exists(edits_path):
         try:
             eds = (jload(edits_path) or {}).get("edits") or []
@@ -682,7 +686,7 @@ def load_removals(svc_paths, edits_path, cutoff):
         for e in eds:
             plan = str(((e or {}).get("fields") or {}).get("Plan") or "")
             if e.get("kind") == "plan" and e.get("pid") and re.match(r"\s*final note on leaving the ID list", plan, re.I) \
-                    and (e.get("at") or "")[:19] > cut:
+                    and (e.get("at") or "")[:19] >= cut:
                 out["notes"].append({"pid": e["pid"], "at": e["at"]})
     return out
 
@@ -827,9 +831,9 @@ def main():
                     "in Gmail; the delta baseline becomes the newest stored AS list on or before that date")
     ap.add_argument("--ward-stats", help="parse_wards --stats output: per doc slot read|missing and rows (orphan guard per doc)")
     ap.add_argument("--service-lists", nargs="*", default=[], help="every other service list file read since the last run: "
-                    "their removed[] (after the last run) and patients[] count with today's (Chris 10.12.2026)")
-    ap.add_argument("--edits", help="in/edits.json: an app edit whose Plan starts 'Final note on leaving the ID list' after the "
-                    "last run removes that pid (Chris 10.12.2026)")
+                    "their removed[] (from the last run's day on) and patients[] count with today's (Chris 10.12.2026)")
+    ap.add_argument("--edits", help="in/edits.json: an app edit whose Plan starts 'Final note on leaving the ID list' from the "
+                    "last run's day on removes that pid (Chris 10.12.2026)")
     a = ap.parse_args()
     today = parse_date(a.date)
     os.makedirs(a.out, exist_ok=True)
@@ -898,7 +902,7 @@ def main():
     if not roster and not cold:
         flags.append("no ID Active Patients email today: yesterday's list carried forward as today's list (%d patients)" % len(cand))
     removed_today = set()
-    extra_rm = load_removals(a.service_lists, a.edits, state.get("last_run_utc") or (state.get("date") or ""))
+    extra_rm = load_removals(a.service_lists, a.edits, (state.get("date") + "T00:00:00") if state.get("date") else "")
     member_q = []   # [membership] questions for run.py prep (Chris 10.12.2026): out/membership_q.json
     for (pid, name, mrn, room, grp, prov, fellow, tags) in cand:
         rec = reg.p[pid]

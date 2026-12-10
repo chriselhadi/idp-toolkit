@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Leaving the ID list for good (Chris 10.12.2026), fictional data only; dates are relative to the run date.
 
-Usage: test_membership.py <toolkit idp/idp dir> <workdir> <day-1 run dir> <day-2 run dir>   (dirs of the e2e run)
+Usage: test_membership.py <toolkit idp/idp dir> <workdir> <day-1 run dir> <day-2 run dir> [<stage dir of test_stages.py>]
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "MEMBERSHIP TESTS OK" at the end.
 
   a. a removed patient returns only on an event dated after the removal: a handoff row's own DOA, a dated ID consult
@@ -13,6 +13,7 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "MEMBERSHIP TES
      incomplete runs neither count nor reset, any source resets)
   d. id_list keeps (new) on a re-entered patient; parse_wards reads glued tags ('Cs IDCs Plastic') and the glued tag
      with a same-stay DOA does not re-enter; run.py turns out/membership_q.json into [membership] run items
+  p. run.py prep on the e2e stage: in/service_lists/*.json removals, the [membership] run item in out/run_items_prep.txt
   differential: match.py on the e2e days against the code before this change (tests/pinned_tree.py): byte identical
      when no removal or re-entry event happens, and when a plain removal does
 """
@@ -116,6 +117,8 @@ P = {
     "P0031": rec("Zulu Member", "800031"),                                # removed[] of another file, before the last run
     "P0032": rec("Alfa Second", "800032"),                                # app final note after the last run
     "P0033": rec("Charlie Second", "800033"),                             # removed in another file, listed again later
+    "P0034": rec("Delta Second", "800034"),                               # removed on the last run's day, before it ran
+    "P0024": rec("Echo Second", "800024"),                                # 'discharged ..., readmitted': stays
 }
 P["P0007"].update(archived=iso(-8), archived_reason="removed by a fellow in the service list (%s)" % iso(-9))
 state = {"version": 2, "date": iso(-1), "next_pid": 40, "observations": [], "roster_last": None,
@@ -143,18 +146,20 @@ J(os.path.join(M, "wards.json"), [
     ward("Bravo Second", "707", "NF (%s) updates: calm" % dm(-1) + NOW, doa=dmy(-20))])
 J(os.path.join(M, "ams.json"), [])
 write(os.path.join(M, "roster.txt"), "".join("%s %s CH\n" % (P[k]["synth"]["_room"], P[k]["name"]) for k in
-                                             ("P0001", "P0022", "P0023", "P0030", "P0031", "P0032", "P0033")))
+                                             ("P0001", "P0022", "P0023", "P0024", "P0030", "P0031", "P0032", "P0033", "P0034")))
 write(os.path.join(M, "email.txt"),
       "=== %sT09:00:00\nVictor Member: fever workup\n=== %sT07:00:00\nGood morning,\nUniform Member back with a new fever, "
-      "please see him.\nWhiskey Member discharged home today.\nXray Member for discharge tomorrow.\n" % (iso(-4), iso(0)))
+      "please see him.\nWhiskey Member discharged home today.\nXray Member for discharge tomorrow.\n"
+      "Echo Second discharged %s, readmitted overnight with fever.\n" % (iso(-4), iso(0), dm(-5)))
 J(os.path.join(M, "svc.json"), {"last_edit_at": iso(-1) + "T16:00:00+00:00", "removed": [],
                                 "patients": [{"pid": k, "name": P[k]["name"], "updated_at": iso(-1) + "T15:00:00+00:00"}
-                                             for k in ("P0001", "P0022", "P0023", "P0031")]
+                                             for k in ("P0001", "P0022", "P0023", "P0024", "P0031")]
                                 + [{"pid": "P0033", "name": "Charlie Second", "updated_at": iso(-1) + "T12:00:00+00:00"}]})
 J(os.path.join(M, "svc_older.json"), {"last_edit_at": iso(-1) + "T11:00:00+00:00", "patients": [], "removed": [
     {"pid": "P0030", "name": "Yankee Member", "removed_at": iso(-1) + "T10:00:00+00:00"},
     {"pid": "P0031", "name": "Zulu Member", "removed_at": iso(-3) + "T10:00:00+00:00"},
-    {"pid": "P0033", "name": "Charlie Second", "removed_at": iso(-1) + "T10:00:00+00:00"}]})
+    {"pid": "P0033", "name": "Charlie Second", "removed_at": iso(-1) + "T10:00:00+00:00"},
+    {"pid": "P0034", "name": "Delta Second", "removed_at": iso(-1) + "T03:00:00+00:00"}]})
 J(os.path.join(M, "edits.json"), {"edits": [
     {"id": "e1", "pid": "P0032", "at": iso(-1) + "T12:00:00.000Z", "kind": "plan", "by": "XX",
      "fields": {"Plan": "Final note on leaving the ID list %s: done" % dm(-1), "Plan Date": dm(-1)}},
@@ -201,6 +206,8 @@ ok("a_other_service_list_removal", "P0030" not in cen and "removed: Yankee Membe
 ok("a_removal_before_last_run_ignored", "P0031" in cen, fl)
 ok("a_app_final_note_removes", "P0032" not in cen and "removed by a fellow in the app (final note %s)" % iso(-1) in fl, fl)
 ok("a_listed_again_across_files", "P0033" in cen, fl)
+ok("a_removal_on_last_run_day_before_it_ran", "P0034" not in cen and "removed: Delta Second (P0034)" in fl, fl)
+ok("a_discharged_then_readmitted_stays", "P0024" in cen and "(P0024)" not in fl.split("possibly gone")[0], fl)
 st = J(os.path.join(M, "a1", "state_matched.json"))
 import match as matchmod  # noqa: E402
 ok("a_removal_date_kept", matchmod.removal_date(st["patients"]["P0030"]) == iso(-1) and matchmod.removal_date(st["patients"]["P0022"]) == iso(0)
@@ -295,6 +302,33 @@ ok("b_drop_item", [q["kind"] for q in q2] == ["dropped"] and runmod.membership_i
     "[membership] 702 Delta Member: dropped from the ID list") and "reply keep to restore" in runmod.membership_item(q2[0]), q2)
 c3, s3, f3, _ = bmatch("b3", "state.json", 0, stats="stats_bad.json")
 ok("b_incomplete_first_run_no_state_key", "absent_runs" not in s3 and "possibly gone: P0002" in f3, s3.get("absent_runs"))
+
+# ======================================================================= run.py prep wiring on the e2e stage
+STAGE = sys.argv[5] if len(sys.argv) > 5 else ""
+if STAGE and os.path.isdir(STAGE):
+    S = os.path.join(W, "stage")
+    shutil.copytree(STAGE, S)
+    sst = J(os.path.join(S, "in", "state.json"))
+    a1 = next(k for k, r in sst["patients"].items() if r["name"] == "Alpha Tester One")
+    sst["patients"]["P0090"] = rec("Quinn Stalemember", "800090", removed=-9)
+    sst["patients"]["P0090"].update(archived="2026-08-29", archived_reason="removed by a fellow in the service list (2026-08-28)")
+    sst["next_pid"] = max(sst.get("next_pid", 1), 91)
+    J(os.path.join(S, "in", "state.json"), sst)
+    wr = J(os.path.join(S, "in", "wards.json"))
+    wr.append(ward("Quinn Stalemember", "799", "NF (07/09) updates: no stools", doa="20/08/2026"))
+    J(os.path.join(S, "in", "wards.json"), wr)
+    os.makedirs(os.path.join(S, "in", "service_lists"))
+    J(os.path.join(S, "in", "service_lists", "older.json"), {"last_edit_at": "2026-09-06T18:00:00+00:00", "patients": [], "removed": [
+        {"pid": a1, "name": "Alpha Tester One", "removed_at": "2026-09-06T17:00:00+00:00"}]})
+    rc, o = run(os.path.join(I, "run.py"), "prep", "--date", "2026-09-07", "--work", S)
+    ok("p_prep_ok", rc == 0 and "STAGE OK: prep 2026-09-07" in o, o)
+    pfl = open(os.path.join(S, "out", "flags.txt")).read()
+    items = open(os.path.join(S, "out", "run_items_prep.txt")).read()
+    ok("p_service_lists_removal", "removed: Alpha Tester One (%s): removed by a fellow in the service list (2026-09-06)" % a1 in pfl, pfl)
+    ok("p_membership_run_item", "[membership] 799 Quinn Stalemember: floors handoff Cs ID row, same stay as the removal 28/08" in items
+       and "membership_q.json" in o, items + o)
+else:
+    print("SKIP run.py prep wiring: no stage dir given")
 
 # ======================================================================= differential: no event = byte identical
 import pinned_tree  # noqa: E402
