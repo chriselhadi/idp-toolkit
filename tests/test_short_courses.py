@@ -16,6 +16,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SHORT COURSES 
           line of a drug on a standing AS order gets the check WARN
   T18     run.py build on the stage with a new patient's 'Flagyl x1' line: hidden in the Recap (text, html), render.json,
           logged in out/wa_dropped.txt; synth.py, the state (abx line, abx_history) and the AMS rows keep it
+  R2      false drops found in review: a named regimen with one segment, a '~' date, the keep words (ongoing, redose,
+          repeat, next dose due, CRRT, CVVH, SLED, PD, prior to adm, PTA, restart, still on, continue), long-acting drugs by
+          either name, standing names through DRUG_SHORT both ways, an AS list not of today or a row not read, a dose on
+          the listing day without a stated reason (ER, intra-op, peri-op, RRT)
   C4      match.py: listed_since on every census patient (first_seen; a re-entry starts a listing that day and keeps it)
   D1      against the code before the change (commit pinned in tests/pinned_tree.py): run.py prep and build on the
           stage, where no line is under 24 hours, give the same files (the Recap and the WhatsApp Handout byte
@@ -72,6 +76,34 @@ ok("t1_more_keep_words", all(not SC("Mero IV x1 x1 08/12 (%s)" % n, T, [], T) fo
                              ("after HD", "level 14", "once then q48h", "loading", "then TID", "continued", "at home", "dialysis")))
 ok("t1_unreadable_or_ahead_shown", not SC("Mero IV x1 x1 29/02", "2027-03-10", [], "2027-03-10")
    and not SC("Mero IV x1 x1 12/12", T, [], T) and not SC("not an abx line", T, [], T) and not SC("Flagyl x1 x1 08/12", T, [], None))
+# ---- false drops found in review (round 2): each of these stays
+ok("r2a_named_regimen_one_segment_shown", not any(SC(l, T, [], T) for l in (
+    "Mero IV q8h x1 09/12", "Bactrim PO TIW x1 08/12", "Fluco PO BIW x1 08/12", "Vanco IV q36h x1 08/12", "Teico IV q96h x1 08/12",
+    "Cipro PO OD x1 08/12", "Augmentin PO BID x1 08/12")) and SC("Vanco IV ? x1 08/12", T, [], T) and SC("Mero x1 x1 08/12", T, [], T))
+ok("r2b_approximate_date_shown", not SC("Flagyl x1 x1 ~08/12", T, [], T) and not SC("Flagyl x1 x1 ~08/12 (other hospital ER)", T, [], T))
+KW = ["ongoing", "redose at 10", "re-dose", "to repeat", "repeat if febrile", "next dose due 11/12", "on CRRT", "CVVH",
+      "SLED", "on PD", "prior to adm", "PTA", "restart", "still on it", "continue", "by level", "after HD", "dialysis", "loading",
+      "once then q48h", "then TID", "6 d outpatient before adm", "at home"]
+ok("r2c_keep_words_shown", [k for k in KW if SC("Mero IV x1 x1 08/12 (%s)" % k, T, [], T)] == [])
+ok("r2d_long_acting_both_names_shown", [l for l in ("Dalbavancin IV x1 x1 05/12", "Oritavancin IV x1 x1 05/12", "Dalba x1 x1 05/12",
+    "Orita x1 x1 05/12", "Benza IM x1 x1 05/12", "Bicillin IM x1 x1 05/12", "PenG IM x1 x1 05/12 (benzathine)", "Fosfomycin PO x1 x1 05/12",
+    "Fosfo PO x1 x1 05/12") if SC(l, T, [], T)] == [] and SC("PenG IV x1 x1 05/12 (ER)", T, [], T))
+ok("r2e_standing_names_both_ways_shown", not SC("Meropenem IV x1 x1 08/12", T, ["Mero"], T) and not SC("Mero IV x1 x1 08/12", T, ["Meropenem"], T)
+   and not SC("Levofloxacin PO x1 x1 08/12", T, ["Tavanic"], T) and SC("Meropenem IV x1 x1 08/12", T, ["Tavanic"], T)
+   and datamodel.drug_canon("MEROPENEM") == datamodel.drug_canon("Mero") == "Mero")
+EF = {"issues": [{"dx": "Colitis (08/12) | - | resolved", "abx": ["Flagyl x1 x1 08/12 (other hospital ER)"]}], "abx_other": []}
+ok("r2f_as_list_not_today_nothing_hidden", datamodel.hide_short_courses(EF, {"listed_since": T}, T, "2026-12-09")[1] == []
+   and datamodel.hide_short_courses(EF, {"listed_since": T}, T, "2026-12-10")[1] != [])
+ok("r2f_as_row_unread_nothing_hidden", datamodel.hide_short_courses(EF, {"listed_since": T, "as_unread": True}, T, T)[1] == [])
+ok("r2f_not_applied_generic_name_kept", datamodel.hide_short_courses(dict(EF, not_applied={"Metronidazole": "x"}), {"listed_since": T}, T, T)[1] == [])
+# a dose on the listing day: shown that day (dose today) and the next days too, unless the note says why it was one shot
+ok("r2g_listing_day_dose_without_reason_shown", not SC("Vanco IV x1 x1 09/12", T, [], "2026-12-09")
+   and not SC("Vanco IV x1 x1 09/12", "2026-12-09", [], "2026-12-09") and not SC("Vanco IV x1 x1 09/12", "2026-12-15", [], "2026-12-09"))
+ok("r2g_listing_day_dose_with_reason_hidden", SC("Mero IV x1 x1 09/12 (ER)", T, [], "2026-12-09")
+   and SC("Ceftriax IV x1 x1 09/12 (intra-op)", T, [], "2026-12-09") and SC("Cefazolin IV x1 x1 09/12 (peri-op)", T, [], "2026-12-09")
+   and SC("Ecalta IV x1 x1 09/12 (at the RRT)", T, [], "2026-12-09") and not SC("Mero IV x1 x1 09/12 (ER, then by trough)", T, [], "2026-12-09"))
+ok("r2g_dose_before_listing_hidden_without_reason", SC("Flagyl x1 x1 08/12", T, [], "2026-12-09"))
+
 # hide_short_courses on an entry: census record keys, not census "new"
 E = {"issues": [{"dx": "Cholangitis (08/12) | ERCP 09/12 | improving", "abx": ["Mero IV q12h x1 09/12, 10/12-"]},
                 {"dx": "Colitis (08/12) | - | resolved", "abx": ["Flagyl x1 x1 08/12 (other hospital ER)"]}],
@@ -218,7 +250,7 @@ wa, rec, rech, rj = O("whatsapp.txt"), O("recap_email.txt"), O("recap_email.html
 lp = [p for p in rj["patients"] if p["pid"] == lima["pid"]][0]
 ok("t18_recap_leaves_them_out", not any(x in t for x in ("Flagyl", "Ecalta") for t in [wa, rec, rech] + lp["lines_recap"] + lp["lines_docx"])
    and "2. Colitis (06/09). resolved" in wa.splitlines() and "Rx (unlinked)" not in wa, [l for l in wa.splitlines() if "Colitis" in l])
-ok("t18_logged", all("206 Lima Tester Ten: [under 24 h, new patient] %s" % x in O("wa_dropped.txt").splitlines() for x in (LINE, LINE2)),
+ok("t18_logged", all("206 Lima Tester Ten: [under 24 h] %s" % x in O("wa_dropped.txt").splitlines() for x in (LINE, LINE2)),
    O("wa_dropped.txt"))
 ok("t18_synth_keeps_them", all(x in open(os.path.join(S, "synth.py"), encoding="utf-8").read() for x in (LINE, LINE2)))
 sn = J(os.path.join(S, "out", "state_new.json"))["patients"][lima["pid"]]

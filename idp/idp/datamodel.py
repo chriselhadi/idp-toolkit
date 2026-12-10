@@ -196,10 +196,13 @@ def patient_record(pid, rec, ref):
 # "For antibiotics that last < 24h, do not mention them in the new patients." A line is under 24 hours only when the
 # synth line itself says one dose before today, no standing AS order of the drug runs, and nothing in its note says the
 # drug runs on. In doubt, it stays (an active drug wrongly hidden is worse than an extra mention).
-LONG_ACTING = {"Dalba", "Orita", "Benza", "Fosfo"}
-KEEP_RE = re.compile(r"trough|level|dialysis|\bHD\b|once then|loading|\bthen\b|continu|before adm|outpatient|at home|\bhome\b"
-                     r"|weekly|long.acting", re.I)
-SINGLE_SEG_RE = re.compile(r"x1 (~?\d{2}/\d{2})")
+LONG_ACTING = ("dalba", "orita", "benza", "bicillin", "fosfo")   # prefixes, case-insensitive (Dalbavancin, Fosfomycin ...)
+KEEP_RE = re.compile(r"trough|level|dialysis|\bHD\b|\bCRRT\b|\bCVVH|\bSLED\b|\bPD\b|once then|loading|\bthen\b|continu"
+                     r"|ongoing|re-?dose|repeat|next dose due|restart|still on|before adm|prior to adm|\bPTA\b|outpatient"
+                     r"|at home|\bhome\b|weekly|long.acting|benzathine|bicillin", re.I)
+# a dose given on the listing day itself is hidden only when the line states why it was a single shot
+REASON_RE = re.compile(r"\bER\b|intra.?op|peri.?op|\bRRT\b", re.I)
+SINGLE_SEG_RE = re.compile(r"x1 (\d{2}/\d{2})")   # no "~": a date approximated from the AS list is never hidden
 
 
 def _as_date(x):
@@ -211,44 +214,66 @@ def _as_date(x):
         return None
 
 
+def drug_canon(name):
+    """One spelling per drug for comparing names, through common.DRUG_SHORT both ways: a short name ('Mero') or its
+    generic ('Meropenem', 'MEROPENEM') gives the short name; any other name is kept as written (case folded)."""
+    from common import DRUG_SHORT
+    n = (name or "").strip()
+    for _key, short in DRUG_SHORT:
+        if n.lower() == short.lower():
+            return short
+    for key, short in DRUG_SHORT:
+        if n and (key in n.upper() or (len(n) >= 4 and key.startswith(n.upper()))):
+            return short
+    return n.lower()
+
+
+def long_acting(drug, note=""):
+    d = drug_canon(drug)
+    return any(x.lower().startswith(LONG_ACTING) for x in (drug or "", d)) or bool(re.search(r"benzathine|bicillin", note or "", re.I))
+
+
 def short_course(line, today, as_standing, listed_since):
-    """True when the abx line is an antimicrobial given for under 24 hours before the listing: its one segment is
-    'x1 dd/mm', dated before today and on or before listed_since (the first day of the current listing); the drug has
-    no standing AS order today (as_standing, short names); it is not a long-acting drug given once as a full course;
-    its frequency is not weekly, q48h or q72h; and its note says nothing that keeps it (by trough or level, dialysis,
-    once then, loading, continued, a course begun before admission). today and listed_since: ISO strings or dates."""
+    """True when the abx line is an antimicrobial given for under 24 hours before the listing. In doubt, False.
+    All of these must hold: the frequency is x1 or ? (a line naming a regimen stays, even with one segment); its one
+    segment is 'x1 dd/mm' with an exact date (a '~' date, approximated from the AS list, stays), before today and before
+    listed_since (the first day of the current listing), or on listed_since when the note states why it was a single
+    shot (ER, intra-op, peri-op, RRT); the drug has no standing AS order today (as_standing, names compared through
+    DRUG_SHORT both ways); it is not long acting (Dalba, Orita, benzathine PenG, Fosfo, by prefix and either name); its
+    note says nothing that keeps it (KEEP_RE: by trough or level, dialysis or CRRT, once then, loading, continued,
+    ongoing, redose, restart, a course begun before admission ...). today and listed_since: ISO strings or dates."""
     from validate_synth import ABX_RE   # here, not at the top: validate_synth imports this module (the under-24-hour warning)
     m = ABX_RE.match((line or "").strip())
-    if not m:
+    if not m or m.group("freq") not in ("x1", "?"):
         return False
     sm = SINGLE_SEG_RE.fullmatch(m.group("segs"))
     t, since = _as_date(today), _as_date(listed_since)
     if not sm or not t or not since:
         return False
+    note = m.group("note") or ""
     d = seg_start(sm.group(1), t)   # the renders' year rule; None (29/02 in a year without it) keeps the line
-    if d is None or not (d < t and d <= since):
+    if d is None or d >= t or d > since or (d == since and not REASON_RE.search(note)):
         return False
-    if m.group("drug") in (as_standing or []) or m.group("drug") in LONG_ACTING:
+    if drug_canon(m.group("drug")) in {drug_canon(x) for x in as_standing or []} or long_acting(m.group("drug"), note):
         return False
-    if m.group("freq") in ("weekly", "q48h", "q72h"):
-        return False
-    return not KEEP_RE.search(m.group("note") or "")
+    return not KEEP_RE.search(note)
 
 
 def hide_short_courses(e, c, today, list_date):
     """(entry, hidden lines): the entry with its under-24-hour lines left out (short_course), for the Recap and
     render.json (Chris 10.12.2026); synth, state, the Feed and the AMS rows keep every line. c: the census record, whose
     listed_since (match.py) is the first day of the current listing. Nothing is hidden without listed_since, without
-    today's AS list (list_date None: no standing order can be checked), or for a drug an ID rec names (not_applied: a
+    an AS list dated today (list_date None or older: no standing order can be checked), for a patient whose AS row was
+    not read (census as_unread: matched by name under another MRN), or for a drug an ID rec names (not_applied: a
     source says it ran on). The entry itself is returned when nothing is hidden; otherwise a copy (lists copied)."""
     since = (c or {}).get("listed_since")
-    if not since or not list_date or not isinstance(e, dict):
-        return e, []
-    keep_drugs = set((e.get("not_applied") or {}).keys())
+    if not since or not isinstance(e, dict) or (c or {}).get("as_unread") or _as_date(list_date) != _as_date(today):
+        return e, []   # no listing date, or no AS list of today (missing, stale, or the patient's row unread)
+    keep_drugs = {drug_canon(d) for d in (e.get("not_applied") or {})}
     st = (c or {}).get("as_standing") or []
 
     def hide(line):
-        return short_course(line, today, st, since) and line.split(" ", 1)[0] not in keep_drugs
+        return short_course(line, today, st, since) and drug_canon(line.split(" ", 1)[0]) not in keep_drugs
     hidden = [ab for iss in e.get("issues") or [] for ab in iss.get("abx") or [] if hide(ab)]
     hidden += [ab for ab in e.get("abx_other") or [] if hide(ab)]
     if not hidden:

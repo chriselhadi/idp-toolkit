@@ -855,6 +855,7 @@ def main():
                 # 30.11.2026: matched by name, but the row carries another MRN: another patient's facts. Membership
                 # as before; no room, age, admission date, CrCl or orders from it (age_from_as takes them by MRN).
                 touch(pid, p["name"], p["mrn"], None, None, "as", "", ["paeds"] if "paeds" in p.get("flags", []) else [])
+                census[pid]["as_unread"] = True   # 10.12.2026: its standing orders unknown, so no line is hidden as under 24 h
                 flags.append("AS row matched %s by name carries another MRN: no room, age, admission date, CrCl or orders taken from it" % pid)
                 continue
             rec = touch(pid, p["name"], p["mrn"], p["room"], p["group"], "as", "", ["paeds"] if "paeds" in p.get("flags", []) else [])

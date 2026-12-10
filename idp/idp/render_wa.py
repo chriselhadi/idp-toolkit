@@ -343,7 +343,7 @@ def main():
         out_lines.append("*%s*" % g)
         for c in grp:
             e, hid = hide_short_courses(pooled[c["pid"]], c, today, census.get("list_date"))  # OVERLAY_9 AD2; 10.12.2026
-            dropped += ["%s %s: [under 24 h, new patient] %s" % (c["room"], c["name"], h) for h in hid]
+            dropped += ["%s %s: [under 24 h] %s" % (c["room"], c["name"], h) for h in hid]
             fl = cs["cards"][c["pid"]]["flags"]
             new = block(c, e, today, dropped, fl)
             out_lines.extend(new); out_lines.append("")
