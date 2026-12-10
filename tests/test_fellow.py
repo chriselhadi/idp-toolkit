@@ -270,9 +270,12 @@ if STAGE and os.path.isdir(STAGE):
         return res
 
     MAIN, ref = main_toolkit()
+    import pinned_tree   # noqa: E402  (main_toolkit put tests/ on sys.path)
     if MAIN:
-        mm = subprocess.run(["git", "-C", _REPO, "diff", "--quiet", ref, "--", "idp/idp/match.py"]).returncode
-        ok("d1_match_py_unchanged", mm == 0)
+        # PR 45 left match.py as it was (its merge commit against the pinned one; a later change, listed_since
+        # 10.12.2026, edits match.py and is taken out of the outputs below by pinned_tree.without_listed_since)
+        mm = subprocess.run(["git", "-C", _REPO, "diff", "--quiet", ref, pinned_tree.PR45_MERGE, "--", "idp/idp/match.py"]).returncode
+        ok("d1_match_py_unchanged", mm == 0 or not pinned_tree.available(_REPO, pinned_tree.PR45_MERGE))
         res, variants = {}, {"no_fellow": lambda d: json.dump(dict(service_list(PIDS), patients=[dict(q, fellow_edited=False)
                                                                                                  for q in service_list(PIDS)["patients"]]),
                                                                open(os.path.join(d, "in", "service_list.json"), "w")),
@@ -284,7 +287,7 @@ if STAGE and os.path.isdir(STAGE):
                 shutil.copytree(STAGE, d)
                 setup(d)
                 r = subprocess.run([PY, os.path.join(tk, "run.py"), "prep", "--date", "2026-09-07", "--work", d], capture_output=True, text=True)
-                res[(v, who)] = (r.returncode, outputs(d))
+                res[(v, who)] = (r.returncode, pinned_tree.without_listed_since(outputs(d)))   # listed_since (10.12.2026) out
         bad = []
         for v in variants:
             m1, m2, b = res[(v, "main1")], res[(v, "main2")], res[(v, "branch")]
@@ -304,7 +307,7 @@ if STAGE and os.path.isdir(STAGE):
                                 "--work", d], capture_output=True, text=True)
             resb[who] = (r.returncode, outputs(d))
         import pinned_tree   # the later culture alerts change (07.12.2026) taken out of both sides
-        resb = {w: (rc_, pinned_tree.without_culture_alerts(o_)) for w, (rc_, o_) in resb.items()}
+        resb = {w: (rc_, pinned_tree.without_listed_since(pinned_tree.without_culture_alerts(o_))) for w, (rc_, o_) in resb.items()}
         m1, m2, b = resb["main1"], resb["main2"], resb["branch"]
         noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
         diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))

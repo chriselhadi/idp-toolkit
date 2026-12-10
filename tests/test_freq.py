@@ -11,7 +11,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FREQ TESTS OK"
   D1  against the code before the change (commit pinned in tests/pinned_tree.py): datamodel's token regex accepts every
       token the old one accepted and only the new forms besides; parse_abx gives the same record for every old line;
       validate_synth's ABX_RE accepts the same old lines; the AS order reader (common.freq_short, common.py) is
-      byte identical to main and gives main's output on a corpus of over 2,000 descriptions; run.py prep and build on
+      identical to main outside FREQ_MAP and gives main's output on a corpus of over 2,000 descriptions, but for the
+      readings fixed on 10.12.2026 (ONCE DAILY, ONCE WEEKLY, ONCE A WEEK, TWICE DAILY, THREE TIMES DAILY); run.py prep and build on
       the stage give the same files
 """
 import importlib.util, json, os, shutil, subprocess, sys
@@ -196,9 +197,19 @@ if MAIN:
     PAIRS = [a + sp + b for a in WORDS for b in WORDS if a != b for sp in (" ", "/", " THEN ", " OR ")]
     CORPUS = [h + ", " + t if t else h for h in HEADS for t in TAILS + PAIRS]
     diff = [(d, old_common.freq_short(d), common.freq_short(d)) for d in CORPUS if old_common.freq_short(d) != common.freq_short(d)]
-    print("freq_short corpus: %d descriptions, %d differ from %s" % (len(CORPUS), len(diff), ref[:7]))
-    ok("d1_as_order_reader_unchanged", len(CORPUS) >= 2000 and not diff, diff[:5])
-    ok("d1_common_py_identical_to_main", open(os.path.join(I, "common.py"), "rb").read() == open(os.path.join(MAIN, "common.py"), "rb").read())
+    # 10.12.2026 (antimicrobials under 24 hours): the AS reader's wrong readings fixed on purpose, and only these:
+    # ONCE DAILY was x1, ONCE WEEKLY / ONCE A WEEK x1, TWICE DAILY and THREE TIMES DAILY OD
+    FIXED = {"ONCE DAILY": "OD", "ONCE WEEKLY": "weekly", "ONCE A WEEK": "weekly", "TWICE DAILY": "BID", "THREE TIMES DAILY": "TID"}
+    fixed = [x for x in diff if x[0].rsplit(", ", 1)[-1] in FIXED and x[2] == FIXED[x[0].rsplit(", ", 1)[-1]]]
+    other = [x for x in diff if x not in fixed]
+    print("freq_short corpus: %d descriptions, %d differ from %s (%d by the 10.12.2026 fix)" % (len(CORPUS), len(diff), ref[:7], len(fixed)))
+    ok("d1_as_order_reader_unchanged", len(CORPUS) >= 2000 and not other and len(fixed) == len(HEADS) * len(FIXED), (other[:5], len(fixed)))
+
+    def no_freq_map(p):
+        t = open(p, encoding="utf-8").read()
+        a = t.index("FREQ_MAP = [")
+        return t[:a] + t[t.index("\n]\n", a) + 3:]
+    ok("d1_common_py_identical_to_main", no_freq_map(os.path.join(I, "common.py")) == no_freq_map(os.path.join(MAIN, "common.py")))
     # the pipelines on the stage: prep and build give the same files (two runs of the pinned code for time stamps)
     def outputs(d):
         res = {}
@@ -214,7 +225,7 @@ if MAIN:
             d = os.path.join(W, "%s_%s" % (stage, who))
             shutil.copytree(STAGE, d)
             r = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", d], capture_output=True, text=True)
-            res[who] = (r.returncode, outputs(d), r.stdout + r.stderr)
+            res[who] = (r.returncode, pinned_tree.without_listed_since(outputs(d)), r.stdout + r.stderr)   # listed_since (10.12.2026) out
         m1, m2, b = res["main1"], res["main2"], res["branch"]
         noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
         diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))

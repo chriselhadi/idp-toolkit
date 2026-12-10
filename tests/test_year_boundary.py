@@ -144,7 +144,7 @@ if MAIN:
             d = os.path.join(W, "%s_%s" % (stage, who))
             shutil.copytree(STAGE, d)
             r = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", d], capture_output=True, text=True)
-            res[who] = (r.returncode, outputs(d), r.stdout + r.stderr)
+            res[who] = (r.returncode, pinned_tree.without_listed_since(outputs(d)), r.stdout + r.stderr)   # listed_since (10.12.2026) out
         m1, m2, b = res["main1"], res["main2"], res["branch"]
         noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
         diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))

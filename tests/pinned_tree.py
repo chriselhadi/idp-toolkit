@@ -7,7 +7,7 @@ real domains is replaced, in memory, by the synthetic test address before a file
 disk. When the commit is not in the checkout (a shallow clone), `extract` returns None and the caller prints a SKIP
 note: never a failure.
 """
-import io, os, re, subprocess, tarfile
+import io, json, os, re, subprocess, tarfile
 
 # Pinned references: the main commit just before each change.
 BEFORE_PEDS = "73413b2"                                          # before PR 43 (Pediatrics Handoff)
@@ -18,6 +18,8 @@ BEFORE_SENDCHECK_RECIPIENT = "8d53b121e0b2c05cd751f9268ffe4a1b19be95fc"  # befor
 BEFORE_FREQUENCY = "ccad0f9"                                   # before the frequency module (stage 1, Chris 07.12.2026)
 BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the culture alerts change (Chris 07.12.2026)
 BEFORE_YEAR_BOUNDARY = "ee97b5b"                                # before the year boundary fix for course segments (08.12.2026)
+BEFORE_SHORT_COURSES = "3924644"                                # before antimicrobials under 24 hours (Chris 10.12.2026)
+PR45_MERGE = "6e22fe4"                                          # PR 45's merge commit (test_fellow: match.py untouched by it)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
@@ -76,5 +78,30 @@ def without_culture_alerts(outputs):
             continue
         if os.path.basename(k) in ("whatsapp.txt", "recap_email.txt", "wa_handout.txt", "recap_email.html"):
             v = b"\n".join(l for l in v.split(b"\n") if not CULTURE_CARD_LINE.match(l))
+        res[k] = v
+    return res
+
+
+def _drop_key(x, key):
+    if isinstance(x, dict):
+        return {k: _drop_key(v, key) for k, v in x.items() if k != key}
+    if isinstance(x, list):
+        return [_drop_key(v, key) for v in x]
+    return x
+
+
+def without_listed_since(outputs):
+    """{relpath: bytes} with the listed_since change (10.12.2026) taken out, for a differential against a commit before
+    it: match.py writes listed_since on every census patient (and on a re-entered registry record); a JSON file that
+    carries the key is read, the key dropped everywhere, and the file written back as common.jdump writes it (sorted
+    keys, compact separators, UTF-8). Files without the key are left as they are."""
+    res = {}
+    for k, v in outputs.items():
+        if k.endswith(".json") and b'"listed_since"' in v:
+            try:
+                v = json.dumps(_drop_key(json.loads(v.decode("utf-8")), "listed_since"), ensure_ascii=False,
+                               separators=(",", ":"), sort_keys=True).encode("utf-8")
+            except ValueError:
+                pass
         res[k] = v
     return res

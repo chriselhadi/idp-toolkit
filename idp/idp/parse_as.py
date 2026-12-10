@@ -166,6 +166,25 @@ def list_date_from(subject, msg_date, filenames=()):
     return recv or subj
 
 
+ONCE_REGIMEN = re.compile(r"\bONCE\s+(?:DAILY|A\s+DAY|WEEKLY|A\s+WEEK)\b")
+
+
+def order_is_once(desc, duration, unit):
+    """True for a one-dose order (10.12.2026): the description reads ONCE (not ONCE DAILY / ONCE WEEKLY, which are
+    regimens), or the order is counted in doses (unit DOS) for one dose or an unreadable count. A course counted in
+    doses over 1 (duration 20, unit DOS: a daily IM course) is standing; the duration is read as a number ("1.0" from
+    an xls cell is one dose)."""
+    u = (desc or "").upper()
+    if re.search(r"\bONCE\b", u) and not ONCE_REGIMEN.search(u):
+        return True
+    if not (unit or "").upper().startswith("DOS"):
+        return False
+    try:
+        return float(str(duration or "").strip() or 0) <= 1
+    except ValueError:
+        return True   # a count that does not read: one dose, as before
+
+
 def build_patients(rows):
     pats = {}
     for r in rows:
@@ -179,7 +198,7 @@ def build_patients(rows):
         if r.get("physician") and r["physician"] not in p["physicians"]: p["physicians"].append(r["physician"])
         desc = r.get("desc", "")
         unit = (r.get("duration_unit") or "").upper()
-        once = bool(re.search(r"\bONCE\b", desc.upper())) or unit.startswith("DOS")
+        once = order_is_once(desc, r.get("duration", ""), unit)
         p["orders"].append({
             "desc": desc, "drug": drug_short(desc), "freq": "x1" if once else freq_short(desc), "once": once,
             "valid_from": parse_date(r.get("valid_from", "")), "valid_to": parse_date(r.get("valid_to", "")),

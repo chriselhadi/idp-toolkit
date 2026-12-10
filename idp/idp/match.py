@@ -967,6 +967,15 @@ def main():
             r["new"] = False
         elif (reg.p[r["pid"]].get("first_seen") or today) < today and "new" not in r["tags"]:
             r["new"] = False
+    # listed_since (Chris 10.12.2026): the first day of the current listing, never census "new" (the (new) header rule).
+    # A pid that was not on yesterday's list starts a listing today: a new pid (its first_seen) or a re-entry, whose
+    # date the registry keeps for the later days of the listing. render_wa / render hide the antimicrobials under
+    # 24 hours given on or before it (datamodel.short_course).
+    for r in ordered:
+        rs = reg.p[r["pid"]]
+        if r["pid"] not in prior_active and (rs.get("first_seen") or today) < today:
+            rs["listed_since"] = today
+        r["listed_since"] = rs.get("listed_since") or rs.get("first_seen") or today
     out_census["patients"] = [{k: v for k, v in r.items() if k not in ("ward_rows", "ams_block")} for r in ordered]
     out_census["cs_id_offlist"] = [{k: v for k, v in o.items() if k != "row"} for o in cs_offlist]
     jdump(out_census, os.path.join(a.out, "census.json"))
