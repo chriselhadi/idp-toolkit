@@ -388,8 +388,9 @@ def membership_item(x):
         return "[membership] %s %s: %s %s" % (x.get("room") or "?", x.get("name") or "?", src,
                                               x.get("why") or "discharged or signed off? remove from the list?")
     if x.get("kind") == "roster":   # round 5: removed by us, back on the app's list with no event since
-        return ("[membership] %s %s: on today's roster (service list) but removed %s with no event since: kept off the list; "
-                "back on the list?" % (x.get("room") or "?", x.get("name") or "?", _dm(x.get("removed_on"))))
+        return ("[membership] %s %s: on today's roster (service list) but removed %s (that record: room %s, MRN %s) with no event "
+                "since: kept off the list; back on the list, or a new patient with the same name?"
+                % (x.get("room") or "?", x.get("name") or "?", _dm(x.get("removed_on")), x.get("old_room") or "?", x.get("mrn") or "?"))
     if x.get("kind") == "dropped":
         return "[membership] %s %s: dropped from the ID list, %s; reply keep to restore" % (
             x.get("room") or "?", x.get("name") or "?", x.get("reason") or "absent from every source on 2 complete runs")

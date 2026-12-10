@@ -84,9 +84,19 @@ class Registry:
                         return pid, "mrn"
                     self.flags.append("MRN %s carries '%s' but %s is %s: not merged, check the MRN" % (mrn, name, pid, rec["name"]))
                     return None, None
-        for pid, rec in self.p.items():
-            if nn and nn in [norm_name(a) for a in [rec["name"]] + rec.get("aliases", [])]:
-                return pid, "name"
+        exact = [pid for pid, rec in self.p.items() if nn and nn in [norm_name(a) for a in [rec["name"]] + rec.get("aliases", [])]]
+        if not nn and (name or "").strip():
+            # round 9: a name with no Latin letter (Arabic script) is found by its own text, spaces folded (else a new
+            # record every run)
+            raw = " ".join(name.split())
+            exact = [pid for pid, rec in self.p.items() if raw in [" ".join(str(a or "").split()) for a in [rec["name"]] + rec.get("aliases", [])]]
+        if exact:
+            # round 9: norm_name sorts the tokens; among exact hits prefer the record with the same words in the same order,
+            # then an active one (a removed homonym never shadows today's patient, yesterday's new record is found again)
+            w = _entry_words(name)
+            exact.sort(key=lambda pid: (not any(w == _entry_words(a) for a in [self.p[pid]["name"]] + self.p[pid].get("aliases", [])),
+                                        not self.p[pid].get("active")))
+            return exact[0], "name"
         toks = name_tokens(name)
         best, score = None, 0.0
         for pid, rec in self.p.items():
@@ -568,8 +578,16 @@ def latest_block(emails, svc_edit):
 
 
 def _fold(t):
-    """Lower case with apostrophes dropped ("Ra'ed" = "Raed", "O'Neil" = "ONeil"; round 6)."""
-    return (t or "").lower().replace("'", "").replace("\u2019", "")
+    """Lower case, accents dropped as common.norm_name drops them (NFKD; 'Rénée' = 'Renee', round 9), apostrophes dropped
+    ("Ra'ed" = "Raed", "O'Neil" = "ONeil"; round 6)."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", t or "")
+    return "".join(ch for ch in t if not unicodedata.combining(ch)).lower().replace("'", "").replace("\u2019", "")
+
+
+def _entry_words(name):
+    """Every word of a name, one-letter initials included (round 9: 'Golf J. Will' is not 'Golf Will')."""
+    return re.sub(r"[^a-z ]+", " ", _fold(name)).split()
 
 
 def _surname(name):
@@ -673,9 +691,9 @@ def parse_line_room(line):
 
 
 def same_words(name, rec):
-    """The name's words are the record's name or an alias, the same tokens in the same order (round 8)."""
-    w = _name_words(name)
-    return bool(w) and any(w == _name_words(a) for a in [rec.get("name", "")] + (rec.get("aliases") or []))
+    """The name's words are the record's name or an alias, every token (initials too) in the same order (rounds 8, 9)."""
+    w = _entry_words(name)
+    return bool(w) and any(w == _entry_words(a) for a in [rec.get("name", "")] + (rec.get("aliases") or []))
 
 
 def svc_resolve(q, recs):
@@ -683,22 +701,29 @@ def svc_resolve(q, recs):
     A pid decides (lenient form: 'p6', '6', ' P0006 '), unless the entry's name and MRN both contradict that record (then
     ambiguous: a question); else the MRN (two set MRNs only; an entry with an MRN never matches by name); else the name,
     every token the same and in the same order. More than one record: ambiguous, nobody is removed."""
-    qp, qm, qn = _pid(q.get("pid")), mrn_norm(q.get("mrn")), _name_words(q.get("name") or "")
+    qp, qm, qn = _pid(q.get("pid")), mrn_norm(q.get("mrn")), _entry_words(q.get("name") or "")
+    raw = str(q.get("name") or "").strip() if isinstance(q.get("name"), str) else ""
     def name_is(r):
-        return bool(qn) and any(qn == _name_words(a) for a in [r.get("name", "")] + (r.get("aliases") or []))
+        names = [r.get("name", "")] + (r.get("aliases") or [])
+        if not qn:   # a name with no Latin letter (Arabic script): the text itself, spaces folded
+            return bool(raw) and any(" ".join(raw.split()) == " ".join(str(a or "").split()) for a in names)
+        return any(qn == _entry_words(a) for a in names)
     def pick(hits, why):
         return ("one", hits[0]) if len(hits) == 1 else ("amb", hits[:4]) if hits else ("none", why)
     if qp:
         if qp not in recs:
             return "none", "pid %s is no record" % qp
         r, rm = recs[qp], mrn_norm(recs[qp].get("mrn"))
-        if qn and qm and rm and rm != qm and not name_is(r):
-            return "amb", [qp] + [k for k, x in recs.items() if k != qp and (mrn_norm(x.get("mrn")) == qm or name_is(x))][:3]
+        if qm and rm and qm == rm:
+            return "one", qp   # the MRN confirms the pid
+        if (qm and rm and qm != rm and (not qn or not name_is(r))) or ((qn or raw) and not name_is(r)):
+            # round 9: a pid whose record carries another name (a stale or reused pid) or another MRN: ask
+            return "amb", [qp] + [k for k, x in recs.items() if k != qp and ((qm and mrn_norm(x.get("mrn")) == qm) or name_is(x))][:3]
         return "one", qp
     if qm:
         return pick([k for k, x in recs.items() if mrn_norm(x.get("mrn")) == qm], "MRN %s is no record" % qm)
-    if qn:
-        return pick([k for k, x in recs.items() if name_is(x)], "name '%s' is no record" % (q.get("name") or ""))
+    if qn or raw:
+        return pick([k for k, x in recs.items() if name_is(x)], "name '%s' is no record" % raw)
     return "none", "no pid, MRN or name"
 
 
@@ -1330,7 +1355,8 @@ def main():
                 # removal; an event later in this run (an AS order, a handoff row) can still bring them back
                 if (rec.get("asked_roster") != rem0 or rec.get("asked_on") == today) and ask_q(
                         {"kind": "roster", "pid": pid, "name": rec["name"], "removed_on": rem0,
-                         "room": room or (rec.get("synth") or {}).get("_room") or "?"}):
+                         "room": room or (rec.get("synth") or {}).get("_room") or "?",
+                         "old_room": (rec.get("synth") or {}).get("_room") or "?", "mrn": rec.get("mrn") or "?"}):
                     rec["asked_roster"] = rem0; rec["asked_on"] = today
                 flags.append("not re-entered: %s (%s) on the roster but removed %s with no event since: kept off" % (rec["name"], pid, ddmm(rem0)))
                 continue

@@ -82,7 +82,7 @@ def without_culture_alerts(outputs):
     return res
 
 
-LISTED_SINCE_KEYS = ("listed_since", "as_unread")   # census keys PR 57 adds
+LISTED_SINCE_KEYS = ("listed_since", "as_unread", "as_rows")   # census keys PR 57 adds
 
 
 def carries_listed_since(b, keys=LISTED_SINCE_KEYS):
@@ -111,8 +111,10 @@ def drop_listed_since(b, keys=LISTED_SINCE_KEYS):
 
 
 def without_listed_since(outputs, keys=LISTED_SINCE_KEYS):
-    """{relpath: bytes} with PR 57's census keys (listed_since, as_unread) dropped from the JSON files that carry them
-    (drop_listed_since); every other file unchanged, byte for byte."""
+    """{relpath: bytes} with PR 57's census keys (listed_since, as_unread, as_rows) dropped from the JSON files that carry
+    them (drop_listed_since), re-dumped as common.jdump writes (sorted keys, compact separators, UTF-8); every other file
+    unchanged, byte for byte. Takes PR 57's one-argument call as it is (PR 58 and PR 57 define it alike; keep this
+    one, which covers every key, when the second of the two merges)."""
     return {k: (drop_listed_since(v, keys) if k.endswith(".json") else v) for k, v in outputs.items()}
 
 

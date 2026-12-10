@@ -847,6 +847,124 @@ import pinned_tree as _pt  # noqa: E402
 ok("r8_without_listed_since_one_arg", _pt.without_listed_since({"c.json": b'{"b":1,"listed_since":"x"}', "t.txt": b"a"})
    == {"c.json": b'{"b":1}', "t.txt": b"a"})
 
+# ======================================================================= round 9: several days, homonyms, accents, initials
+S9 = os.path.join(W, "r9")
+WST9 = {k: {"status": "read", "rows": v} for k, v in dict(floors=60, icu=20, cardio=15, neuro=10, peds=12).items()}
+def sim_day(tag, n, state, roster, asl, prev, wards, email="", svc=None):
+    d = os.path.join(S9, "%s%d" % (tag, n)); os.makedirs(d)
+    st = json.loads(json.dumps(state)); st["date"] = iso(n - 1)
+    J(os.path.join(d, "state.json"), st)
+    J(os.path.join(d, "as_yday.json"), {"list_date": iso(n - 1), "patients": prev})
+    J(os.path.join(d, "as.json"), {"list_date": iso(n), "patients": asl})
+    J(os.path.join(d, "wards.json"), wards); J(os.path.join(d, "ams.json"), []); J(os.path.join(d, "wst.json"), WST9)
+    write(os.path.join(d, "roster.txt"), roster)
+    write(os.path.join(d, "email.txt"), email or "=== %sT07:00:00Z\nAlpha Keeper stable\n" % iso(n))
+    J(os.path.join(d, "svc.json"), svc or {"last_edit_at": iso(n - 1) + "T16:00:00+00:00", "removed": [], "patients": []})
+    rc, o = run(os.path.join(I, "match.py"), os.path.join(d, "state.json"), os.path.join(d, "as.json"), os.path.join(d, "wards.json"),
+                os.path.join(d, "ams.json"), os.path.join(d, "o"), "--date", arg(n), "--roster", os.path.join(d, "roster.txt"),
+                "--as-yday", os.path.join(d, "as_yday.json"), "--allow-orphans", "--update-text", os.path.join(d, "email.txt"),
+                os.path.join(d, "svc.json"), "--ward-stats", os.path.join(d, "wst.json"))
+    ok("r9_runs_%s%d" % (tag, n), rc == 0, o)
+    q = os.path.join(d, "o", "membership_q.json")
+    return J(os.path.join(d, "o", "state_matched.json")), open(os.path.join(d, "o", "flags.txt")).read(), (J(q) if os.path.exists(q) else []), \
+        {p["pid"] for p in J(os.path.join(d, "o", "census.json"))["patients"]}
+P9 = {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Golf Will", "900002", room="702"), "P0003": rec("Hotel Rest", "900003", room="703"),
+      "P0004": rec("Ali Hassan", "900004", removed=-3, room="704"), "P0005": rec("India Ink", "900005", room="705")}
+S90 = {"version": 2, "next_pid": 40, "observations": [], "roster_last": None, "patients": P9, "run_stats": {"ward_rows": 117}}
+AK9, II9 = as_pt("Alpha Keeper", "900001", "701", [order("Mero", -5)]), as_pt("India Ink", "900005", "705", [order("Cefe", -5)])
+Wd9 = lambda n, extra=(): [ward("Alpha Keeper", "701", "(%s) ok" % dm(n), consult=False), ward("India Ink", "705", "(%s) ok" % dm(n), consult=False)] + list(extra)
+R90 = "701 Alpha Keeper CH\n702 Golf Will CH\n703 Hotel Rest CH\n705 India Ink CH\n"
+def named(st, nm):
+    return [k for k, v in st["patients"].items() if v["name"] == nm]
+# five days: an app removal, a roster line that only resembles a removed record, an absence drop, re-entries by AS and handoff
+st, f9, q9, c9 = sim_day("b", 0, S90, R90, [AK9, II9], [AK9, II9], Wd9(0, [ward("Hotel Rest", "703", "(%s) ok" % dm(0), consult=False)]))
+ok("r9_b_day0", {"P0001", "P0002", "P0003", "P0005"} <= c9 and st["absent_runs"]["P0002"][0] == 0, f9)
+st, f9, q9, c9 = sim_day("b", 1, st, R90, [AK9, II9], [AK9, II9], Wd9(1), svc={"last_edit_at": iso(1) + "T06:30:00+00:00", "patients": [],
+                         "removed": [{"pid": "P0003", "name": "Hotel Rest", "mrn": "900003", "removed_at": iso(1) + "T06:00:00+02:00"}]})
+ok("r9_b_day1_app_removal_beirut_date", "P0003" not in c9 and "removed: Hotel Rest (P0003): removed by a fellow in the service list (%s)" % iso(1) in f9, f9)
+R91 = R90 + "709 Hassan Ali CH\n"
+st, f9, q9, c9 = sim_day("b", 2, st, R91, [AK9, II9], [AK9, II9], Wd9(2))
+new9 = named(st, "Hassan Ali")
+ok("r9_b_day2_one_new_record", len(new9) == 1 and new9[0] in c9 and [x["pid"] for x in q9 if x["kind"] == "name_check"] == new9
+   and "P0003" not in c9 and "P0002" not in c9 and "removed: Golf Will (P0002): absent from every source" in f9, (f9, q9))
+for n in (3, 4, 5):
+    asl = [AK9, II9] + ([as_pt("Hotel Rest", "900003", "703", [order("Vanco", 4)])] if n >= 4 else [])
+    prev = [AK9, II9] + ([as_pt("Hotel Rest", "900003", "703", [order("Vanco", 4)])] if n >= 5 else [])
+    extra = [ward("Golf Will", "702", "Cs ID / (%s) febrile" % dm(n), doa=dm(4))] if n == 4 else \
+            ([ward("Golf Will", "702", "(%s) ok" % dm(n), doa=dm(4), consult=False), ward("Hotel Rest", "703", "(%s) ok" % dm(n), consult=False)] if n == 5 else [])
+    em = "=== %sT07:00:00Z\nHotel Rest: ID re-consulted for new fever\n" % iso(3) if n == 3 else ""
+    st, f9, q9, c9 = sim_day("b", n, st, R91, asl, prev, Wd9(n, extra), email=em)
+    ok("r9_b_day%d_no_duplicate" % n, named(st, "Hassan Ali") == new9 and not [x for x in q9 if x["kind"] == "name_check"], (f9, q9))
+    if n == 3:
+        ok("r9_b_day3_email_asks_only", "P0003" not in c9 and any(x["pid"] == "P0003" and x["kind"] == "email" for x in q9)
+           and any(x["pid"] == "P0002" and x["kind"] == "roster" for x in q9), q9)
+    if n == 4:
+        ok("r9_b_day4_reentries", {"P0002", "P0003"} <= c9 and "re-entered: P0003 AS list" in f9 and "re-entered: P0002 handoff floors Cs ID row DOA" in f9, f9)
+# five days with the resembling patient in a handoff row every day: one record, one question, on the first day only
+st = S90
+for n in range(5):
+    ex = [ward("Hotel Rest", "703", "(%s) ok" % dm(n), consult=False), ward("Golf Will", "702", "(%s) ok" % dm(n), consult=False)]
+    if n:
+        ex.append(ward("Hassan Ali", "709", "(%s) febrile on Vanco" % dm(n), doa=dm(1), consult=False))
+    st, f9, q9, c9 = sim_day("c", n, st, R90 + ("709 Hassan Ali CH\n" if n else ""), [AK9, II9], [AK9, II9], Wd9(n, ex))
+    nq = [x for x in q9 if x["kind"] == "name_check"]
+    ok("r9_c_day%d" % n, len(named(st, "Hassan Ali")) == (1 if n else 0) and len(nq) == (1 if n == 1 else 0) and "P0004" not in c9, (f9, q9))
+# homonyms: a removed record never shadows today's patient of the same name (either order in the state)
+off9 = lambda r, d=-1: dict(r, active=False, archived=iso(d + 1), archived_reason="removed by a fellow in the service list (%s)" % iso(d))
+for first in (True, False):
+    pr = [("P0006", off9(rec("Golf Will", "900006", room="706"))), ("P0007", rec("Golf Will", "", room="707"))]
+    c9, f9, q9 = xrun("r9H1_homonym_%s" % first, E0, dict([("P0001", rec("Alpha Keeper", "900001"))] + (pr if first else pr[::-1])),
+                      "701 Alpha Keeper CH\n707 Golf Will CH\n")
+    ok("r9_H1_homonym_%s" % first, "P0007" in c9 and "P0006" not in c9 and not qpids(q9) and "kept:" not in f9, (f9, q9))
+c9, f9, q9 = xrun("r9H3_new_homonym", E0, {"P0001": rec("Alpha Keeper", "900001"), "P0006": off9(rec("Golf Will", "900006", room="706"), -20)},
+                  "701 Alpha Keeper CH\n712 Golf Will CH\n")
+h3 = [x for x in q9 if x["kind"] == "roster"]
+ok("r9_H3_new_homonym_question", len(h3) == 1 and h3[0]["old_room"] == "706" and h3[0]["mrn"] == "900006"
+   and "room 706, MRN 900006" in runmod.membership_item(h3[0]) and "a new patient with the same name?" in runmod.membership_item(h3[0]), q9)
+# structured identity, round 9
+P9s = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"), "P0002": rec("Ali Hassan", "900002", removed=-5, room="702")}
+R9s = "701 Alpha Keeper CH\n706 Golf Will CH\n"
+for tag, recs9, roster9, svc9, chk in [
+        ("H4_name_only_homonyms", dict(P9s(), P0007=rec("Golf Will", "", room="707")), R9s + "707 Golf Will CH\n", sv8([{"name": "Golf Will", "removed_at": at8}]),
+         lambda c, f, q: {"P0006", "P0007"} <= c and "removed:" not in f and set(qpids(q)) == {"P0006", "P0007"}),
+        ("A1_alias_vs_name", dict(P9s(), P0006=dict(rec("Golf Will", "900006", room="706"), aliases=["Golf Wills"]), P0008=rec("Golf Wills", "", room="708")),
+         R9s + "708 Golf Wills CH\n", sv8([{"name": "Golf Wills", "removed_at": at8}]), lambda c, f, q: "removed:" not in f and set(qpids(q)) == {"P0006", "P0008"}),
+        ("A2_alias_swapped", dict(P9s(), P0006=dict(rec("Golf Will", "900006", room="706"), aliases=["Will Golf"])), R9s,
+         sv8([{"name": "Will Golf", "removed_at": at8}]), lambda c, f, q: "P0006" not in c),
+        ("M1_shared_mrn", dict(P9s(), P0006=rec("Golf Will", "900010", room="706"), P0008=rec("Hotel Rest", "900010", room="708")), R9s + "708 Hotel Rest CH\n",
+         sv8([{"mrn": "900010", "removed_at": at8}]), lambda c, f, q: "removed:" not in f and set(qpids(q)) == {"P0006", "P0008"}),
+        ("M3_pid_and_mrn", dict(P9s(), P0006=rec("Golf Will", "900010", room="706"), P0008=rec("Hotel Rest", "900010", room="708")), R9s + "708 Hotel Rest CH\n",
+         sv8([{"pid": "P0008", "name": "Hotel Rest", "mrn": "900010", "removed_at": at8}]), lambda c, f, q: "P0008" not in c and "P0006" in c),
+        ("C1_stale_pid_no_mrn", {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Hotel Rest", "", room="706"), "P0009": rec("Golf Will", "", room="709")},
+         "701 Alpha Keeper CH\n706 Hotel Rest CH\n709 Golf Will CH\n", sv8([{"pid": "P0006", "name": "Golf Will", "removed_at": at8}]),
+         lambda c, f, q: {"P0006", "P0009"} <= c and "removed:" not in f and set(qpids(q)) == {"P0006", "P0009"}),
+        ("S1_same_file_back", P9s(), R9s, sv8([{"pid": "P0006", "name": "Golf Will", "removed_at": at8}], [{"pid": "P0006", "name": "Golf Will", "updated_at": T + "T07:00:00+00:00"}]),
+         lambda c, f, q: "P0006" in c),
+        ("S3_back_by_name_only", P9s(), R9s, sv8([{"pid": "P0006", "name": "Golf Will", "removed_at": at8}], [{"name": "golf  WILL", "updated_at": T + "T07:00:00+00:00"}]),
+         lambda c, f, q: "P0006" in c),
+        ("S4_back_other_mrn", P9s(), R9s, sv8([{"pid": "P0006", "name": "Golf Will", "removed_at": at8}], [{"name": "Golf Will", "mrn": "900099", "updated_at": T + "T07:00:00+00:00"}]),
+         lambda c, f, q: "P0006" not in c),
+        ("N1_ws_case", P9s(), R9s, sv8([{"name": "  gOLF\tWILL  ", "removed_at": at8}]), lambda c, f, q: "P0006" not in c),
+        ("N5_middle_initial", P9s(), R9s, sv8([{"name": "Golf J. Will", "removed_at": at8}]), lambda c, f, q: "P0006" in c and notes(q))]:
+    c9, f9, q9 = xrun("r9" + tag, E0, recs9, roster9, svc=svc9)
+    ok("r9_" + tag, chk(c9, f9, q9), (sorted(c9), f9, q9))
+PN9 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Rénée Khoury", "", room="706"),
+               "P0010": rec("محمد علي", "", room="710"), "P0011": rec("علي محمد", "", room="711")}
+RN9 = "701 Alpha Keeper CH\n706 Rénée Khoury CH\n710 محمد علي CH\n711 علي محمد CH\n"
+import unicodedata  # noqa: E402
+for tag, entry, chk in [("N2_accent", {"name": "Renée KHOURY", "removed_at": at8}, lambda c, f, q, st: "P0006" not in c),
+                        ("N2b_nfd", {"name": unicodedata.normalize("NFD", "RÉNÉE  khoury"), "removed_at": at8}, lambda c, f, q, st: "P0006" not in c),
+                        ("N2c_initial", {"name": "R. Khoury", "removed_at": at8}, lambda c, f, q, st: "P0006" in c and notes(q)),
+                        ("N3_arabic", {"name": "محمد علي", "removed_at": at8}, lambda c, f, q, st: "P0010" not in c and "P0011" in c),
+                        ("N4_arabic_pid", {"pid": "P0010", "name": "محمد علي", "removed_at": at8}, lambda c, f, q, st: "P0010" not in c),
+                        ("N6_arabic_unknown", {"name": "سامي", "removed_at": at8},
+                         lambda c, f, q, st: notes(q) and "no pid, MRN or name" not in notes(q)[0]["text"])]:
+    c9, f9, q9 = xrun("r9" + tag, E0, PN9(), RN9, svc=sv8([entry]))
+    st9 = J(os.path.join(X6, "r9" + tag, "o", "state_matched.json"))
+    ok("r9_" + tag, chk(c9, f9, q9, st9) and len(st9["patients"]) == 4, (sorted(c9), f9, q9, sorted(st9["patients"])))
+ok("r9_pinned_keys", _pt.LISTED_SINCE_KEYS == ("listed_since", "as_unread", "as_rows")
+   and _pt.without_listed_since({"c.json": b'{"as_rows":[1],"b":1}'}) == {"c.json": b'{"b":1}'})
+
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
 os.makedirs(B)
@@ -976,7 +1094,7 @@ for k in range(5):
     qn += sum(1 for q in qr_ if q["kind"] == "roster")
     ok("b_roster_loop_day%d" % k, "P0002" not in cr_ and "kept off" in fr_, fr_)
 ok("b_roster_loop_one_question", qn == 1 and runmod.membership_item({"kind": "roster", "name": "Delta Member", "room": "702",
-   "removed_on": iso(1)}).endswith("back on the list?"), qn)
+   "removed_on": iso(1)}).endswith("back on the list, or a new patient with the same name?"), qn)
 c3, s3, f3, _ = bmatch("b3", "state.json", 0, stats="stats_bad.json")
 ok("b_incomplete_first_run_no_state_key", "absent_runs" not in s3 and "possibly gone: P0002" in f3, s3.get("absent_runs"))
 
