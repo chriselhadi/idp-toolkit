@@ -266,7 +266,9 @@ def parse_abx(line):
     toks = head.split()
     if not toks:
         return None
-    route = next((t for t in toks[1:4] if t.upper() in ("IV", "PO", "IM", "SC", "INH") or t.lower() == "topical"), "")
+    # review round 4 (10.12.2026): the one route set (datamodel), so a changed and an unchanged line read the same routes
+    route = next((t for t in toks[1:4] if _dm.route_code(t)), "")
+    route = "topical" if _dm.route_code(route) == "TOP" else route
     freq = next((t for t in toks[1:5] if re.fullmatch(r"(q\d+h|OD|BID|TID|QID|x\d|once|weekly)", t, re.I)), "")
     ranges = re.findall(r"~?(\d{1,2}/\d{1,2})(?:\s*-\s*(\d{1,2}/\d{1,2})?|\b)", head)
     if not ranges:

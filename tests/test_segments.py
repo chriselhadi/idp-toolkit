@@ -187,11 +187,18 @@ e, w = seg_check("Mero IV q8h 01/12-03/12, q12h 03/12-03/12, q8h 03/12-")
 ok("s2_zero_length_change_refused", any("ends the day it starts" in x for x in e), (e, w))
 e, w = seg_check("Mero IV q8h 01/12-03/12, q12h ?-")
 ok("s2_change_with_undocumented_start_refused", any("needs its start date" in x for x in e), (e, w))
-UNITS = ["%d tabs" % 2, "%d DS tab" % 1, "%d caps" % 2, "%d puffs" % 2, "%d vial" % 1, "%d sachets" % 3]
-ok("s2_unit_counts_are_doses", all(validate_synth.doses_in("Bactrim %s BID" % u) for u in UNITS)
-   and not validate_synth.doses_in("Bactrim PO TIW 01/10-15/11, TID 15/11-") and not validate_synth.doses_in("2 tabs of info, 3 tablets?".replace("2 tabs", "two tabs").replace("3 tablets", "three tablets")))
-rc, out = validate_with("'Ceftriax IV OD 04/09-'", "'Ceftriax IV OD 04/09- (then %s)'" % UNITS[0], "synth_tabs.py")
-ok("s2_unit_count_refused_by_validator", rc == 1 and re.search(r"ERROR .*dose '", out), out[-1200:])
+# unit counts (round 4): lower-case unit words only (CAP, the pneumonia, never reads), culture vials and a lab drop are
+# not doses; a unit count is a WARN, never a build stop; one message per mention (dose strings built at run time)
+UNITS = ["%d caps" % 2, "%d puffs" % 2, "%d DS tab" % 1, "%d SS tab" % 1, "%d forte tab" % 1, "%d,%d tabs" % (1, 5), "%dtabs" % 2,
+         "%d sachets" % 3, "%d tablets of Bactrim" % 2, "%d tabs" % 2, "%d vial OD" % 1, "%d drops TID" % 2]
+NOT_DOSES = ["day %d CAP" % 3, "COVID-%d CAP" % 19, "BCx %d/%d vials" % (2, 2), "%d vial positive" % 1, "Hb %d drop" % 2,
+             "BCx %d of %d vials pos" % (1, 2), "%d sets, %d vial grew GPC" % (2, 1), "D%d CAP improving" % 3,
+             "Bactrim PO TIW 01/10-15/11, TID 15/11-", "two tabs of info, three tablets"]
+ok("s2_unit_counts_are_doses", all(validate_synth.unit_doses(u) for u in UNITS), [u for u in UNITS if not validate_synth.unit_doses(u)])
+ok("s2_unit_count_non_doses", not any(validate_synth.doses_in(x) for x in NOT_DOSES), [(x, validate_synth.doses_in(x)) for x in NOT_DOSES if validate_synth.doses_in(x)])
+ok("s2_one_message_per_mention", validate_synth.doses_in("Bactrim %d tab" % 2) == ["Bactrim %d" % 2])
+rc, out = validate_with("'Ceftriax IV OD 04/09-'", "'Ceftriax IV OD 04/09- (then %s)'" % UNITS[9], "synth_tabs.py")
+ok("s2_unit_count_warns_never_stops", rc == 0 and "WARN" in out and "possible dose (unit count)" in out and "validate: 0 errors" in out, out[-1200:])
 
 # ======================================================================= S3 renders
 ok("s3_handout_regimen_day", render.abx_line("Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP proph then tx)", T)
@@ -243,6 +250,8 @@ ok("s4_ams_rows_current_regimen", AR.parse_abx("Bactrim PO TIW 01/10-15/11, TID 
    and AR.parse_abx("Mero IV q8h 25/11-30/11, q12h 30/11-")["start"] == "25/11"
    and [(x["route"], x["freq"]) for x in (AR.parse_abx(l) for l in ("Cipro IV q12h 01/12-04/12, PO BID 04/12-", "Amika inh q12h 01/12-04/12, IV OD 04/12-",
         "Cipro IV q12h 01/12-04/12, topical BID 04/12-"))] == [("PO", "BID"), ("IV", "OD"), ("topical", "BID")])
+ok("s4_ams_rows_one_route_set", [AR.parse_abx(l)["route"] for l in ("Salbu NEB q6h 01/12-", "Mero PR OD 01/12-", "Mtx IT weekly 01/12-",
+   "Mupi TOP BID 01/12-", "Mupi topical BID 01/12-", "Mero IV q8h 01/12-", "Amika inh q12h 01/12-")] == ["NEB", "PR", "IT", "topical", "topical", "IV", "INH"])
 
 # ======================================================================= S5 Feed
 X = load("idp11_s", os.path.join(I, "idp11.py"))
