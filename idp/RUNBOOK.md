@@ -476,9 +476,10 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
   `Micro- organism`, `Micro organism grew`, `Microbiology team to call back` and a bare `Micro` stay as written.
 Doses and dashes stay forbidden (spec 1.3); checks_R text accepts the tilde.
 Differentials against a commit before this format (`tests/pinned_tree.without_wa_format_res`, `wa_without_card_format`)
-take out only what it adds, card by card: the rendered `On:` line at the place the renderer puts it (branch side only),
-and the `Support:` relabel and `Micro:` prefixes applied forward to both sides; hand-written lines, `Micro:` labels the
-synth wrote and the issue numbering are compared as they stand, and a `wa_handout.txt` the same on both sides is left alone.
+take out only what it adds, card by card: on the branch side only the rendered `On:` line at the place the renderer puts
+it (every other branch line compared as it stands); on the side before the format the `Support:` relabel and `Micro:`
+prefixes the renderer would apply; so a hand-written line or label the branch loses is still a difference. A
+`wa_handout.txt` the same on both sides is left alone.
 
 ## Phonetic name matching (Chris 08.12.2026): candidates, flag only
 

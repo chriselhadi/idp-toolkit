@@ -120,8 +120,9 @@ _LABEL = re.compile(r"^\s*(?:on\s*abx\b\s*:?|on\s*:|abx\s*:|antibiotics\s*:|supp
 def _card(body, rendered):
     """One card's WA lines (header and "!!" lines left out) with the format taken out: the rendered On: line dropped
     at the place the renderer puts it (after the last numbered issue; with none, after the second line or before a Plan:
-    line there) when it has the rendered form; an On: line of support words alone read as Support:; the Micro: rule
-    applied forward (what the renderer would add, it adds on both sides; a Micro: label already there stays)."""
+    line there) when it has the rendered form, on the rendered side (this tree), which is otherwise compared as it
+    stands; on the side before the format, an On: line of support words alone read as Support: and the Micro: rule
+    applied forward (what the renderer would do to it). So a label the branch loses is never put back."""
     def where(lines):   # tools/wa_handout.py card_body: the place the rendered On: line is inserted into lines
         n = [j for j, x in enumerate(lines) if _ISSUE.match(x)]
         if n:
@@ -136,7 +137,9 @@ def _card(body, rendered):
     nums = [j for j, b in enumerate(body) if _ISSUE.match(b)]
     numbered = bool(nums)
     out = []
-    for i, b in enumerate(body):
+    if rendered:
+        return body                                       # this tree: compared as it stands
+    for i, b in enumerate(body):                          # the commit before the format: what the renderer would do
         if _LABEL.match(b):
             out.append(_support_label(b))
             continue
@@ -155,8 +158,8 @@ def _card(body, rendered):
 def wa_without_card_format(text, rendered=True):
     """A WhatsApp Handout text with the card format of 08.12.2026 (PR 53) taken out, for a differential against a commit
     before it, card by card (_card): rendered=True for the side with the format (this tree), False for the commit before
-    it; only the rendered On: line at its own place is dropped (rendered side only), the Support: relabel and the Micro:
-    prefixes are applied forward to both sides. Every other line, hand-written On:, Abx:,
+    it; only the rendered On: line at its own place is dropped (rendered side, otherwise as it stands), and the Support:
+    relabel and the Micro: prefixes are applied forward to the side before the format only. Every other line, hand-written On:, Abx:,
     Support: and Micro: lines and the issue numbering included, is compared as it stands, so a hand-written line
     removed or changed is still caught."""
     t = text.decode("utf-8") if isinstance(text, bytes) else text

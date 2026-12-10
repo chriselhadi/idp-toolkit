@@ -32,7 +32,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
       hand-written line exact (or only relabelled On: -> Support:), one line added (On:)
   Z2  a change segment "[route ]freq dates" (PR 56) is read
   D1  against the code before the change (commit pinned in tests/pinned_tree.py), on the stage with one card given a
-      hand-written antibiotics line, a support-only On: line and a drug story line with a stop: run.py build gives the
+      hand-written antibiotics line, a support-only On: line, a hand-written Micro: culture line and a drug story line
+      with a stop: run.py build gives the
       same files except out/wa_handout.txt, whose changes are the rendered On: lines, the Support: label and Micro:
       prefixes only (pinned_tree.wa_without_card_format); no content word lost on any card; the Recap is byte identical
 """
@@ -349,16 +350,22 @@ ok("z2_change_segment_read", _d == (__import__("datetime").date(2026, 12, 1), __
 _m = type("M", (), {"group": lambda self, k: "01/12-04/12, q12h 06/12-"})()
 ok("z2_change_segment_open", _g["course_dates"](_m, __import__("datetime").date(2026, 12, 10))[1] is None)
 
-# pinned_tree.wa_without_card_format takes out only what the format adds: a hand-written On: line or Micro: label lost on
-# the branch side is still a difference
-_m = ("ID Handout 1\n\nER:\n101 A B CH\nLine one\n1. Pneu\nOn: Mero q8h 05/12-\nBCx neg\nMicro: pending\nPlan: x\n!! y\n\n"
-      "102 C D CH\nLine\nPlan: z")
-_b = ("ID Handout 1\n\nER:\n101 A B CH\nLine one\n1. Pneu\nOn: Mero q8h 04/12-\nOn: Mero q8h 05/12-\nMicro: BCx neg\nMicro: pending\n"
-      "Plan: x\n!! y\n\n102 C D CH\nLine\nOn: none\nPlan: z")
+# pinned_tree.wa_without_card_format takes out only what the format adds: a hand-written line or label lost or changed on
+# the branch side is still a difference (mutations m1 to m4)
+_m = ("ID Handout 1\n\nER:\n101 A B CH\nLine one\n1. Pneu\nOn: Mero (renal dose)\nOn: HFNC\nMicro: BCx 05/09 neg\n"
+      "Micro: awaiting lab call\nBCx neg\nPlan: x\n!! y\n\n102 C D CH\nLine\nPlan: z")
+_b = ("ID Handout 1\n\nER:\n101 A B CH\nLine one\n1. Pneu\nOn: Mero q8h 04/12-\nOn: Mero (renal dose)\nSupport: HFNC\n"
+      "Micro: BCx 05/09 neg\nMicro: awaiting lab call\nMicro: BCx neg\nPlan: x\n!! y\n\n102 C D CH\nLine\nOn: none\nPlan: z")
 _n = lambda t, r: pinned_tree.wa_without_card_format(t, r)
-ok("z3_differential_takes_out_only_the_format", _n(_m, False) == _n(_b, True)
-   and _n(_m, False) != _n(_b.replace("On: Mero q8h 05/12-\n", ""), True)
-   and _n(_m, False) != _n(_b.replace("Micro: pending", "pending"), True))
+ok("z3_differential_unchanged_card_equal", _n(_m, False) == _n(_b, True), (_n(_m, False), _n(_b, True)))
+for name, mut in (("m1_hand_written_on_line_dropped", _b.replace("On: Mero (renal dose)\n", "")),
+                  ("m2_hand_written_on_line_changed", _b.replace("On: Mero (renal dose)", "Mero (renal dose)")),
+                  ("m3_support_line_changed", _b.replace("Support: HFNC", "Support: HFNC 40L")),
+                  ("m3_support_relabel_missing", _b.replace("Support: HFNC", "On: HFNC")),
+                  ("m4_culture_micro_label_lost", _b.replace("Micro: BCx 05/09 neg", "BCx 05/09 neg")),
+                  ("m4_rendered_micro_prefix_lost", _b.replace("Micro: BCx neg", "BCx neg")),
+                  ("m4_other_micro_label_lost", _b.replace("Micro: awaiting lab call", "awaiting lab call"))):
+    ok("z3_mutation_caught_" + name, _n(_m, False) != _n(mut, True), name)
 
 # ======================================================================= D1 against the code before the change (pinned)
 ref = pinned_tree.BEFORE_WA_FORMAT
@@ -375,7 +382,7 @@ if MAIN:
     # hand-written lines: an antibiotics line with a drug part and a support part (passed through), a support-only On:
     # line (relabelled Support:), and a drug story line with a stop
     FIX_WA = ["Test patient, line one", "1. Pneumonia", "On: Mero (renal dose), NE since 05/09", "On: HFNC 40L",
-              "Mero stopped 05/09, restarted 06/09", "Plan: as per the test"]
+              "Micro: BCx 05/09 neg", "Mero stopped 05/09, restarted 06/09"]
     res = {}
     for who, tk in (("main1", MAIN), ("main2", MAIN), ("branch", I)):
         d = os.path.join(W, "build_%s" % who)
@@ -400,6 +407,7 @@ if MAIN:
        pinned_tree.wa_without_card_format("\n".join(bw)) == pinned_tree.wa_without_card_format("\n".join(mw), False)
        and all(l.startswith(("On: ", "Micro: ", "Support: ")) for l in new) and gone == ["On: HFNC 40L"], (gone, new))
     ok("d1_fixture_lines_present", "On: Mero (renal dose), NE since 05/09" in bw and "Support: HFNC 40L" in bw
+       and "Micro: BCx 05/09 neg" in bw
        and "Mero stopped 05/09, restarted 06/09" in bw, bw)
     mc, bc = "\n".join(mw).split("\n\n"), "\n".join(bw).split("\n\n")
     per = [(x.splitlines()[0], lost(x.splitlines(), y.splitlines())) for x, y in zip(mc, bc)]
