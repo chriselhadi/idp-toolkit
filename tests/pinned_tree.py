@@ -83,11 +83,36 @@ def without_culture_alerts(outputs):
     return res
 
 
+# what the WhatsApp Handout card format (PR 53) adds, and nothing else: the rendered "On:" line (courses only, as
+# tools/wa_handout.py writes them: "On: none" or "Drug[ route] freq dates" joined by "; ", finished ones in tildes), the
+# "Support:" label of a hand-written "On:" line made of support words alone, and a leading "Micro: "
+_COURSE = r"~?[A-Z][A-Za-z0-9/]*(?: [A-Za-z0-9?/]+){0,2}? (?:x1 )?(?:\d{1,2}/\d{1,2}|\?)[-0-9/, A-Za-z?]*?~?"
+_RENDERED_ON = re.compile(r"^On: (?:none|%s(?:; %s)*)$" % (_COURSE, _COURSE))
+_SUPPORT_TOK = re.compile(r"^(?:ne|levophed|norepinephrine|norepi|noradrenaline|noradr|vaso|vasopressin|epinephrine|epi|"
+                          r"adrenaline|dobutamine|dobut|dopamine|milrinone|pressors?|hfnc|nc|niv|bipap|cpap|vent|ventilator|"
+                          r"ventilated|intubated|o2|fio2|peep|nrb|ra)$", re.I)
+_SUPPORT_FILL = re.compile(r"^(?:\d+(?:[.,]\d+)?(?:/\d+)?|l|lpm|l/min|min|since|at|on|room|air|mask|face|venturi|"
+                           r"\d+(?:\.\d+)?l(?:/min)?|\d+%?)$", re.I)
+
+
+def _support_label(l):
+    m = re.match(r"^(\s*)(on)(\s*:)(.*)$", l, re.I)
+    if not m:
+        return l
+    words = re.findall(r"[A-Za-z0-9./]+", m.group(4))
+    if words and any(_SUPPORT_TOK.match(w) for w in words) and all(_SUPPORT_TOK.match(w) or _SUPPORT_FILL.match(w) for w in words):
+        return m.group(1) + "Support" + m.group(3) + m.group(4)
+    return l
+
+
 def wa_without_card_format(text):
-    """A WhatsApp Handout text with the card format of 08.12.2026 taken out, for a differential against a commit
-    before it: "On:" and "Support:" lines dropped and a leading "Micro: " removed (applied to both sides)."""
+    """A WhatsApp Handout text with the card format of 08.12.2026 (PR 53) taken out, for a differential against a commit
+    before it, applied to both sides: the rendered "On:" line dropped, the "On:" label of a hand-written line of support
+    words alone read as "Support:" (the one change PR 53 makes to a hand-written line), and a leading "Micro: "
+    removed. Every other line, hand-written On:, Abx:, Support: lines and the issue numbering included, is compared as
+    it stands, so a change to them is still caught."""
     t = text.decode("utf-8") if isinstance(text, bytes) else text
-    out = "\n".join(l[7:] if l.startswith("Micro: ") else l for l in t.split("\n") if not l.startswith(("On:", "Support:")))
+    out = "\n".join(l[7:] if l.startswith("Micro: ") else _support_label(l) for l in t.split("\n") if not _RENDERED_ON.match(l))
     return out.encode("utf-8") if isinstance(text, bytes) else out
 
 
