@@ -18,24 +18,20 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
   M1  'Micro:' only on whole culture words (not blood, urine, stool), never doubled (a line holding 'Micro:' anywhere is
       left as is), 'MICRO - BCx' gets the colon form; '1) x' and '1.x' are numbered lines, '2.5 L' is not; a hand
       written On: line does not count toward the 6 line limit
-  S1  (Chris 10.12.2026) the antibiotics line is On:, the pressor / oxygen line Support:: a Support: line is kept as
-      written (never a Micro: prefix); a hand-written On: line of support only becomes Support: (WA WARN), one of
-      antibiotics and support is split, one not recognised is kept as written (WA WARN), one of antibiotics only or
-      "none" is replaced (WA WARN when it names a drug that is not a synth course); a duplicate is dropped (WA WARN); Levo is an antibiotic only with a Levo course, Levophed is
-      support; a converted line counts toward the 6 line limit, a replaced one does not
-  O1  segments in any order: an open segment anywhere runs, closed ones by their latest end
-  F1  an end that cannot be read (29/02 in a year without it, a wrap beyond half a year) is plain with a WA WARN
-  R2  (round 2 review) an On abx: line is split like an On: line (support kept, an unknown word an antibiotic); an
-      antibiotic and another part leave one On: line and the other part on its own line; a bare "Micro" takes the
-      colon only before a culture or specimen word or a date; starts read with segdates.seg_start (a start 11 months
-      ago is past); the same course twice is shown once
-  R3  (round 3 review) an unknown part of an On abx:, Abx: or Antibiotics: line is kept on its own line; a split On:
-      line counts once; nothing numbered: the second line is the infection line (no Micro:) and one aggregated WA WARN;
-      a drug story line whose courses are all on On: is dropped (one aggregated WA WARN), one with more is kept;
-      "adrenal" is not support, "vaso" is; Support: parts merged by token set; "Micro- organism" kept; "MRSA neg" gets Micro:
+  A1  (round 4 review, additive only) a hand-written antibiotics line ("On:", "On abx" with or without a colon,
+      "Abx:", "Antibiotics:"): every part naming a drug or anything else stays exactly as written on its own line
+      (WA WARN); only a part identical to a synth course (words, dates, route, frequency) is dropped (WA WARN)
+  A2  support parts move to Support: (merged into the first Support: line, a part already there not repeated); a
+      Support: line is kept as written, never Micro:; "no" is clinical text; Levo / Levophed
+  A3  no drug story line is ever dropped
+  A4  line count: every synth line once; a hand-written line that leaves no line of its own does not count
+  A5  unnumbered cards: On: after the infection line, one aggregated WA WARN; "1- x" is numbered; Micro: on screens
+      and MRSA, not on "Micro- organism"; an unreadable or unparsed course gets a WA WARN
   M3  Micro: edge cases: "Microbiology:" and "Micro-BCx" take the colon form; "micro-organism" and a bare "Micro" do not
-  D1  against the code before the change (commit pinned in tests/pinned_tree.py): run.py build gives the same files
-      except out/wa_handout.txt, whose changes are On: lines and Micro: prefixes only; the Recap is byte identical
+  D1  against the code before the change (commit pinned in tests/pinned_tree.py), on the stage with one card given a
+      hand-written antibiotics line (a drug part and a support part) and a drug story line with a stop: run.py build
+      gives the same files except out/wa_handout.txt, whose changes are On:, Support:, Micro: and the unlabelled parts
+      of the hand-written line; no content word lost; the Recap is byte identical
 """
 import json, os, re, shutil, subprocess, sys
 
@@ -80,7 +76,7 @@ SYNTH = {
     "D4": {"issues": [{"dx": "SSTI (07/12) | x | -", "abx": ["Cefazolin IV q8h 07/12-"]}], "abx_other": []},
 }
 WA = {
-    "A1": ["70F, DM2, CKD 3", "1. UTI, E. coli ESBL", "on abx: Mero since 04/12, Ceftriax before", "BCx 04/12 neg, UCx 01/12 ESBL",
+    "A1": ["70F, DM2, CKD 3", "1. UTI, E. coli ESBL", "on abx: Mero IV q8h 04/12-", "BCx 04/12 neg, UCx 01/12 ESBL",
            "Afebrile since 05/12, seen by the cx team", "Plan: Mero 7 d"],
     "B2": ["60M, no immunosuppression", "1. Fever, no source yet", "micro: BCx 06/12 pending", "Plan: watch"],
     "C3": ["55M, AML on chemo", "1. CAP", "2. CLABSI, MRSA", "3. Candidemia", "Plan: TEE"],
@@ -113,8 +109,9 @@ ok("w1_on_line_finished_struck_running_plain", a1[3] == "On: Bactrim PO TIW 20/1
    "~Metro PR TID 01/12-04/12~; Amik OD 01/12-03/12, 05/12-; ~Vanco x1 02/12~; Fluco PO OD 03/12-06/12, 08/12-; Mero q8h 04/12-; "
    "Cipro PO BID 05/12-; Teico q12h 06/12-; Tige q12h ?-", a1)
 ok("w1_note_never_strikes_an_open_course", "~Cipro" not in a1[3] and "~Teico" not in a1[3] and "~Amik" not in a1[3], a1[3])
-ok("w1_on_replaces_hand_written_in_place", a1[:3] == ["401 Alpha Example One CH", "70F, DM2, CKD 3", "1. UTI, E. coli ESBL"]
-   and not any("since 04/12" in x for x in a1), a1)
+ok("w1_identical_hand_written_line_dropped_in_place", a1[:3] == ["401 Alpha Example One CH", "70F, DM2, CKD 3", "1. UTI, E. coli ESBL"]
+   and not any(x.lower().startswith("on abx") or x == "Mero IV q8h 04/12-" for x in a1)
+   and "WA WARN A1: hand-written antibiotics line: Mero IV q8h 04/12- identical to On:, dropped" in o, (a1, o))
 ok("w2_culture_line_gets_micro", "Micro: BCx 04/12 neg, UCx 01/12 ESBL" in a1 and "Afebrile since 05/12, seen by the cx team" in a1, a1)
 b2 = card(txt, "402").splitlines()
 ok("w2_no_course_and_micro_kept", b2 == ["402 Bravo Example Two CH", "60M, no immunosuppression", "1. Fever, no source yet", "On: none",
@@ -123,7 +120,7 @@ c3 = card(txt, "403").splitlines()
 ok("w2_many_issues_on_after_last", c3[2:6] == ["1. CAP", "2. CLABSI, MRSA", "3. Candidemia",
                                                "On: Piptazo q6h 01/12-; Dapto OD 03/12-; Caspo OD 05/12-"], c3)
 d4 = card(txt, "404").splitlines()
-ok("w2_no_numbered_issue_warns", d4[1:4] == ["45F, healthy", "On: Cefazolin q8h 07/12-", "Cellulitis left leg"]
+ok("w2_no_numbered_issue_warns", d4[1:4] == ["45F, healthy", "Cellulitis left leg", "On: Cefazolin q8h 07/12-"]
    and "Micro: wound swab 07/12 MSSA" in d4 and "Micro: Micro" not in "\n".join(d4)
    and "WA WARN no numbered issue line on 1 card(s) (D4)" in o and rc == 0 and "WA OK" in o, (d4, o))
 ok("w1_running_on_the_end_day_is_plain", "~" not in wa("04.12.2026")[2].split("On: ")[1].split("\n")[0].split(";")[1], wa("04.12.2026")[2])
@@ -169,7 +166,8 @@ o, on, c = b2_card([], "08.12.2026", LINES)
 ok("m1_micro_only_on_real_culture_words", c[1:] == ["60M, no immunosuppression", "1) Fever, no source yet", "2.Line infection", "On: none",
                                                     "no blood products, stool soft, urine output ok",
                                                     "Micro: MRSA nares neg, sputum cx 05/12 pending", "Micro: BCx 06/12 neg"], c)
-ok("m1_other_numbering_forms_and_on_line_not_counted", "WA WARN B2" not in o and "B2: 7 lines" not in o and "WA OK" in o, o)
+ok("m1_other_numbering_forms_and_on_line_not_counted", "WA WARN B2: hand-written antibiotics line: none identical to On:" in o
+   and "B2: 7 lines" not in o and "WA OK" in o, o)
 o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "Repeat CSF PCR, as in Micro: above", "CSF PCR HSV neg"])
 ok("m2_never_doubled", c[1:] == ["60M", "1. Fever", "On: none", "Repeat CSF PCR, as in Micro: above", "Micro: CSF PCR HSV neg"], c)
 o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "2.5 L positive balance", "Plan: watch"])
@@ -178,91 +176,87 @@ o, _on, _c = b2_card([], "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "
 ok("m2_seven_real_lines_still_an_error", "WA ERROR B2: 7 lines, max 6 under the header" in o, o)
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
 
-# Chris 10.12.2026: the antibiotics line is On:, the pressor / oxygen support line is Support:; a hand-written On: line
-# that is not antibiotics only is never deleted
+# Chris 10.12.2026: the antibiotics line is On:, the pressor / oxygen support line is Support:. Additive only (round 4
+# review, Chris's zero loss rule): no line is dropped; of a hand-written antibiotics line only support parts move (to
+# Support:) and only a part identical to a synth course is dropped; every other part stays exactly as written
 MERO = ["Mero IV q8h 04/12-"]
+KEPT = "WA WARN B2: hand-written antibiotics line: kept as written without the On: label"
+for line, keep in (("On: Mero advised to stop 12/12", "Mero advised to stop 12/12"), ("On: no vanco (allergy)", "no vanco (allergy)"),
+                   ("On: Mero (renal dose)", "Mero (renal dose)"), ("On: Cipro allergy", "Cipro allergy"), ("On: Pip held", "Pip held"),
+                   ("On: Fluconazole PO stopped", "Fluconazole PO stopped"), ("On: meropenem since 04/12", "meropenem since 04/12"),
+                   ("On: Mero, hydrocortisone", "Mero, hydrocortisone"), ("On abx: Mero; stress-dose steroids", "Mero; stress-dose steroids"),
+                   ("Abx: hydrocortisone for adrenal insufficiency", "hydrocortisone for adrenal insufficiency"),
+                   ("On: mero 04/12-, vanco 01/12-", "mero 04/12-, vanco 01/12-"), ("On: none", "none"),
+                   ("On: Mero (renal dose, q12h)", "Mero (renal dose, q12h)")):
+    o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", line, "Plan: watch"])
+    ok("a1_drug_part_kept_exactly: " + line, c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", keep, "Plan: watch"]
+       and KEPT in o, (c, o))
+for line in ("On: Mero IV q8h 04/12-", "On: Mero q8h 04/12-", "on abx: mero iv q8h 04/12-"):
+    o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", line, "Plan: watch"])
+    ok("a1_identical_course_dropped_with_warning: " + line, c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"]
+       and "identical to On:, dropped" in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: Mero IV q8h 01/12-", "Plan: watch"])
+ok("a1_other_dates_not_identical", "Mero IV q8h 01/12-" in c, c)
 o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: NE since 06/12, HFNC 40 L", "Plan: watch"])
-ok("s1_support_on_line_becomes_support", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE since 06/12, HFNC 40 L",
-                                                   "Plan: watch"]
-   and "WA WARN B2: hand-written On: line kept as Support: (On: is the antibiotics line): On: NE since 06/12, HFNC 40 L" in o
-   and "WA OK" in o, (c, o))
+ok("a2_support_moves_to_support", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE since 06/12, HFNC 40 L", "Plan: watch"]
+   and "support moved to Support:" in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On abx Mero (renal dose), levophed", "Plan: watch"])
+ok("a2_no_colon_on_abx_split", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: levophed", "Mero (renal dose)", "Plan: watch"],
+   (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: NE + vaso, Mero IV q8h 04/12-", "Plan: watch"])
+ok("a2_vaso_support_identical_course_dropped", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE, vaso", "Plan: watch"],
+   (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: vaso", "Support: NE 0.1", "On: NE, HFNC", "Plan: watch"])
+ok("a2_support_merged_into_the_first_support_line", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE 0.1, vaso, HFNC",
+                                                              "Plan: watch"] and "already on Support:" in o, (c, o))
 o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "Support: NE since 06/12, NC 2 L, BCx team aware", "Plan: watch"])
-ok("s1_support_line_kept_as_written_no_micro", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-",
+ok("a2_support_line_kept_as_written_no_micro", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-",
                                                          "Support: NE since 06/12, NC 2 L, BCx team aware", "Plan: watch"]
    and "WA WARN B2" not in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "on: Mero, NE since 06/12", "Plan: watch"])
-ok("s1_mixed_on_line_split", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE since 06/12", "Plan: watch"]
-   and "WA WARN B2: hand-written On: line split, its support part kept as Support:" in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "Support: NE, RA", "On: NE, RA", "Plan: watch"])
-ok("s1_duplicate_support_resolved", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE, RA", "Plan: watch"]
-   and "WA WARN B2: hand-written On: line: its support part is already on Support:, dropped: On: NE, RA" in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: hydrocortisone since 06/12", "Plan: watch"])
-ok("s1_unrecognised_on_line_kept_without_label", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "hydrocortisone since 06/12",
-                                                           "Plan: watch"]
-   and "WA WARN B2: hand-written On: line: not an antibiotic or support, kept on its own line: On: hydrocortisone since 06/12" in o
-   and "WA OK" in o, (c, o))
-# round 2 review (10.12.2026)
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On abx: Mero, NE since 06/12", "Plan: watch"])
-ok("r2_on_abx_line_keeps_its_support_part", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE since 06/12", "Plan: watch"]
-   and "WA WARN B2: hand-written On: line split, its support part kept as Support:" in o, (c, o))
-# round 3 review (10.12.2026)
-for line, keep in (("On abx: hydrocortisone", "hydrocortisone"), ("On abx: Mero, hydrocortisone", "hydrocortisone"),
-                   ("On abx: Mero; stress-dose steroids", "stress-dose steroids"), ("Abx: Mero, hydrocortisone", "hydrocortisone"),
-                   ("Antibiotics: Mero, NE", "Support: NE")):
-    o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", line, "Plan: watch"])
-    ok("r3_unknown_part_of_an_abx_label_kept: " + line, c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", keep, "Plan: watch"]
-       and "WA WARN B2: hand-written On: line" in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "2. AKI", "3. Delirium", "On: Mero, NE, hydrocortisone",
-                                         "Plan: watch"])
-ok("r3_split_on_line_counts_once", "WA ERROR" not in o and c[1:] == ["60M", "1. Septic shock", "2. AKI", "3. Delirium",
-                                                                     "On: Mero q8h 04/12-", "Support: NE", "hydrocortisone", "Plan: watch"], (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "On: Mero, NE, hydrocortisone"])
-ok("r3_split_on_line_still_counts", "WA ERROR B2: 7 lines, max 6 under the header" in o, o)
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: no NE", "Plan: watch"])
+ok("a2_no_is_clinical_text", "no NE" in c and not any(x.startswith("Support:") for x in c), c)
+ok("a2_levo", "Mero (renal dose)" not in b2_card(["Levo PO OD 04/12-"], "08.12.2026", ["60M", "1. CAP", "On: levo", "Plan: watch"])[2]
+   and "levo" in b2_card(["Levo PO OD 04/12-"], "08.12.2026", ["60M", "1. CAP", "On: levo", "Plan: watch"])[2]
+   and "Support: levo since 06/12" in b2_card(MERO, "08.12.2026", ["60M", "1. CAP", "On: levo since 06/12", "Plan: watch"])[2]
+   and "Support: Levophed since 06/12" in b2_card(["Levo PO OD 04/12-"], "08.12.2026", ["60M", "1. CAP", "On: Levophed since 06/12", "Plan: watch"])[2])
+# B2: never drop a drug story line, whatever it says
+STORY = ["Mero stopped 09/12", "Mero switched to Cefazolin", "Mero for 14 days", "Mero to 14/12", "Mero 01/12-", "Mero PO q8h",
+         "Vanco 01/12-05/12", "Vanco restarted", "Mero IV 04/12-"]
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock"] + STORY[:4])
+o2, on2, c2 = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock"] + STORY[4:])
+ok("a3_no_drug_story_line_dropped", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-"] + STORY[:4]
+   and c2[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-"] + STORY[4:], (c, c2))
+# counting: every synth line once; a hand-written antibiotics line that leaves no line of its own does not count, a split
+# one counts once
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "2. AKI", "3. Delirium", "On: Mero, NE, hydrocortisone", "Plan: watch"])
+ok("a4_split_line_counts_once", "WA ERROR" not in o and c[1:] == ["60M", "1. Septic shock", "2. AKI", "3. Delirium", "On: Mero q8h 04/12-",
+                                                                  "Support: NE", "Mero, hydrocortisone", "Plan: watch"], (c, o))
+ok("a4_split_line_still_counts", "WA ERROR B2: 7 lines, max 6 under the header"
+   in b2_card(MERO, "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "On: Mero, NE, hydrocortisone"])[0])
+ok("a4_support_only_line_counts", "WA ERROR B2: 7 lines" in b2_card(MERO, "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "On: NE"])[0])
+ok("a4_identical_line_does_not_count", "WA ERROR" not in b2_card(MERO, "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e",
+                                                                                      "On: Mero IV q8h 04/12-"])[0])
+# unnumbered cards, issue numbers, Micro:, grammar warnings
 o, on, c = b2_card(MERO, "08.12.2026", ["60M", "Septic shock, BCx 04/12 E. coli", "Mero IV 04/12-", "Repeat BCx 06/12 pending", "Plan: watch"])
-ok("r3_unnumbered_infection_line_no_micro_story_dropped", c[1:] == ["60M", "On: Mero q8h 04/12-", "Septic shock, BCx 04/12 E. coli",
-                                                                     "Micro: Repeat BCx 06/12 pending", "Plan: watch"]
-   and "WA WARN no numbered issue line on 2 card(s) (B2, D4)" in o and "WA WARN drug story line dropped on 1 card(s) (B2)" in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "Mero 04/12- then Vanco 05/12-", "Mero 04/12-, afebrile since 06/12",
-                                         "Plan: watch"])
-ok("r3_story_line_with_more_kept", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Mero 04/12- then Vanco 05/12-",
-                                             "Mero 04/12-, afebrile since 06/12", "Plan: watch"] and "drug story line dropped" not in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Adrenal crisis", "On: hydrocortisone for adrenal insufficiency", "Plan: watch"])
-ok("r3_adrenal_is_not_support", "hydrocortisone for adrenal insufficiency" in c and not any(x.startswith("Support:") for x in c), c)
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: NE + vaso, Mero", "Plan: watch"])
-ok("r3_vaso_is_support", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE, vaso", "Plan: watch"], (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "Support: NE 0.1", "On: NE, Mero", "On: HFNC, Mero", "Plan: watch"])
-ok("r3_support_merged_by_token_set", c[1:] == ["60M", "1. Septic shock", "Support: NE 0.1, HFNC", "On: Mero q8h 04/12-", "Plan: watch"]
-   and "already on Support:" in o and "merged into the Support: line" in o, (c, o))
-o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "Micro- organism count high", "MRSA neg 05/12", "Plan: watch"])
-ok("r3_micro_dash_space_and_mrsa", c[1:] == ["60M", "1. Fever", "On: none", "Micro- organism count high", "Micro: MRSA neg 05/12",
-                                             "Plan: watch"], c)
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: Mero, hydrocortisone", "Plan: watch"])
-ok("r2_mixed_antibiotic_and_other_one_on_line", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "hydrocortisone", "Plan: watch"]
-   and sum(1 for x in c if x.startswith("On:")) == 1 and "kept on its own line: On: Mero, hydrocortisone" in o, (c, o))
+ok("a5_unnumbered_on_after_the_infection_line", c[1:] == ["60M", "Septic shock, BCx 04/12 E. coli", "On: Mero q8h 04/12-", "Mero IV 04/12-",
+                                                          "Micro: Repeat BCx 06/12 pending", "Plan: watch"]
+   and "WA WARN no numbered issue line on 2 card(s) (B2, D4)" in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "Plan: watch"])
+ok("a5_unnumbered_two_lines_on_before_plan", c[1:] == ["60M", "On: Mero q8h 04/12-", "Plan: watch"], c)
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1- Septic shock", "2- AKI", "Plan: watch"])
+ok("a5_dash_issue_number", c[1:] == ["60M", "1- Septic shock", "2- AKI", "On: Mero q8h 04/12-", "Plan: watch"] and "WA WARN no numbered issue line on 1 card(s) (D4)" in o, (c, o))
+o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "CRE rectal screen neg", "Micro- organism count high", "MRSA neg 05/12", "Plan: watch"])
+ok("a5_micro_screens", c[1:] == ["60M", "1. Fever", "On: none", "Micro: CRE rectal screen neg", "Micro- organism count high",
+                                 "Micro: MRSA neg 05/12", "Plan: watch"], c)
+o, on, c = b2_card(["Mero IV q8h 29/02-", "Vanco IV twice 01/12-"], "08.12.2026")
+ok("a5_unreadable_or_unparsed_course_warned", "course start date not readable (check the dates): Mero IV q8h 29/02-" in o
+   and "course not in the abx grammar, shown as written (check it): Vanco IV twice 01/12-" in o, o)
 o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "Micro organism grew on plate", "Microbiology team to call back",
                                        "Micro 06/12 BCx neg", "Plan: watch"])
 ok("r2_bare_micro_only_before_a_culture_word", c[1:] == ["60M", "1. Fever", "On: none", "Micro organism grew on plate",
                                                          "Microbiology team to call back", "Micro: 06/12 BCx neg", "Plan: watch"], c)
 ok("r2_start_eleven_months_ago_struck", b2_card(["Mero IV q8h 01/02-10/02"], "05.01.2027")[1] == "On: ~Mero q8h 01/02-10/02~")
 ok("r2_duplicate_course_shown_once", b2_card(["Mero IV q8h 01/12-", "Mero IV q8h 01/12-"], "08.12.2026")[1] == "On: Mero q8h 01/12-")
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: meropenem since 04/12", "Plan: watch"])
-ok("s1_antibiotic_on_line_replaced_silently", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"]
-   and "WA WARN B2" not in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: none", "Plan: watch"])
-ok("s1_on_none_replaced", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"] and "WA WARN B2" not in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: mero 04/12-, vanco 01/12-", "Plan: watch"])
-ok("s1_drug_not_in_synth_replaced_and_warned", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"]
-   and "WA WARN B2: hand-written On: line names vanco, not a course of the synth; replaced by the rendered line" in o, (c, o))
-o, on, c = b2_card(["Levo PO OD 04/12-"], "08.12.2026", ["60M", "1. CAP", "On: levo", "Plan: watch"])
-ok("s1_levo_course_is_an_antibiotic", c[1:] == ["60M", "1. CAP", "On: Levo PO OD 04/12-", "Plan: watch"] and "WA WARN B2" not in o, (c, o))
-o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: levo since 06/12", "Plan: watch"])
-ok("s1_levo_without_a_course_is_support", "Support: levo since 06/12" in c, c)
-o, on, c = b2_card(["Levo PO OD 04/12-"], "08.12.2026", ["60M", "1. CAP", "On: Levophed since 06/12", "Plan: watch"])
-ok("s1_levophed_is_support_even_with_a_levo_course", "Support: Levophed since 06/12" in c, c)
-o, _on, _c = b2_card(MERO, "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "On: NE"])
-ok("s1_converted_support_line_counts", "WA ERROR B2: 7 lines, max 6 under the header" in o, o)
-o, _on, _c = b2_card(MERO, "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "On: Mero"])
-ok("s1_replaced_antibiotic_line_does_not_count", "WA ERROR" not in o and "WA OK" in o, o)
 
 # segments in any order; an end that cannot be read is never struck and never silent
 ok("o1_out_of_order_open_segment_runs", b2_card(["Mero IV q8h 08/12-, 01/12-04/12", "Vanco IV q12h 03/12-"], "10.12.2026")[1]
@@ -295,10 +289,16 @@ if MAIN:
             for f in fs:
                 res[os.path.relpath(os.path.join(root, f), d)] = open(os.path.join(root, f), "rb").read()
         return res
+    # a hand-written antibiotics line with a drug part and a support part, and a drug story line with a stop
+    FIX_WA = ["Test patient, line one", "1. Pneumonia", "On: Mero (renal dose), NE since 05/09", "Mero stopped 05/09, restarted 06/09",
+              "Plan: as per the test"]
     res = {}
     for who, tk in (("main1", MAIN), ("main2", MAIN), ("branch", I)):
         d = os.path.join(W, "build_%s" % who)
         shutil.copytree(STAGE, d)
+        for f in ("synth_delta.py", "synth.py"):   # both families of the round 4 review on one card (same for main and branch)
+            with open(os.path.join(d, f), "a") as fh:
+                fh.write("\nWA[%r] = %r\n" % ("P0001", FIX_WA))
         r = subprocess.run([PY, os.path.join(tk, "run.py"), "build", "--date", "2026-09-07", "--long-date", "07 September 2026",
                             "--work", d], capture_output=True, text=True)
         res[who] = (r.returncode, outputs(d), r.stdout + r.stderr)
@@ -312,9 +312,15 @@ if MAIN:
     bw = b[1]["out/wa_handout.txt"].decode().splitlines()
     gone = [l for l in mw if l not in bw]
     new = [l for l in bw if l not in mw]
-    strip = lambda L: [l[7:] if l.startswith("Micro: ") and l[7:] in mw else l for l in L if not l.startswith(("On:", "Support:"))]
-    ok("d1_wa_changes_are_on_and_micro_lines", strip(bw) == [l for l in mw if not l.startswith(("On:", "Support:"))]
-       and all(l.startswith("On:") for l in gone) and all(l.startswith(("On: ", "Micro: ", "Support: ")) for l in new), (gone, new))
+    hand = [l.split(":", 1)[1].strip() for l in gone if l.startswith("On:")]          # main's hand-written On: lines
+    strip = lambda L: [l[7:] if l.startswith("Micro: ") and l[7:] in mw else l for l in L
+                       if not l.startswith(("On:", "Support:")) and not (l and any(l in h for h in hand))]
+    ok("d1_wa_changes_are_on_support_micro_and_unlabelled_parts", strip(bw) == [l for l in mw if not l.startswith(("On:", "Support:"))]
+       and all(l.startswith("On:") for l in gone) and all(l.startswith(("On: ", "Micro: ", "Support: ")) or (l and any(l in h for h in hand)) for l in new), (gone, new))
+    ok("d1_fixture_families_present", "Mero stopped 05/09, restarted 06/09" in bw and "Mero (renal dose)" in bw
+       and "Support: NE since 05/09" in bw and "On: Mero (renal dose), NE since 05/09" in mw, bw)
+    words = lambda L: {w for l in L for w in re.findall(r"[a-z0-9/]+", l.lower())} - {"on"}
+    ok("d1_zero_content_words_lost", not (words(mw) - words(bw)), sorted(words(mw) - words(bw)))
     ok("d1_wa_warn_in_the_build_note", "wa_handout: WA WARN " in b[2] and "STAGE OK: build" in b[2], b[2][-800:])
     ok("d1_recap_unchanged", m1[1]["out/recap_email.txt"] == b[1]["out/recap_email.txt"]
        and m1[1]["out/recap_email.html"] == b[1]["out/recap_email.html"])

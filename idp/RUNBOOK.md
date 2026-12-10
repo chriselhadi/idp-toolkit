@@ -444,43 +444,40 @@ consolidation".
 ## WhatsApp Handout card format (Chris 08.12.2026; labels On: and Support: Chris 10.12.2026)
 
 `tools/wa_handout.py` puts the synth's WA lines (spec 6.8) into this card shape; the Recap (which the AMS app reads) is
-unchanged:
-- the active issues are numbered, `1. ...`, `2. ...` (`1.x` and `1) x` count too; `2.5 L` does not), as the synth
-  writes them. With no numbered line the second WA line is taken as the infection line (no `Micro:` on it) and one
-  `WA WARN no numbered issue line on N card(s) (...)` names every such card (never an error; build copies WA WARN
-  lines into its run note);
+unchanged. Additive only (Chris's zero loss rule): no synth line is ever dropped, and antibiotics may appear twice, on
+`On:` and in a drug story line the synth wrote.
+- the active issues are numbered, `1. ...`, `2. ...` (`1.x`, `1) x` and `1- x` count too; `2.5 L` and `2-3 d` do not),
+  as the synth writes them. With no numbered line the second WA line is taken as the infection line (no `Micro:` on
+  it, `On:` right after it, before a `Plan:` line) and one `WA WARN no numbered issue line on N card(s) (...)` names
+  every such card (never an error; build copies WA WARN lines into its run note);
 - `On: ` is the antibiotics line: every antimicrobial course of the synth (the issues' abx lines and abx_other), in
   start order (the earliest segment start; an unknown start last), `<Drug>[ route unless IV] <freq> <date segments>`,
   `; `-joined, no note, no dose, the same course twice shown once. A course is struck through with WhatsApp tildes,
-  `~Ceftriax OD 01/12-04/12~`, when every segment is closed (in any order: an open one anywhere means running) and
-  the latest end is before today. Starts are read with `segdates.seg_start`, ends against their own segment start with
-  `segdates.seg_end`; an end that cannot be read (`29/02` in a year without it, a wrap beyond 183 days) is never
-  struck and gets a `WA WARN`. `On: none` when there is none. It goes where the first hand-written antibiotic line
-  stood, else right after the last numbered issue (no numbered line: after the first WA line). `~` is only the
-  strikethrough marker: an AS-only approximate date is shown without its `~`, and a `~` in a WA line the synth writes
-  is still a `WA ERROR`;
-- `Support: ` is the pressor / oxygen support line (spec 6.8 item 5), kept as written. A hand-written line labelled
-  `On:`, `On abx:`, `Abx:` or `Antibiotics:` (any case) is split on `,`, `;`, `+` and `and` and read part by part;
-  nothing but antibiotics is ever deleted:
-  - antibiotic parts (the patient's course names, a prefix of 4 letters or more, the antimicrobial stems of
-    `coverage_gate.DRUGS` without `levo`, `abx`, `none`, `nil`, `off`): replaced by the rendered line; a `WA WARN` when
-    one names a drug that is not a course of the synth;
-  - support parts (pressors, `vaso`, NC, HFNC, NRB, BiPAP, CPAP, NIV, vent, intubated, O2, FiO2, PEEP, RA ...; not
-    `adrenal`; `Levo` is an antibiotic only when the patient has a Levo course, `Levophed` is always support): a part
-    whose words are all on a `Support:` line already is dropped, else it is merged into the first `Support:` line,
-    else it starts one; each with a `WA WARN`;
-  - any other part (`hydrocortisone`, `stress-dose steroids`, whatever the label): kept on a line of its own without
-    the label, with a `WA WARN`;
-  - line count toward the 6 line limit: every synth line once; a hand-written On: line that leaves nothing on the card
-    does not count, one that leaves a `Support:` part and another part counts once;
-- a drug story line whose every word is a course name of the patient on `On:`, a route, a frequency or a connector
-  (`Mero IV 04/12- then Pip 06/12-`) is dropped, with one `WA WARN drug story line dropped on N card(s) (...)`; a line
-  with any other word (`Mero 04/12-, afebrile since 06/12`, a drug not on `On:`) is kept as written;
+  `~Ceftriax OD 01/12-04/12~`, when every segment is closed (in any order) and the latest end is before today. Starts
+  are read with `segdates.seg_start`, ends with `segdates.seg_end`; a start or end that cannot be read (`29/02` in a
+  year without it, a wrap beyond 183 days) or a course outside the abx grammar gets a `WA WARN` and is never struck.
+  `On: none` when there is none. It goes where the first hand-written antibiotics line stood, else right after the
+  last numbered issue. `~` is only the strikethrough marker (a `~` in a WA line the synth writes is a `WA ERROR`);
+- `Support: ` is the pressor / oxygen support line (spec 6.8 item 5), kept as written. A hand-written antibiotics line
+  (`On:`, `On abx` with or without a colon, `Abx:`, `Antibiotics:`, any case) is split on `,`, `;`, `+` and `and`
+  outside parentheses; nothing is lost:
+  - a part naming a pressor or oxygen support and no drug (pressors, `vaso`, `levophed`, NC, HFNC, NRB, BiPAP, CPAP,
+    NIV, vent, intubated, O2, FiO2, PEEP, RA ...; not `adrenal`; a bare `levo` only without a Levo course; a part with
+    `no` or `not` is clinical text) moves to the first `Support:` line, or starts one where the line stood; a part
+    whose words are all on `Support:` already is not repeated;
+  - a part textually identical to a synth course (same words, dates, route and frequency, as the synth line or as
+    shown on `On:`) is dropped as the duplicate;
+  - every other part (`Mero (renal dose)`, `no vanco (allergy)`, `Pip held`, `hydrocortisone`) stays exactly as
+    written on a line of its own without the label;
+  - each with a `WA WARN`;
+- line count toward the 6 line limit: every synth line once; a hand-written antibiotics line that leaves no line of
+  its own does not count, one that leaves a `Support:` line and a kept line counts once. A card therefore shows at
+  most 7 lines under its header (6 plus `On:`), 8 when a hand-written line splits into `Support:` and a kept line;
 - a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA, MRSA screen, MRSA
-  nares; not the bare words blood, urine or stool, and not "cx team") and is not the first, an issue, On, Support or
-  Plan line gets `Micro: ` in front; a line that already holds `Micro:` anywhere (any case) is left as is (never
-  doubled), and `Micro BCx ...`, `MICRO - BCx ...`, `Micro-BCx ...` or `Microbiology: BCx ...` becomes
-  `Micro: BCx ...`; without a colon only before a culture or specimen word or a date, so `micro-organism`,
+  nares, a rectal, nasal or MDRO screen or swab; not the bare words blood, urine or stool, and not "cx team") and is
+  not the first, an issue, On, Support or Plan line gets `Micro: ` in front; a line that already holds `Micro:`
+  anywhere (any case) is left as is, and `Micro BCx ...`, `MICRO - BCx ...`, `Micro-BCx ...` or `Microbiology: BCx ...`
+  becomes `Micro: BCx ...`; without a colon only before a culture or specimen word or a date, so `micro-organism`,
   `Micro- organism`, `Micro organism grew`, `Microbiology team to call back` and a bare `Micro` stay as written.
 Doses and dashes stay forbidden (spec 1.3); checks_R text accepts the tilde.
 
