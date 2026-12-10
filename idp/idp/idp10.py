@@ -21,6 +21,8 @@
 Every command prints one final line ending in OK or FAILED.
 """
 import sys, os, re, json, copy, argparse, pprint, datetime as dt
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import datamodel as _dm  # noqa: E402  stage 2 (10.12.2026): abx lines with a regimen change
 
 REG_HEADER = ["Key", "Status", "FELLOW", "Plan", "Plan Date", "Pt name", "MRN", "Age", "Room", "weight",
               "Creatinine", "CrCl", "Date of Admission", "Date of ID Consultation", "Chief complaint", "PMH",
@@ -468,6 +470,11 @@ ABX_SPLIT = re.compile(r"^(?P<drug>\S+)(?P<rest>.*?)(?P<segs>(?:,? ?(?:x1 )?~?\d
 
 
 def abx_row(line):
+    """(drug text, first start, last end or 'Ongoing at discharge', note). Stage 2 (Chris 10.12.2026): the change
+    segments' route and frequency prefixes are taken off first (datamodel.dates_only_line), so a line with a regimen
+    change still gives its first start; a line without one is read exactly as before. The drug text is the head
+    (drug, route, first frequency); the Feed Segments column carries every segment's regimen."""
+    line = _dm.dates_only_line(line)
     m = ABX_SPLIT.match(line)
     if not m:
         return line, "", "", ""

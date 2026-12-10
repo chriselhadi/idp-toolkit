@@ -22,10 +22,18 @@ def _strings(x):
             yield from _strings(v)
 
 from freq import VALIDATOR_FREQ as FREQ, validator_warning  # noqa: E402  (07.12.2026: old tokens plus TIW and BIW; freq.py)
+from datamodel import parse_abx, segment_prefixes, dates_only  # noqa: E402  (stage 2, 10.12.2026: segments with a regimen change)
 ROUTE = r"(IV|PO|IM|inh|IT|SC|PR|topical)"
 DATE = r"~?\d{2}/\d{2}"
 SEG = r"(%s-(%s)?|x1 %s|\?-)" % (DATE, DATE, DATE)
-ABX_RE = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( (?P<route>%s))? (?P<freq>%s) (?P<segs>%s(, %s)*)( \((?P<note>[^()]*)\))?$" % (ROUTE, FREQ, SEG, SEG))
+# Stage 2 of the dose and frequency design (Chris 10.12.2026): a segment after the first may record a regimen change,
+# '[route ]<freq> <dates>' ('Bactrim PO TIW 01/10-15/11, TID 15/11-', 'Cipro IV q12h 01/12-04/12, PO BID 04/12-'). A
+# change restates the frequency (a route-only prefix is refused, CHANGE_NO_FREQ names it); a bare segment inherits the
+# regimen. No dose slot: a dose in a segment fails the grammar, and the dose gate below stays (doses wait for stage 3).
+CSEG = r"(?:%s )?%s %s" % (ROUTE, FREQ, SEG)
+ABX_RE = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( (?P<route>%s))? (?P<freq>%s) (?P<segs>%s(, (%s|%s))*)( \((?P<note>[^()]*)\))?$"
+                    % (ROUTE, FREQ, SEG, SEG, CSEG))
+CHANGE_NO_FREQ = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( %s)? %s %s(, (%s )?(%s )?%s)*( \([^()]*\))?$" % (ROUTE, FREQ, SEG, ROUTE, FREQ, SEG))
 DX_RE = re.compile(r"^(?P<dx>.+?) \((?P<date>\d{2}/\d{2}|prior|chronic|undated)\) \| (?P<facts>.+?) \| (?P<status>.+)$")
 MICRO_RE = re.compile(r"^(\d{2}/\d{2}|prior)\b.+")
 PEND_RE = re.compile(r"^(?P<item>.+?) \((?P<date>\d{2}/\d{2})(, d\d+)?\)( -> (?P<gate>.+))?$")
@@ -33,6 +41,36 @@ UPD_RE = re.compile(r"^(o/n: .+|\d{2}/\d{2}: .+|no change since \d{2}/\d{2} hand
 FORBID = re.compile(r"\b(consider(ed|ing)?|recommend(s|ed|ation)?|suggest(s|ed)?|advis(e|ed|es)|should|may need|would benefit)\b", re.I)
 OWNER = re.compile(r"(\b[A-Z][A-Za-z]{1,7}\b[^.;|]{0,20}\b(plan|rec|asks?|wants?|requests?|to)\b|\bper [A-Z]|\b[A-Z]{2,5} (recommend|suggest|advis)|\bplan\b)")
 DASH = "—"
+
+
+def segment_checks(ab, segs, today, w, errors, warns):
+    """Stage 2 (Chris 10.12.2026): the order of an abx line's segments. A change segment (one with a prefix) that
+    overlaps the segment before it, starts before it, follows a segment still running, or restates the same route and
+    frequency the day the one before ends, is an ERROR (a new form, so no carried line has it). The same faults between bare segments, and a bare segment that starts the day the one
+    before ends ('same regimen continues: no new segment'), are a WARN only: carried lines may hold them today."""
+    sp = segment_prefixes(segs) or []
+    for r, f, _ in sp:
+        fw = validator_warning(f) if f else None
+        if fw: warns.append("%s: %s: %s" % (w, fw, ab))
+    rec = parse_abx(ab, dt.date.fromisoformat(today))
+    sg = rec["segments"]
+    if len(sg) != len(sp):
+        return
+    for a, b in zip(sg, sg[1:]):
+        fault = None
+        if a["open"]:
+            fault = "a segment follows one still running (close it on the change date)"
+        elif a["start"] and b["start"] and b["start"] < a["start"]:
+            fault = "segments out of order (a start before the previous start)"
+        elif a["end"] and b["start"] and b["start"] < a["end"]:
+            fault = "segments overlap"
+        elif (not a["single"] and not b["single"] and a["end"] and b["start"] == a["end"]
+              and (not b["change"] or (b["route"], b["freq"]) == (a["route"], a["freq"]))):
+            fault = "same regimen continues: no new segment"   # bare, or a prefix that restates the same route and frequency
+        if fault and b["change"]:
+            errors.append("%s: %s: %s" % (w, fault, ab))
+        elif fault:
+            warns.append("%s: %s: %s" % (w, fault, ab))
 
 
 def load_synth(path):
@@ -194,7 +232,9 @@ def validate(mod, census, today):
         for blk, ab in all_abx:
             m = ABX_RE.match(ab)
             if not m:
-                errors.append("%s: abx grammar '<Drug> [route] <freq> <seg>[, <seg>] [(note)]': %s" % (w, ab)); continue
+                if CHANGE_NO_FREQ.match(ab):
+                    errors.append("%s: a regimen change restates the frequency ('<route> <freq> <dates>', e.g. 'PO BID 04/12-'): %s" % (w, ab)); continue
+                errors.append("%s: abx grammar '<Drug> [route] <freq> <seg>[, [route] <freq> <seg>] [(note)]': %s" % (w, ab)); continue
             d = m.group("drug")
             if d in drugs_seen:
                 errors.append("%s: %s appears twice (%s and %s); every antimicrobial appears exactly once" % (w, d, drugs_seen[d], blk))
@@ -203,7 +243,8 @@ def validate(mod, census, today):
             if "?" in m.group("segs") or m.group("freq") == "?": warns.append("%s: undocumented freq/start: %s" % (w, ab))
             fw = validator_warning(m.group("freq"))   # stage 1: accepted, but not the canonical spelling
             if fw: warns.append("%s: %s: %s" % (w, fw, ab))
-            for seg in m.group("segs").split(", "):
+            segment_checks(ab, m.group("segs"), today, w, errors, warns)
+            for seg in dates_only(m.group("segs")).split(", "):
                 mm = re.match(r"^~?(\d{2}/\d{2})-~?(\d{2}/\d{2})$", seg)
                 if mm:
                     a, b = iso_from_ddmm(mm.group(1), int(today[:4])), iso_from_ddmm(mm.group(2), int(today[:4]))

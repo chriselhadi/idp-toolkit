@@ -375,6 +375,8 @@ python3 "$T/tests/test_peds.py" "$I" "$W/peds" "$W/stages/stage" "$D1" "$D2" || 
 # ---------------- Fellow-edited service list text as a source (06.12.2026): extract, prep, build warning, vs main ----------------
 python3 "$T/tests/test_fellow.py" "$I" "$W/fellow" "$W/stages/stage" || fail fellow "tests/test_fellow.py failed"
 python3 "$T/tests/test_freq.py" "$I" "$W/freq" "$W/stages/stage" || fail freq "tests/test_freq.py failed"
+# ---------------- Segments with their own frequency, no doses (stage 2 of the dose and frequency design, 10.12.2026) ----------------
+python3 "$T/tests/test_segments.py" "$I" "$W/segments" "$W/stages/stage" "$D2" || fail segments "tests/test_segments.py failed"
 
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"

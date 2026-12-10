@@ -122,7 +122,7 @@ ok("assemble_then_evolve", rc == 0 and "EVOLVE OK: 1 changes explained, 0 unexpl
 
 # 6. feed: the Evolution tab (today's rows appended, no duplicate on a rerun) and the Gemini Review header only when absent
 X = mod("idp11_t", os.path.join(I, "idp11.py"))
-ok("feed_schema_6", X.SCHEMA_VERSION == "6" and X.EVOLUTION == ["pid", "Date", "Field", "Kind", "Old", "New", "Source", "Updated"]
+ok("feed_schema_7", X.SCHEMA_VERSION == "7" and X.EVOLUTION == ["pid", "Date", "Field", "Kind", "Old", "New", "Source", "Updated"]
    and X.REVIEW == ["Date", "pid", "Patient", "Field", "View", "Statement", "Evidence", "Claude reply", "Claude reason", "Resolved", "Escalated"]
    and any(r[0] == "Evolution" for r in X.schema_rows("feed")) and any(r[0] == "Gemini Review" for r in X.schema_rows("feed")))
 fd = os.path.join(W, "feedrun"); now = os.path.join(fd, "now"); os.makedirs(now)

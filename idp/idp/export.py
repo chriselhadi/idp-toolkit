@@ -52,10 +52,12 @@ TABLES = {
                      "n_running_abx", "n_micro", "n_pendings", "fever", "pressors", "resp", "one_liner",
                      "first_seen", "days_on_service", "ams_sheet", "ams_first_row", "ams_last_row",
                      "ams_finalised"],
+    # stage 2 of the dose and frequency design (Chris 10.12.2026), additive: the regimen per segment and the current
+    # phase per course (datamodel.parse_abx); freq of a course is the current regimen's frequency
     "abx_courses": ["date", "pid", "drug", "route", "freq", "issue", "running", "start", "start_approx", "stop",
-                    "days", "n_segments", "note", "line"],
+                    "days", "n_segments", "note", "line", "phase_start", "phase_days", "phase_freq", "n_phases"],
     "abx_segments": ["date", "pid", "drug", "seg", "start", "start_approx", "end", "end_approx", "open", "single",
-                     "days"],
+                     "days", "route", "freq", "change", "restart"],
     "micro": ["date", "pid", "collected", "prior", "specimen", "status", "result", "to_verify", "text"],
     "issues": ["date", "pid", "rank", "dx", "onset", "onset_text", "facts", "status", "n_abx"],
     "pendings": ["date", "pid", "item", "since", "age_days", "gate", "text"],
@@ -251,7 +253,8 @@ def build(run_dir, date):
                                       "positive": int(c["positive"])})
         for c in p["courses"]:
             T["abx_courses"].append({"date": date, "pid": pid, **{k: c[k] for k in ("drug", "route", "freq", "issue",
-                                     "running", "start", "start_approx", "stop", "days", "note", "line")},
+                                     "running", "start", "start_approx", "stop", "days", "note", "line", "phase_start",
+                                     "phase_days", "phase_freq", "n_phases")},
                                      "n_segments": len(c["segments"])})
             for i, s in enumerate(c["segments"], 1):
                 T["abx_segments"].append({"date": date, "pid": pid, "drug": c["drug"], "seg": i, **s})

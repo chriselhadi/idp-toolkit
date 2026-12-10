@@ -26,6 +26,7 @@ Runs in a fresh cloud container each morning: `bash bootstrap.sh <repo_url> /tmp
 | `build.py` | Orchestrator: validate -> report -> render -> delta -> state -> coverage -> recap (no HTML handout since 28.11.2026) |
 | `cards.py` / `recon.py` | The clinical "!!" lines of both round cards (conflicts, not applied) and the culture alerts: since 07.12.2026 no culture line on a card; every alert, both kinds, no cap, in `out/culture_alerts.txt` (filed to Drive by post), culture items (as the router classifies them) in the run log only, never in the ID Reconciliation |
 | `freq.py` | Antimicrobial frequencies (07.12.2026): canonical token for the synthesis and validator (TIW, BIW, q48h, OD ...), the reader token `FREQ_RE` and `canon_token` (datamodel, the AMS app's port) and `freq_class` (q12h = BID); `freq_free`/`all_freqs` (free text) are a library for stage 3, not used by any pipeline path yet |
+| `datamodel.py` (stage 2, 10.12.2026) | `parse_abx` reads segments with their own route and frequency (a regimen change): per segment regimen, course and regimen day counts (phase); `split_segment`, `dates_only`, `dates_only_line` for the renderers, the validator, the Feed `Segments` column (schema 7) and `idp10.abx_row`; no doses |
 
 ## Dry run
 

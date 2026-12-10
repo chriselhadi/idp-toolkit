@@ -8,6 +8,7 @@ import sys, os, re, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm, ddmm, handout_vitals
 from validate_synth import load_synth, ABX_RE, PEND_RE
+from datamodel import parse_abx, dates_only  # stage 2 (Chris 10.12.2026): segments with a regimen change
 import idp9  # OVERLAY_9
 
 
@@ -30,16 +31,27 @@ def seg_days(segs, today):
     return total
 
 
+def regimen_days(ab, segs, today):
+    """' (<freq> D<n>)' for a line whose frequency class changed (datamodel n_phases > 1), else '' (stage 2, Chris
+    10.12.2026: the day count is the course D plus the regimen D when the regimen changed, e.g. 'D67 (TID D22)').
+    The regimen D is the course D's own arithmetic (seg_days) over the current phase's segments."""
+    rec = parse_abx(ab, dt.date.fromisoformat(today))
+    if rec["n_phases"] < 2:
+        return ""
+    pd = seg_days(", ".join(dates_only(segs).split(", ")[rec["phase_seg"] - 1:]), today)
+    return "" if pd is None else " (%s D%d)" % (rec["phase_freq"], pd)
+
+
 def abx_line(ab, today):
     m = ABX_RE.match(ab)
     if not m:
         return ab
-    d = seg_days(m.group("segs"), today)
+    d = seg_days(dates_only(m.group("segs")), today)   # dates_only: unchanged text for a line with no regimen change
     core = ab if not m.group("note") else ab[:ab.rfind(" (")]
     note = " (%s)" % m.group("note") if m.group("note") else ""
     if d is None:
         return core + note
-    return "%s D%d%s" % (core, d, note)
+    return "%s D%d%s%s" % (core, d, regimen_days(ab, m.group("segs"), today), note)
 
 
 def pend_line(pe, today):
