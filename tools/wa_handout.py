@@ -8,41 +8,43 @@ missing_cultures file (6th argument, else out/missing_cultures.txt next to the o
 
 Card format (Chris 08.12.2026), applied by the toolkit to the synth's WA lines, WhatsApp Handout only (the Recap is
 unchanged):
-  - the active issues are numbered "1. ", "1.x" or "1) " (the synth writes them; a card without a numbered line gets
-    a WA WARN, never an error);
+  - the active issues are numbered "1. ", "1.x" or "1) " (the synth writes them). With no numbered line the second
+    WA line is taken as the infection line (no Micro: on it), and ONE WA WARN names every such card (never an error);
   - "On: " is the antibiotics line: every antimicrobial course of the synth (issues' abx and abx_other) in start order
     (the earliest segment start; an unknown start last), "<Drug>[ route if not IV] <freq> <date segments>",
-    "; "-joined. A course is struck through, "~<course>~" (its end date is part of the dates shown), when every
-    segment is closed (in any order: an open segment anywhere means running) and the latest end is before today. An
-    end date is read against its own segment start (the next year when it falls before the start: 28/12-02/01, at
-    most 183 days on), so an end any distance ahead is running; an end that cannot be read (29/02 in a year without
-    it, a wrap beyond 183 days) is never struck and gets a WA WARN. Every other course, an open or restarted one
-    included, stays plain whatever its note says; no note, no dose; "On: none" when there is no course. It goes where
-    the first hand-written antibiotic "On:" or "On abx:" line stood, else right after the last numbered issue line (no
-    numbered line: after the first WA line). "~" is only ever the strikethrough marker: an AS-only approximate date
-    is shown without its "~";
-  - "Support: " is the pressor / oxygen support line (Chris 10.12.2026), kept as written. A hand-written line
-    starting "On:" (any case) is classified by its content (on_kind), never deleted unless it holds antibiotics
-    only. "On abx:" and "On:" lines alike are split on , ; + and "and": antibiotic parts (the patient's course names,
-    antimicrobial names, "abx", "none") are replaced by the rendered line, which does not count toward the 6 line
-    limit (a WA WARN when it names a drug that is not a course of the synth); support parts (pressors as
-    render_wa.PRESS_RE, NC, HFNC, vent, O2 ...; Levo is an antibiotic only when the patient has a Levo course) are kept
-    as "Support: ..." (as written when the line holds nothing else); any other part ("hydrocortisone") is kept on a
-    line of its own without the label (in "On abx:" it counts as an antibiotic). Each kept part gets a WA WARN, and a
-    converted line that repeats a Support: line is dropped with a WA WARN. The same course twice in the synth is
-    shown once;
-  - a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA screen, MRSA nares;
-    not bare blood, urine or stool, and not "cx team") and is not the first, an issue, On, Support or Plan line gets
-    "Micro: " in front; a line that already holds "Micro:" anywhere (any case) is left as is, and "Micro BCx ...",
-    "MICRO - BCx ...", "Micro-BCx ..." or "Microbiology: BCx ..." becomes "Micro: BCx ..." ("micro-organism" and a
-    bare "Micro" stay as written)."""
+    "; "-joined, the same course twice shown once. A course is struck through, "~<course>~" (its end date is part of
+    the dates shown), when every segment is closed (in any order: an open segment anywhere means running) and the
+    latest end is before today. Starts are read with segdates.seg_start, ends against their own segment start with
+    segdates.seg_end; an end that cannot be read (29/02 in a year without it, a wrap beyond 183 days) is never struck
+    and gets a WA WARN. Every other course, an open or restarted one included, stays plain whatever its note says; no
+    note, no dose; "On: none" when there is no course. It goes where the first hand-written antibiotic line stood,
+    else right after the last numbered issue line (no numbered line: after the first WA line). "~" is only ever the
+    strikethrough marker: an AS-only approximate date is shown without its "~";
+  - "Support: " is the pressor / oxygen support line (Chris 10.12.2026), kept as written. A hand-written line labelled
+    "On:", "On abx:", "Abx:" or "Antibiotics:" (any case) is split on , ; + and "and" and read part by part (on_kind);
+    nothing but antibiotics is ever deleted: antibiotic parts (the patient's course names, antimicrobial names, "abx",
+    "none") are replaced by the rendered line (a WA WARN when one names a drug that is not a course of the synth);
+    support parts (pressors, vaso, NC, HFNC, vent, O2 ...; not "adrenal"; Levo is an antibiotic only when the patient
+    has a Levo course) go to "Support: ...": a part whose words are all on a Support: line already is dropped, else it
+    is merged into the first Support: line, else it starts one; any other part ("hydrocortisone", whatever the label)
+    is kept on a line of its own without the label. Each gets a WA WARN. Line count toward the 6 line limit: every
+    synth line once; a hand-written On: line that leaves nothing on the card does not count, one that leaves a
+    Support: part and another part counts once;
+  - a drug story line (every word a course name of the patient that is on On:, a route, a frequency or a connector:
+    "Mero IV 04/12- then Pip 06/12-") is dropped, with ONE WA WARN naming the cards; a line with any other word is kept;
+  - a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA, MRSA screen or
+    nares; not bare blood, urine or stool, and not "cx team") and is not the first, an issue, On, Support or Plan line
+    gets "Micro: " in front; a line that already holds "Micro:" anywhere (any case) is left as is, and "Micro BCx ...",
+    "MICRO - BCx ...", "Micro-BCx ..." or "Microbiology: BCx ..." becomes "Micro: BCx ..." (without a colon only
+    before a culture or specimen word or a date: "micro-organism", "Micro- organism", "Micro organism grew" and a bare
+    "Micro" stay as written)."""
 import sys, json, re, runpy, os
 import datetime as _dt
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "idp", "idp"))
 import cards
 from segdates import seg_start, seg_end   # course segment dates (PR 55): the start against today, the end against its start
 from validate_synth import ABX_RE
-from render_wa import PRESS_RE   # the pressor words of the Recap Status line
+from freq import FREQ_RE   # frequency tokens of a drug story line
 from coverage_gate import DRUGS as _GATE_DRUGS
 idl, cen, syn, outp, d = sys.argv[1:6]
 MISSING_P = sys.argv[6] if len(sys.argv) > 6 else os.path.join(os.path.dirname(os.path.abspath(outp)), "missing_cultures.txt")
@@ -60,29 +62,32 @@ if _rec.get("date") == TODAY:
 byroom = {}
 for p in P:
     byroom.setdefault(p["room"].upper(), []).append(p)
-out, err, seen, warns = ["ID Handout " + d, ""], [], set(), []
+out, err, seen, warns, agg = ["ID Handout " + d, ""], [], set(), [], {}
 BAD = [(r"[–—]", "dash"), (r"\d+(\.\d+)?\s*(mg|mcg|g|units?|iu)\b", "dose"), (r"[_~`]", "WhatsApp markup"),
        (r"\*", "asterisk"), (r"\((ID email|Floors doc|ICU doc|GS doc|AS list|app edit|updates email|handoff)[^)]*\)", "source tag"),
        (r"\bper ID\b", "'per ID' (Chris is the ID fellow: write the plan as ours)"),
        (r"\d{1,2}/\d{1,2}\s+to\s+\d{1,2}/\d{1,2}", "' to ' between dates (use a hyphen: 14/10-19/10)")]
 
 
-CULT_WORDS = r"(?:cultures?|cx|bcx|ucx|spx|csf|pcr|mrsa\s+(?:screen|nares))"
+CULT_WORDS = r"(?:cultures?|cx|bcx|ucx|spx|csf|pcr|mrsa(?:\s+(?:screen|nares))?)"
 CULT = re.compile(r"\b%s\b" % CULT_WORDS, re.I)   # whole words; not bare blood, urine, stool
 CX_TEAM = re.compile(r"\bcx\s+team\b", re.I)
-ON_LINE = re.compile(r"^\s*on\s*(?:abx)?\s*:", re.I)        # a hand-written On: / On abx: line (classified, on_kind)
-ON_ABX = re.compile(r"^\s*on\s*abx\s*:", re.I)
+# a hand-written On:, On abx:, Abx: or Antibiotics: line (classified, on_kind)
+ON_LINE = re.compile(r"^\s*(?:on\s*(?:abx)?|abx|antibiotics)\s*:", re.I)
+ON_ABX = re.compile(r"^\s*(?:on\s*abx|abx|antibiotics)\s*:", re.I)
 SUPPORT_LINE = re.compile(r"^\s*support\s*:", re.I)        # the pressor / oxygen support line (Chris 10.12.2026), kept
 # "Micro:", "Micro BCx", "MICRO - BCx", "Microbiology: BCx", "Micro-BCx"; not "micro-organism", "Micro organism grew",
-# "Microbiology team to call back" or a bare "Micro" (without a colon or dash, only before a culture or specimen word
-# or a date: "Micro wound swab 07/12", "Micro 06/12 BCx")
+# "Microbiology team to call back", "Micro- organism" or a bare "Micro" (without a colon, only before a culture or
+# specimen word or a date: "Micro wound swab 07/12", "Micro 06/12 BCx", "MICRO - BCx")
 MICRO_NEXT = r"(?:%s|swabs?|blood|urine|sputum|wound|stool|bal|tip|fluid|tissue|ett|tracheal|nasal|rectal|\d{1,2}/\d{1,2})" % CULT_WORDS
-MICRO = re.compile(r"^\s*micro(?:biology)?(?:\s*:\s*|\s+-\s*|-\s+|-(?=%s\b)|\s+(?=%s\b))(?=\S)" % (CULT_WORDS, MICRO_NEXT), re.I)
+MICRO = re.compile(r"^\s*micro(?:biology)?(?:\s*:\s*|\s*-\s*(?=%s\b)|\s+(?=%s\b))(?=\S)" % (MICRO_NEXT, MICRO_NEXT), re.I)
 MICRO_ANY = re.compile(r"\bmicro\s*:", re.I)
 ISSUE = re.compile(r"^\d+(?:\)|\.(?!\d))")                  # "1. x", "1.x", "1) x"; not "2.5 L"
 SEG = re.compile(r"^(x1 )?~?(\d{1,2}/\d{1,2}|\?)(-)?(?:~?(\d{1,2}/\d{1,2}))?$")
-# support tokens (Chris 10.12.2026): pressors as render_wa.PRESS_RE, oxygen and ventilation; "levo" counts as support
-# only when the patient has no Levo course
+# support tokens (Chris 10.12.2026): pressors (not "adrenal": hydrocortisone for adrenal insufficiency is no support),
+# oxygen and ventilation; a bare "levo" counts as support only when the patient has no Levo course
+PRESS_RE = re.compile(r"\b(?:pressors?|levophed|levo|norepi\w*|noradr\w*|ne|dobut\w*|inotrop\w*|vaso|vasopressin|"
+                      r"adrenaline|epinephrine|epi|dopamin\w*|milrin\w*)\b", re.I)
 O2_RE = re.compile(r"\b(?:hfnc|hfo|nc|nrb|bipap|cpap|niv|vent(?:ed|ilated|ilation|ilator)?|intubated|mv|o2|fio2|peep|ecmo|"
                    r"trach\w*|ra|room air|venturi|face ?mask|\d+\s*l(?:/min)?)\b", re.I)
 ABX_WORD = re.compile(r"\b(?:abx|antibiotics?|antimicrobials?|antifungals?|antivirals?)\b", re.I)
@@ -204,7 +209,7 @@ def on_kind(b, drugs):
     """A hand-written line starting On: or On abx: (Chris 10.12.2026: the antibiotics line is On:, the pressor / oxygen
     line is Support:), split on , ; + and "and" and read part by part; nothing but antibiotics is ever deleted:
     returns None for any other line, else a dict with
-      abx       True when it names an antibiotic (or "none", or it is labelled On abx:): the rendered On: line goes
+      abx       True when it names an antibiotic (or "none", or it is labelled On abx:, Abx:, Antibiotics:): the rendered On: line goes
                 where the first such line stood;
       foreign   the antimicrobials it names that are not a course of the synth (a warning);
       support   the support parts (pressors, NC, HFNC, vent, O2 ...): kept as "Support: ..." (the whole text as written
@@ -226,7 +231,7 @@ def on_kind(b, drugs):
         elif a:
             abx.append(x)
         elif re.search(r"[A-Za-z]{3,}", re.sub(r"\b(?:bid|tid|qid|tiw|mwf|biw|qod|prn|since|from|then)\b", "", x, flags=re.I)):
-            (abx if labelled else other).append(x)          # "On abx: <drug not known>" stays an antibiotic part
+            other.append(x)                                # not an antibiotic, not support: kept (also in On abx:)
         else:
             abx.append(x)                                  # dates, a frequency: part of the antibiotic text
     return {"abx": labelled or bool(abx) or not segs, "foreign": [w for x in abx for w in _foreign_abx(x, drugs)],
@@ -237,13 +242,49 @@ def _norm(x):
     return re.sub(r"\W+", " ", x.lower()).strip()
 
 
+def _tokset(x):
+    return set(re.findall(r"[a-z0-9]+", x.lower()))
+
+
+STORY_FILL = re.compile(r"^(?:iv|po|im|sc|pr|inh|it|topical|then|and|to|x1|since|from|until|till|stopped|started|"
+                        r"restarted|switched|changed|de|escalated|deescalated|now|on|off|dc|d\d+|days?|abx|for|"
+                        r"course|completed?|via)$", re.I)
+
+
+def story_dup(b, drugs, on):
+    """True when b is a drug story line whose every word is a course name of the patient shown on the rendered On:
+    line, a route, a frequency or a connector ("Mero 04/12- then Vanco 05/12-"): its courses are all on On:. Any other
+    word (a drug not on On:, a clinical note) keeps the line as written."""
+    words = re.findall(r"[A-Za-z][A-Za-z0-9]*", b)
+    onw = set(re.findall(r"[a-z]{3,}", on.lower()))
+    course = [w for w in words if len(w) >= 3 and _course_word(w.lower(), drugs)]
+    if not course:
+        return False
+    for w in words:
+        if w in course:
+            if not any(o == w.lower() or o.startswith(w.lower()) or w.lower().startswith(o) for o in onw if len(o) >= 3):
+                return False
+        elif not (STORY_FILL.match(w) or FREQ_RE.match(w)):
+            return False
+    return True
+
+
 def card_body(body, e, today_iso):
     """The WA lines with the card format: a rendered 'On:' line, 'Micro: ' on culture lines, hand-written On: lines
-    by on_kind (Support: lines kept as written); and warnings (no numbered issue line, an On: line converted or kept,
-    a duplicate Support: line, an unreadable course end). Returns (lines, warnings, index of the rendered On: line)."""
-    out, warn, pos = [], [], None
+    by on_kind (Support: lines kept as written, a converted support part merged into them by token set), a drug story
+    line dropped when every course in it is on On: (story_dup); warnings (an On: line converted or kept, a dropped or
+    merged support part, an unreadable course end). Returns (lines, warnings, index of the rendered On: line, the line
+    count toward the 6 line limit, flags) where flags holds "unnumbered" (no numbered issue line) and "story" (a drug
+    story line dropped): the main loop aggregates them into one warning each. The count: every synth line once,
+    except a hand-written On: line that leaves nothing (antibiotics only, or support already on Support:); one that
+    leaves a Support: part and another part still counts once."""
+    out, warn, pos, count, flags = [], [], None, 0, set()
     drugs = drug_words(e)
-    sup_seen = {_norm(SUPPORT_LINE.sub("", b, count=1)) for b in body if SUPPORT_LINE.match(b)}
+    numbered = any(ISSUE.match(b) for b in body)
+    on = on_line(e, today_iso, warn)
+    sup_idx = [j for j, b in enumerate(body) if SUPPORT_LINE.match(b)]
+    sup_tok = set().union(*[_tokset(SUPPORT_LINE.sub("", body[j], count=1)) for j in sup_idx]) if sup_idx else set()
+    first_sup = None                                      # index in out of the first Support: line
     for i, b in enumerate(body):
         k = on_kind(b, drugs)
         if k:
@@ -252,38 +293,55 @@ def card_body(body, e, today_iso):
             if k["foreign"]:
                 warn.append("hand-written On: line names %s, not a course of the synth; replaced by the rendered "
                             "line: %s" % (", ".join(k["foreign"]), b))
+            made = False
             if k["support"]:
-                text = k["rest"] if not (k["abx"] or k["other"]) else ", ".join(k["support"])
-                if _norm(text) in sup_seen:
-                    warn.append("hand-written On: line duplicates a Support: line, dropped: " + b)
+                whole = not (k["abx"] or k["other"])
+                parts = [x for x in k["support"] if not _tokset(x) <= sup_tok]
+                if not parts:
+                    warn.append("hand-written On: line: its support part is already on Support:, dropped: " + b)
+                elif first_sup is not None:
+                    out[first_sup] += ", " + ", ".join(parts)
+                    warn.append("hand-written On: line: its support part merged into the Support: line: " + b)
                 else:
-                    sup_seen.add(_norm(text))
+                    text = k["rest"] if whole and len(parts) == len(k["support"]) else ", ".join(parts)
                     warn.append("hand-written On: line %s as Support: (On: is the antibiotics line): %s"
                                 % ("kept" if text == k["rest"] else "split, its support part kept", b))
+                    first_sup = len(out)
                     out.append("Support: " + text)
+                    made = True
+                for x in parts:
+                    sup_tok |= _tokset(x)
             if k["other"]:
                 warn.append("hand-written On: line: not an antibiotic or support, kept on its own line: " + b)
                 out.append(", ".join(k["other"]))
+                made = True
+            count += made
             continue                                      # its antibiotic part is replaced by the rendered line
+        count += 1
         if SUPPORT_LINE.match(b):
+            if first_sup is None:
+                first_sup = len(out)
             out.append(b)                                 # the support line, as written
             continue
+        issue = ISSUE.match(b) or (not numbered and i == 1)   # nothing numbered: the second line is the infection line
+        if i > 0 and not issue and not b.lower().startswith("plan:") and not CULT.search(b) and story_dup(b, drugs, on):
+            flags.add("story")
+            continue                                      # a drug story line whose courses are all on On:
         mm = MICRO.match(b)
         if MICRO_ANY.search(b) and not (mm and "-" in mm.group(0)):
             pass                                          # already carries "Micro:" somewhere: never doubled
         elif mm:                                          # "Micro BCx ...", "MICRO - BCx ..." -> "Micro: BCx ..."
             b = "Micro: " + b[mm.end():]
-        elif i > 0 and not ISSUE.match(b) and not b.lower().startswith("plan:") and CULT.search(CX_TEAM.sub(" ", b)):
+        elif i > 0 and not issue and not b.lower().startswith("plan:") and CULT.search(CX_TEAM.sub(" ", b)):
             b = "Micro: " + b
         out.append(b)
-    on = on_line(e, today_iso, warn)
     if pos is None:
         nums = [j for j, b in enumerate(out) if ISSUE.match(b)]
         pos = nums[-1] + 1 if nums else min(1, len(out))
     out.insert(pos, on)
-    if body and not any(ISSUE.match(b) for b in body):
-        warn.append("no numbered issue line (write the active issues as '1. ...')")
-    return out, warn, pos
+    if body and not numbered:
+        flags.add("unnumbered")
+    return out, warn, pos, count, flags
 
 
 def toks(s):
@@ -337,11 +395,12 @@ for i, s in enumerate(LINES):
     for b in fl:   # "!!" lines name both sources by design: dash, dose and markup rules only
         for rx, what in BAD[:4]:
             if re.search(rx, b, re.I): err.append("%s: %s in: %s" % (pid, what, b))
-    body, w, at = card_body(body, SYNTH.get(pid) or {}, TODAY)   # Chris 08.12.2026: On:, Micro:, numbered issues
+    body, w, at, n, fset = card_body(body, SYNTH.get(pid) or {}, TODAY)   # Chris 08.12.2026: On:, Micro:, numbered issues
     warns += ["%s: %s" % (pid, x) for x in w]
-    # the lines the synth wrote, without the rendered On: line (a replaced antibiotic On: line does not count; a Support:
-    # line, converted or not, does)
-    if len(body) - 1 > 6: err.append(pid + ": %d lines, max 6 under the header" % (len(body) - 1))
+    for f in fset:
+        agg.setdefault(f, []).append(pid)
+    # the lines the synth wrote, one each (card_body's count: a hand-written On: line that leaves nothing does not count)
+    if n > 6: err.append(pid + ": %d lines, max 6 under the header" % n)
     on = body[at]
     bare = re.sub(r"~([^~\s][^~]*[^~\s]|[^~\s])~", r"\1", on)   # only the paired strike tildes come out
     for rx, what in BAD:   # the full rule on the rendered On: line (an unpaired ~, _, `, * still an error)
@@ -354,5 +413,11 @@ for k in WA:
 txt = re.sub(r"\n{3,}", "\n\n", "\n".join(out)).strip() + "\n"
 open(outp, "w", encoding="utf-8").write(txt)
 print("\n".join("WA ERROR " + e for e in err) if err else "WA OK: %d patients, %d lines" % (len(seen), txt.count("\n")))
+if agg.get("unnumbered"):   # one warning for all cards, not one per card
+    warns.append("no numbered issue line on %d card(s) (%s): write the active issues as '1. ...'"
+                 % (len(agg["unnumbered"]), ", ".join(agg["unnumbered"])))
+if agg.get("story"):
+    warns.append("drug story line dropped on %d card(s) (%s): every course in it is on On:"
+                 % (len(agg["story"]), ", ".join(agg["story"])))
 for w in warns:   # after the verdict line: a warning never blocks the send
     print("WA WARN " + w)
