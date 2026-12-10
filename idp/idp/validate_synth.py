@@ -352,7 +352,7 @@ def validate(mod, census, today):
         if DASH in f: errors.append("FLAGS_EXTRA: em dash")
     for o in getattr(mod, "OBSERVATIONS", []):
         if not isinstance(o, dict) or set(o) < {"date", "text", "mine"}: errors.append("OBSERVATIONS entries need date, text, mine")
-    warns += short_course_warnings(mod, cens, today, census.get("list_date"))   # 10.12.2026: advisory, never an error
+    warns += short_course_warnings(mod, cens, today, __import__("datamodel").as_list_date(census))   # 10.12.2026: advisory, never an error
     return errors, warns
 
 

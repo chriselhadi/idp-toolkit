@@ -10,7 +10,7 @@ from common import WARD_ORDER, jload, jdump, iso_from_ddmm, ddmm, handout_vitals
 from segdates import seg_start, seg_end  # year boundary (08.12.2026)
 from validate_synth import load_synth, ABX_RE, PEND_RE
 import idp9  # OVERLAY_9
-from datamodel import hide_short_courses  # Chris 10.12.2026: antimicrobials under 24 hours (render_wa.py logs them)
+from datamodel import hide_short_courses, as_list_date  # Chris 10.12.2026: antimicrobials under 24 hours (render_wa.py logs them)
 
 
 def seg_days(segs, today):
@@ -109,7 +109,7 @@ def main():
     census = idp9.apply_id_list(census, out)  # OVERLAY_9 AD1
     pats = []
     for c in census["patients"]:
-        e = hide_short_courses(S[c["pid"]], c, today, census.get("list_date"))[0]
+        e = hide_short_courses(S[c["pid"]], c, today, as_list_date(census))[0]
         pats.append({"pid": c["pid"], "room": c["room"], "group": c["group"] if c["group"] in WARD_ORDER else "Other",
                      "name": c["name"], "fellow": c.get("fellow") or c.get("ams_fellow", ""), "new": bool(c.get("new") or "new" in c.get("tags", [])),
                      "lines_docx": render_patient(c, e, today, False), "lines_recap": render_patient(c, e, today, False),

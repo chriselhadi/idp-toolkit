@@ -28,7 +28,7 @@ from segdates import seg_start, seg_end  # year boundary (08.12.2026)
 from validate_synth import load_synth, ABX_RE, DX_RE, PEND_RE
 import idp9  # OVERLAY_9
 import cards  # 29.11.2026: the "!!" lines of a card
-from datamodel import hide_short_courses  # Chris 10.12.2026: antimicrobials under 24 hours left out of the Recap
+from datamodel import hide_short_courses, as_list_date  # Chris 10.12.2026: antimicrobials under 24 hours left out of the Recap
 
 # Vitals/imaging lines worth carrying into an ID handoff. Anything else is dropped
 # to wa_dropped.txt rather than deleted silently.
@@ -342,7 +342,7 @@ def main():
             continue
         out_lines.append("*%s*" % g)
         for c in grp:
-            e, hid = hide_short_courses(pooled[c["pid"]], c, today, census.get("list_date"))  # OVERLAY_9 AD2; 10.12.2026
+            e, hid = hide_short_courses(pooled[c["pid"]], c, today, as_list_date(census))  # OVERLAY_9 AD2; 10.12.2026
             dropped += ["%s %s: [under 24 h] %s" % (c["room"], c["name"], h) for h in hid]
             fl = cs["cards"][c["pid"]]["flags"]
             new = block(c, e, today, dropped, fl)
@@ -353,7 +353,7 @@ def main():
                 diffs.append("")
                 continue
             if pe:
-                old = block(c, hide_short_courses(pe, c, today, census.get("list_date"))[0], today, [], fl)
+                old = block(c, hide_short_courses(pe, c, today, as_list_date(census))[0], today, [], fl)
                 d = [l for l in difflib.unified_diff(old, new, lineterm="", n=0)
                      if l and l[0] in "+-" and not l.startswith(("+++", "---"))]
                 if d:

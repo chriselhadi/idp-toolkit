@@ -24,6 +24,9 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SHORT COURSES 
   R4      BD / TDS / QDS / b.i.d. / hourly / x5d / course / maintenance / pharmacy / due / again / re-given / kept on,
           full-width text (NFKC), long-term prophylaxis (PJP, CMV, HSV, antifungal, suppression; prophylaxis alone is no
           reason), another hospital's ER dose hidden unless the note says it went on, not_applied as a list
+  R5      the whole note must be a one-shot form ('ER', 'intra-op', 'at the RRT', 'other hospital ER' ..., an operative
+          reason may name the procedure in one word); any other note stays; whole generics before prefixes; route
+          words in not_applied keys; census as_rows: an empty AS list hides nothing
   C4      match.py: listed_since on every census patient (first_seen; a re-entry starts a listing that day and keeps it)
   D1      against the code before the change (commit pinned in tests/pinned_tree.py): run.py prep and build on the
           stage, where no line is under 24 hours, give the same files (the Recap and the WhatsApp Handout byte
@@ -125,7 +128,7 @@ ok("r4_long_term_prophylaxis_shown", [l for l in ("Bactrim PO x1 x1 08/12 (PJP p
     "Fluco PO x1 x1 08/12 (prophylaxis)", "Acyclo PO x1 x1 08/12 (proph)", "Fluco PO x1 x1 08/12 (ER, antifungal prophylaxis)")
     if SC(l, T, [], T)] == [] and SC("Cefazolin IV x1 x1 08/12 (surgical prophylaxis)", T, [], T))
 ok("r4_other_hospital_er_hidden", SC("Flagyl x1 x1 08/12 (other hospital ER)", T, [], T) and SC("Flagyl x1 x1 08/12 (SJH ER)", T, [], T)
-   and SC("Ceftriax IV x1 x1 08/12 (ER at outside hospital)", T, [], T))
+   and SC("Ceftriax IV x1 x1 08/12 (outside hospital ER)", T, [], T) and not SC("Ceftriax IV x1 x1 08/12 (ER at outside hospital)", T, [], T))
 ok("r4_other_hospital_going_on_shown", [n for n in ("other hospital ER, on it since", "ER at outside hospital since 01/12",
     "SJH ER, still on", "other hospital ER, q8h there", "other hospital ER for 3 days", "other hospital ER, on") if SC("Flagyl x1 x1 08/12 (%s)" % n, T, [], T)] == [])
 ER_REAL = {"issues": [{"dx": "Colitis (08/12) | - | resolved", "abx": ["Flagyl x1 x1 08/12 (other hospital ER)"]}], "abx_other": []}
@@ -133,6 +136,30 @@ ok("r4_real_wording_hidden_for_a_new_patient", datamodel.hide_short_courses(ER_R
    == ["Flagyl x1 x1 08/12 (other hospital ER)"])
 ok("r4_not_applied_as_a_list", datamodel.hide_short_courses(dict(ER_REAL, not_applied=[{"drug": "Metronidazole", "why": "x"}]), {"listed_since": T}, T, T)[1] == []
    and datamodel.hide_short_courses(dict(ER_REAL, not_applied=["Flagyl"]), {"listed_since": T}, T, T)[1] == [])
+
+# ---- round 5: the whole note is the whitelist; generic names; route words in not_applied; an empty AS list
+R5 = ["ER, 2nd dose", "ER, 2 doses", "ER, \u00d72", "ER, x2", "ER, tomorrow too", "ER, five days", "ER, one week", "ER, D1 of 7", "ER, day 1",
+      "ER, pending cultures", "ER, ward too", "ER, switched to PO", "ER, stepped down to PO", "ER + PO", "ER / PO", "ER; PO at discharge",
+      "pulse", "dose when febrile", "ER, q.8.h", "ER, 3x/d", "ER, 2/d", "ER, nocte", "ER, mane", "ER, qAM",
+      "ER, \u062b\u0645 \u0645\u0633\u062a\u0645\u0631", "ER, w ba3den PO", "ER y luego sigue", "ER, sepsis", "ER, empiric", "intra-op, ongoing",
+      "intra-op, then q8h", "ER, coiling", "single dose", "once", "x1"]
+ok("r5_any_other_note_shown", [n for n in R5 if SC("Mero IV x1 x1 08/12 (%s)" % n, T, [], T)] == [])
+ok("r5_whitelist_forms_hidden", [n for n in ("ER", "er.", "Emergency", "in the ER", "ER dose", "x1 ER", "intra-op", "intraop", "peri-op",
+    "pre-op", "OR", "theatre", "at the RRT", "RRT", "procedure", "surgical prophylaxis", "other hospital ER", "outside hospital ER",
+    "SJH ER", "intra-op, coiling", "intra-op, laparotomy", "\uff25\uff32") if not SC("Mero IV x1 x1 08/12 (%s)" % n, T, [], T)] == [])
+ok("r5_real_examples_hidden", SC("Flagyl x1 x1 08/12 (other hospital ER)", "2026-12-09", [], "2026-12-09")
+   and SC("Mero IV x1 x1 05/12 (ER)", "2026-12-06", ["Zavi"], "2026-12-06") and SC("Ecalta IV x1 x1 28/11 (at the RRT)", "2026-12-06", [], "2026-12-06")
+   and SC("Ceftriax IV x1 x1 02/12 (intra-op, coiling)", "2026-12-05", [], "2026-12-05")
+   and not SC("Tavanic x1 x1 09/12 (single dose 09/12; 6 d outpatient before adm)", T, [], T))
+ok("r5_whole_generic_before_prefix", datamodel.drug_canon("Ceftazidime") == "Ceftaz" and datamodel.drug_canon("Amoxicillin") == "Amox"
+   and not SC("Ceftazidime IV x1 x1 09/12 (ER)", T, ["Ceftaz"], T) and not SC("Amoxicillin PO x1 x1 09/12 (ER)", T, ["Amox"], T)
+   and not SC("Ampicillin IV x1 x1 09/12 (ER)", T, ["Ampi"], T) and datamodel.drug_canon("Ampic") == "Ampi")
+EM = {"issues": [{"dx": "Sepsis (08/12) | - | resolved", "abx": ["Mero IV x1 x1 08/12 (ER)"]}], "abx_other": ["Ceftaz IV x1 x1 08/12 (ER)"]}
+ok("r5_not_applied_route_words_and_generic", datamodel.hide_short_courses(dict(EM, not_applied={"Mero IV": "x", "ceftazidime": "y"}),
+   {"listed_since": T}, T, T)[1] == [] and len(datamodel.hide_short_courses(EM, {"listed_since": T}, T, T)[1]) == 2)
+ok("r5_empty_as_list_hides_nothing", datamodel.as_list_date({"list_date": T, "as_rows": 0}) is None
+   and datamodel.as_list_date({"list_date": T}) is None and datamodel.as_list_date({"list_date": T, "as_rows": 3}) == T
+   and datamodel.hide_short_courses(EM, {"listed_since": T}, T, datamodel.as_list_date({"list_date": T, "as_rows": 0}))[1] == [])
 
 # hide_short_courses on an entry: census record keys, not census "new"
 E = {"issues": [{"dx": "Cholangitis (08/12) | ERCP 09/12 | improving", "abx": ["Mero IV q12h x1 09/12, 10/12-"]},
@@ -194,7 +221,7 @@ def check(e_extra, cen_extra, wa=None, today="2026-12-10"):
     c = {"pid": pid, "name": "Ann Test", "room": "708B", "group": "7th floor", "listed_since": today, "as_standing": []}
     c.update(cen_extra)
     mod = types.SimpleNamespace(SYNTH={pid: e}, WA={pid: wa or ["60F", "1. Colitis", "Plan: watch"]})
-    return validate_synth.validate(mod, {"date": today, "list_date": today, "patients": [c]}, today)
+    return validate_synth.validate(mod, {"date": today, "list_date": today, "as_rows": 1, "patients": [c]}, today)
 
 
 FL = {"issues": [{"dx": "Colitis (08/12) | - | resolved", "abx": ["Flagyl x1 x1 08/12 (ER)"]}]}
@@ -220,6 +247,7 @@ ls = {p["name"]: p.get("listed_since") for p in cen["patients"]}
 ok("c4_listed_since_every_patient", all(ls.values()) and ls.get("Alpha Tester One") == "2026-09-06"
    and ls.get("Lima Tester Ten") == "2026-09-07", ls)
 st = J(os.path.join(STAGE, "out", "state_matched.json"))
+ok("r5_census_as_rows", cen.get("as_rows") == sum(1 for p in cen["patients"] if p.get("as_orders")) and cen["as_rows"] > 0, cen.get("as_rows"))
 ok("c4_state_unchanged_for_first_listing", not any("listed_since" in r for r in st["patients"].values()))
 # a re-entry: Golf archived 05/09 in the day-1 state, back on the day-2 roster
 s1 = J(os.path.join(D1, "out", "state_new.json"))

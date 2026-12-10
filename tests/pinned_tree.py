@@ -92,14 +92,14 @@ def _drop_key(x, key):
 
 def without_listed_since(outputs):
     """{relpath: bytes} with the listed_since change (10.12.2026) taken out, for a differential against a commit before
-    it: match.py writes listed_since on every census patient (and on a re-entered registry record); a JSON file that
-    carries the key is read, the key dropped everywhere, and the file written back as common.jdump writes it (sorted
+    it: match.py writes listed_since on every census patient (and on a re-entered registry record) and the census
+    as_rows count; a JSON file that carries either key is read, the keys dropped everywhere, and the file written back as common.jdump writes it (sorted
     keys, compact separators, UTF-8). Files without the key are left as they are."""
     res = {}
     for k, v in outputs.items():
-        if k.endswith(".json") and b'"listed_since"' in v:
+        if k.endswith(".json") and (b'"listed_since"' in v or b'"as_rows"' in v):
             try:
-                v = json.dumps(_drop_key(json.loads(v.decode("utf-8")), "listed_since"), ensure_ascii=False,
+                v = json.dumps(_drop_key(_drop_key(json.loads(v.decode("utf-8")), "listed_since"), "as_rows"), ensure_ascii=False,
                                separators=(",", ":"), sort_keys=True).encode("utf-8")
             except ValueError:
                 pass
