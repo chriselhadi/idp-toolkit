@@ -23,7 +23,7 @@ def seg_days(segs, today):
             b = seg_end(m.group(2), a) if m.group(2) else ref
             if not a or not b:
                 return None
-            total += (b - a).days  # today - start (started today = D0), as the app counts
+            total += max(0, (b - a).days)  # today - start (started today = D0), as the app counts; a start after today adds 0
         elif seg.startswith("x1 "):
             total += 0  # a single dose adds no day
         else:

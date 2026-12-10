@@ -9,7 +9,7 @@ keep them only when a source restated them today.
 import sys, os, re, json, importlib.util, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import jload, status_line_ok, ROUTINE_LAB, IMAGING, find_doses, current_doa, before_doa  # OVERLAY_6 4a
-from segdates import seg_reversed  # noqa: E402  year boundary (08.12.2026)
+from segdates import seg_reversed, seg_start, seg_end  # noqa: E402  year boundary (08.12.2026)
 
 
 def _strings(x):
@@ -205,11 +205,21 @@ def validate(mod, census, today):
             fw = validator_warning(m.group("freq"))   # stage 1: accepted, but not the canonical spelling
             if fw: warns.append("%s: %s: %s" % (w, fw, ab))
             for seg in m.group("segs").split(", "):
-                mm = re.match(r"^~?(\d{2}/\d{2})-~?(\d{2}/\d{2})$", seg)
+                mm = re.match(r"^(?:x1 )?~?(\d{2}/\d{2})(?:-~?(\d{2}/\d{2})?)?$", seg)
                 # year boundary (08.12.2026): the end is read against its own start, so 20/12-03/01 crosses the new
-                # year; only an end that cannot be a new year crossing (10/12-05/12) is an error
-                if mm and seg_reversed(mm.group(1), mm.group(2)):
-                    errors.append("%s: segment ends before it starts: %s" % (w, ab))
+                # year; only an end that cannot be a new year crossing (10/12-05/12) is an error. Review 10.12.2026:
+                # a date the renders cannot read (29/02 in a year without it, 31/04) is an error too, never a course
+                # read as running
+                if not mm:
+                    continue
+                s0 = seg_start(mm.group(1), dt.date.fromisoformat(today))
+                if s0 is None:
+                    errors.append("%s: segment date %s is not a date (29/02 in a year without it?): %s" % (w, mm.group(1), ab))
+                elif mm.group(2) and seg_end(mm.group(2), s0) is None:
+                    if seg_reversed(mm.group(1), mm.group(2)):
+                        errors.append("%s: segment ends before it starts: %s" % (w, ab))
+                    else:
+                        errors.append("%s: segment end %s is not a date (29/02 in a year without it?): %s" % (w, mm.group(2), ab))
         for mi in e["micro"]:
             if not MICRO_RE.match(mi): errors.append("%s: micro grammar '<dd/mm|prior> <specimen> <result>': %s" % (w, mi))
             check_forbidden(mi, w + " micro", errors)
