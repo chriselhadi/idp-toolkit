@@ -979,6 +979,8 @@ def removal_date(rec):
     """The date a removed record left the ID list (YYYY-MM-DD): the date its removal reason carries (removed_at of
     the service list or the app note, the email's date), else the archive date (a drop for absence, a removal with no
     date); None when the record was never removed (off-list only: a handoff Cs ID row or AS therapy)."""
+    if rec.get("archived") and rec.get("archived_reason") is None:
+        return rec["archived"]   # round 12: no reason on file = an unknown removal cause, read as a removal (never rule B)
     rs = rec.get("archived_reason") or ""
     if rs.startswith(REMOVAL_REASONS):
         m = _REASON_DATE.search(rs)
@@ -1300,7 +1302,23 @@ def main():
     _clean_orders(as_today)
     as_yday = load_opt(a.as_yday) or delta_baseline(state, a.last_delta_sent)
     roster = parse_roster(a.roster) if a.roster and os.path.exists(a.roster) else None
-    for _pid0, _r0 in list(state["patients"].items()):   # round 11: a malformed record never crashes the run
+    for _pid0, _r0 in list(state["patients"].items()):   # rounds 11, 12: a malformed record never crashes the run
+        if not isinstance(_r0, dict):
+            del state["patients"][_pid0]; state.setdefault("_bad_records", []).append("state record %s is not an object: left out" % _pid0)
+            continue
+        if isinstance(_r0.get("mrn"), int) and not isinstance(_r0.get("mrn"), bool):
+            _r0["mrn"] = str(_r0["mrn"])
+        elif _r0.get("mrn") is not None and not isinstance(_r0.get("mrn"), str):
+            _r0["mrn"] = ""; state.setdefault("_bad_records", []).append("state record %s has an MRN that is not text: read as none" % _pid0)
+        if _r0.get("archived") is not None and not isinstance(_r0.get("archived"), str):
+            _r0["archived"] = "1970-01-01"; state.setdefault("_bad_records", []).append("state record %s has an archive date that is not text: read as unknown" % _pid0)
+        if _r0.get("archived_reason") is not None and not isinstance(_r0.get("archived_reason"), str):
+            _r0["archived_reason"] = None
+        if not isinstance(_r0.get("synth"), dict):
+            _r0["synth"] = {}
+        for _k in ("asked_reentry", "asked_on", "asked_roster", "asked_transfer", "asked_byname"):
+            if _k in _r0 and not isinstance(_r0[_k], str):
+                _r0.pop(_k)
         if not isinstance(_r0.get("name"), str):
             _r0["name"] = ""
             reg_bad = "state record %s has no name: read as ''" % _pid0
@@ -1615,18 +1633,27 @@ def main():
                         r9["asked_transfer"] = rem; r9["asked_on"] = today   # once per removal (round 7)
                         flags.append("not re-entered: %s %s %s row DOA %s after the removal, but the row tells of a transfer: asked"
                                      % (pid, row.get("doc"), tag, ddmm(doa.isoformat())))
-                    ev = ""
+                    if not any(o["pid"] == pid for o in cs_offlist):   # round 12: still in the off-list block
+                        cs_offlist.append({"pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
+                                           "doc": row.get("doc"), "archived": r9.get("archived"), "row": row})
                     continue
-                if ev and mrn_norm(reg.p[pid].get("mrn")) and mrn_norm(row.get("mrn")) != mrn_norm(reg.p[pid].get("mrn")):
-                    # round 11: the row names the patient by name alone and the removed record has an MRN: it may be another
-                    # patient with the same name (and would carry this record's history): a question, the re-entry withheld
+                if ev and not cl and mrn_norm(reg.p[pid].get("mrn")) and mrn_norm(row.get("mrn")) != mrn_norm(reg.p[pid].get("mrn")):
+                    # rounds 11, 12: a DOA alone (no dated consult line) on a row that names the patient by name only, or under
+                    # another MRN, while the removed record has an MRN: it may be another patient with the same name (and
+                    # would carry this record's history): a question, the re-entry withheld; the row stays in the off-list block
                     r9 = reg.p[pid]
+                    other = mrn_norm(row.get("mrn"))
                     if (r9.get("asked_byname") != rem or r9.get("asked_on") == today) and ask_q(
-                            {"kind": "reentry_name", "pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
-                             "doc": row.get("doc"), "tag": tag, "removed_on": rem, "event": ev, "mrn": r9.get("mrn")}):
+                            {"kind": "reentry_mrn" if other else "reentry_name", "pid": pid, "name": r9["name"],
+                             "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?", "doc": row.get("doc"), "tag": tag,
+                             "removed_on": rem, "event": ev, "mrn": r9.get("mrn"), "row_mrn": row.get("mrn")}):
                         r9["asked_byname"] = rem; r9["asked_on"] = today
-                        flags.append("not re-entered: %s %s %s row %s after the removal names them by name only (the record has MRN %s): asked"
-                                     % (pid, row.get("doc"), tag, ev, r9.get("mrn")))
+                        flags.append("not re-entered: %s %s %s row %s after the removal %s (the record has MRN %s): asked"
+                                     % (pid, row.get("doc"), tag, ev, ("carries a different MRN %s" % row.get("mrn")) if other
+                                        else "names them by name only", r9.get("mrn")))
+                    if not any(o["pid"] == pid for o in cs_offlist):
+                        cs_offlist.append({"pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
+                                           "doc": row.get("doc"), "archived": r9.get("archived"), "row": row})
                     continue
                 if ev:
                     reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""

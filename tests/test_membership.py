@@ -87,9 +87,9 @@ def as_pt(name, mrn, room, orders):
             "once_only": not st, "drugs": sorted({o["drug"] for o in orders}), "standing_drugs": st, "orders": orders}
 
 
-def ward(name, room, text, doa=None, consult=True, uc=False):
+def ward(name, room, text, doa=None, consult=True, uc=False, mrn=None):
     return {"doc": "floors", "section": "", "room": room, "name": name, "doa": doa, "cells": {"SYNTHESIS": text},
-            "text": "SYNTHESIS: " + text, "dated_lines": [], "id_consult": consult, "uc_id": uc, "consults": [], "active": []}
+            "text": "SYNTHESIS: " + text, "dated_lines": [], "id_consult": consult, "uc_id": uc, "consults": [], "active": [], "mrn": mrn}
 
 
 STATS_OK = {s: {"status": "read", "rows": 20, "table_lines": 30} for s in ("floors", "icu", "neuro", "peds")}
@@ -105,7 +105,7 @@ P = {
     "P0002": rec("Kilo Member", "800002", removed=-9),                    # same-stay Cs ID tag, night note after removal
     "P0003": rec("Lima Member", "", removed=-9),                          # DOA after the removal: new admission (no MRN: see round 11)
     "P0004": rec("Mike Member", "800004", removed=-9),                    # UC ID, no DOA, nothing dated after
-    "P0005": rec("November Member", "", removed=-9),                      # dated ID consult line after the removal (no MRN)
+    "P0005": rec("November Member", "800005", removed=-9),                # dated ID consult line after the removal (with an MRN: round 12)
     "P0006": rec("Oscar Member", "800006", removed=-9),                   # 'ID approved', 'ID signed off' lines: no
     "P0007": rec("Bravo Second", "800007", active=False),                 # archived later than the reason's removal date
     # AS list
@@ -901,7 +901,8 @@ for n in (3, 4, 5):
            and any(x["pid"] == "P0002" and x["kind"] == "roster" for x in q9), q9)
     if n == 4:
         ok("r9_b_day4_reentries", "P0003" in c9 and "re-entered: P0003 AS list" in f9 and "P0002" not in c9
-           and any(x["pid"] == "P0002" and x["kind"] in ("reentry_name", "roster") for x in q9), (f9, q9))   # round 11: by name only asks
+           and [x["kind"] for x in q9 if x["pid"] == "P0002"] == ["reentry_name"] and "not re-entered: P0002 floors Cs ID row DOA" in f9, (f9, q9))
+        # round 12: the roster question was asked on day 3 (once per removal); the DOA by name only is withheld and asked
 # five days with the resembling patient in a handoff row every day: one record, one question, on the first day only
 st = S90
 for n in range(5):
@@ -1090,7 +1091,7 @@ ok("r11_alias_arabic_variant_kept", len(reg11.p["P0010"]["aliases"]) == 1, reg11
 # AS list gives the new patient's own MRN: a new record; the removed one stays off and carries its history alone
 P11 = {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706", removed=-4), "P0005": rec("India Ink", "900005", room="705")}
 st = {"version": 2, "next_pid": 40, "observations": [], "roster_last": None, "patients": P11, "run_stats": {"ward_rows": 117}}
-cs11 = lambda n: ward("Golf Will", "712", "Cs ID (%s) new consult" % dm(n), doa=dmy(-2))
+cs11 = lambda n: ward("Golf Will", "712", "new consult, febrile (%s)" % dm(n), doa=dmy(-2))   # a DOA alone (no dated consult line)
 GW11 = as_pt("Golf Will", "900777", "712", [order("Vanco", -1)])
 st, f11, q11, c11 = sim_day("l", -1, st, R100, [AK9, II9], [AK9, II9], Wd9(-1, [cs11(-1)]))
 ok("r11_l_day1_byname_asks", "P0006" not in c11 and [x["kind"] for x in q11 if x.get("pid") == "P0006"] == ["reentry_name"]
@@ -1100,6 +1101,38 @@ new11 = [k for k, v in st["patients"].items() if v.get("mrn") == "900777"]
 ok("r11_l_day2_new_record", len(new11) == 1 and new11[0] in c11 and "P0006" not in c11 and not [x for x in q11 if x.get("pid") == "P0006"], (f11, q11))
 st, f11, q11, c11 = sim_day("l", 1, st, R100, [AK9, II9, GW11], [AK9, II9, GW11], Wd9(1, [cs11(-1)]))
 ok("r11_l_day3_stable", "P0006" not in c11 and new11[0] in c11 and len([v for v in st["patients"].values() if v["name"] == "Golf Will"]) == 2, f11)
+
+# ======================================================================= round 12: the withhold is for a DOA alone
+MM12 = lambda **kw: dict(rec("Mike Member", "800004", removed=-9, room="704"), **kw)
+R12 = "701 Alpha Keeper CH\n"
+W12 = lambda mrn=None, doa=None, text=None: [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False),
+                                             ward("Mike Member", "712", text or "new admission (%s) febrile" % dm(0), doa=doa if doa is not None else dm(-1), mrn=mrn)]
+def r12(tag, recs, wards, asl=None):
+    c, f, q = xrun("r12_" + tag, E0, recs, R12, wards=wards, asl=asl)
+    return c, f, q, J(os.path.join(X6, "r12_" + tag, "o", "census.json"))
+for tag, recs, wards, chk in [
+        ("doa_same_mrn", {"P0001": A11(), "P0004": MM12()}, W12("800004"), lambda c, f, q, cen: "P0004" in c and "re-entered: P0004 handoff floors Cs ID row DOA" in f),
+        ("doa_zero_mrn", {"P0001": A11(), "P0004": MM12()}, W12("0800004"), lambda c, f, q, cen: "P0004" in c),
+        ("doa_other_mrn", {"P0001": A11(), "P0004": MM12()}, W12("800999"),
+         lambda c, f, q, cen: "P0004" not in c and [x["kind"] for x in q] == ["reentry_mrn"] and "carries a different MRN (800999" in runmod.membership_item(q[0])
+         and "different MRN 800999" in f),
+        ("doa_by_name_offlist", {"P0001": A11(), "P0004": MM12()}, W12(),
+         lambda c, f, q, cen: "P0004" not in c and [x["kind"] for x in q] == ["reentry_name"] and "by name only" in runmod.membership_item(q[0])
+         and any(o["pid"] == "P0004" for o in cen["cs_id_offlist"])),
+        ("doa_record_without_mrn", {"P0001": A11(), "P0004": MM12(mrn="")}, W12(), lambda c, f, q, cen: "P0004" in c),
+        ("consult_line_with_mrn", {"P0001": A11(), "P0004": MM12()}, W12(doa="", text="%s: ID consulted again for new fever" % dm(-1)),
+         lambda c, f, q, cen: "P0004" in c and "re-entered: P0004 handoff floors Cs ID row %s" % dm(-1) in f),
+        ("cs_id_line_with_mrn", {"P0001": A11(), "P0004": MM12()}, W12(doa="", text="Cs ID %s new bacteremia" % dm(-1)), lambda c, f, q, cen: "P0004" in c),
+        ("reason_none_asks", {"P0001": A11(), "P0004": MM12(archived_reason=None)}, W12(), lambda c, f, q, cen: "P0004" not in c and [x["kind"] for x in q] == ["reentry_name"]),
+        ("mrn_list_no_crash", {"P0001": A11(), "P0004": MM12(mrn=["a"])}, W12(), lambda c, f, q, cen: "MRN that is not text" in f),
+        ("archived_int_no_crash", {"P0001": A11(), "P0004": MM12(archived=5)}, W12(), lambda c, f, q, cen: "archive date that is not text" in f),
+        ("asked_malformed_no_crash", {"P0001": A11(), "P0004": MM12(asked_byname=["x"], asked_on=5)}, W12(), lambda c, f, q, cen: [x["kind"] for x in q] == ["reentry_name"])]:
+    c12, f12, q12, cen12 = r12(tag, recs, wards)
+    ok("r12_" + tag, chk(c12, f12, q12, cen12), (sorted(c12), f12, q12))
+asM12 = as_pt("Mike Member", "800004", "712", [order("Vanco", -1)])
+c12, f12, q12 = xrun("r12_as_standing_same_mrn", E0, {"P0001": A11(), "P0004": MM12()}, R12, asl=[asA11, asM12],
+                     yday={"list_date": iso(-1), "patients": [asA11]})
+ok("r12_as_standing_reenters_with_mrn", "P0004" in c12 and "re-entered: P0004 AS list" in f12, f12)
 
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
