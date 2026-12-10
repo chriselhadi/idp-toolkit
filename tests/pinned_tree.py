@@ -83,9 +83,9 @@ def without_culture_alerts(outputs):
 
 def wa_without_card_format(text):
     """A WhatsApp Handout text with the card format of 08.12.2026 taken out, for a differential against a commit
-    before it: "On:" lines dropped and a leading "Micro: " removed (applied to both sides)."""
+    before it: "On:" and "Support:" lines dropped and a leading "Micro: " removed (applied to both sides)."""
     t = text.decode("utf-8") if isinstance(text, bytes) else text
-    out = "\n".join(l[7:] if l.startswith("Micro: ") else l for l in t.split("\n") if not l.startswith("On:"))
+    out = "\n".join(l[7:] if l.startswith("Micro: ") else l for l in t.split("\n") if not l.startswith(("On:", "Support:")))
     return out.encode("utf-8") if isinstance(text, bytes) else out
 
 

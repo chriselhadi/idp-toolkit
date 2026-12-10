@@ -617,22 +617,37 @@ unchanged:
   writes them; a card with no numbered line gets a
   `WA WARN ... no numbered issue line` (never an error, printed after the `WA OK` line; build copies it into its run
   note);
-- `On: ` is the complete list of antimicrobial courses from the synth (the issues' abx lines and abx_other), in start
-  order (an unknown start last): `<Drug>[ route unless IV] <freq> <date segments>`, `; `-joined, no note and no dose.
-  A course whose LAST date segment has an end date before today is struck through with WhatsApp tildes,
-  `~Ceftriax OD 01/12-04/12~` (its end date is part of the dates). The end date is read against its own segment
-  start (the next year when it falls before the start, `28/12-02/01`), so an end any distance after today is running;
-  every other course stays plain, an open or
-  restarted one included, whatever its note says. `On: none` when there is none. It replaces a hand-written `On:` or
-  `On abx:` line (any case) where that line stood (that line does not count toward the 6 line limit), else it goes right after the last numbered issue (no numbered line:
-  after the first WA line); a drug story line the synth wrote without `On:` stays as written (it is not deduplicated).
+- `On: ` is the antibiotics line: the complete list of antimicrobial courses from the synth (the issues' abx lines and
+  abx_other), in start order (the earliest segment start; an unknown start last): `<Drug>[ route unless IV] <freq>
+  <date segments>`, `; `-joined, no note and no dose. A course is struck through with WhatsApp tildes,
+  `~Ceftriax OD 01/12-04/12~` (its end date is part of the dates), when every segment is closed (segments in any
+  order: an open one anywhere means running) and the latest end is before today. An end date is read against its own
+  segment start (the next year when it falls before the start, `28/12-02/01`, at most 183 days on), so an end any
+  distance after today is running; an end that cannot be read (`29/02` in a year without it, a wrap beyond 183 days)
+  is never struck and gets a `WA WARN`. Every other course stays plain, an open or restarted one included, whatever
+  its note says. `On: none` when there is none. It goes where the first hand-written antibiotic `On:` or `On abx:`
+  line stood, else right after the last numbered issue (no numbered line: after the first WA line).
   `~` is only the strikethrough marker: an AS-only approximate date is shown without its `~`, and a `~` in a WA line
   the synth writes is still a `WA ERROR`; the rendered line gets the full markup rule with only its paired strike
   tildes taken out;
+- `Support: ` is the pressor / oxygen support line (Chris 10.12.2026, spec 6.8 item 5), kept as written and counted
+  toward the 6 line limit. A hand-written line starting `On:` (any case) is decided by its content, never deleted
+  unless it holds antibiotics only:
+  - `On abx:`, or antibiotics only (the patient's course names, a prefix of 4 letters or more, `abx`): replaced by the
+    rendered line, not counted toward the 6 line limit, no warning;
+  - support only (the pressor words of `render_wa.PRESS_RE`, NC, HFNC, NRB, BiPAP, CPAP, NIV, vent, intubated, O2,
+    FiO2, PEEP, RA ...): becomes `Support: <as written>` with a `WA WARN`; `Levo` is an antibiotic only when the
+    patient has a Levo course, `Levophed` is always support;
+  - antibiotics and support: split on `,`, `;`, `+` and `and`; the antibiotics are replaced, the support parts kept as
+    `Support: <parts>` with a `WA WARN`;
+  - anything else (no course name of the patient, no support word: `On: hydrocortisone`): kept as written with a
+    `WA WARN`;
+  - a converted line that repeats a `Support:` line (case, spaces and punctuation folded) is dropped with a `WA WARN`;
 - a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA screen, MRSA nares;
-  not the bare words blood, urine or stool, and not "cx team") and is not the first, an issue, On or Plan line gets
-  `Micro: ` in front; a line that already holds `Micro:` anywhere (any case) is left as is (never doubled), and
-  `Micro BCx ...` or `MICRO - BCx ...` becomes `Micro: BCx ...`.
+  not the bare words blood, urine or stool, and not "cx team") and is not the first, an issue, On, Support or Plan line
+  gets `Micro: ` in front; a line that already holds `Micro:` anywhere (any case) is left as is (never doubled), and
+  `Micro BCx ...`, `MICRO - BCx ...`, `Micro-BCx ...` or `Microbiology: BCx ...` becomes `Micro: BCx ...`
+  (`micro-organism ...` and a bare `Micro` stay as written).
 Doses and dashes stay forbidden (spec 1.3); checks_R text accepts the tilde.
 
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)

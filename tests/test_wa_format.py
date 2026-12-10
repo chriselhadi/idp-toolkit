@@ -18,6 +18,14 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
   M1  'Micro:' only on whole culture words (not blood, urine, stool), never doubled (a line holding 'Micro:' anywhere is
       left as is), 'MICRO - BCx' gets the colon form; '1) x' and '1.x' are numbered lines, '2.5 L' is not; a hand
       written On: line does not count toward the 6 line limit
+  S1  (Chris 10.12.2026) the antibiotics line is On:, the pressor / oxygen line Support:: a Support: line is kept as
+      written (never a Micro: prefix); a hand-written On: line of support only becomes Support: (WA WARN), one of
+      antibiotics and support is split, one not recognised is kept as written (WA WARN), one of antibiotics only is
+      replaced silently; a duplicate is dropped (WA WARN); Levo is an antibiotic only with a Levo course, Levophed is
+      support; a converted line counts toward the 6 line limit, a replaced one does not
+  O1  segments in any order: an open segment anywhere runs, closed ones by their latest end
+  F1  an end that cannot be read (29/02 in a year without it, a wrap beyond half a year) is plain with a WA WARN
+  M3  Micro: edge cases: "Microbiology:" and "Micro-BCx" take the colon form; "micro-organism" and a bare "Micro" do not
   D1  against the code before the change (commit pinned in tests/pinned_tree.py): run.py build gives the same files
       except out/wa_handout.txt, whose changes are On: lines and Micro: prefixes only; the Recap is byte identical
 """
@@ -147,7 +155,7 @@ ok("y2_year_wrap_struck_after_the_end", b2_card(["Mero IV q8h 28/12-02/01"], "05
    and b2_card(["Mero IV q8h 28/12-02/01"], "30.12.2026")[1] == "On: Mero q8h 28/12-02/01")
 ok("y2_end_today_plain_yesterday_struck", b2_card(["Mero IV q8h 01/12-07/12"], "07.12.2026")[1] == "On: Mero q8h 01/12-07/12"
    and b2_card(["Mero IV q8h 01/12-07/12"], "08.12.2026")[1] == "On: ~Mero q8h 01/12-07/12~")
-LINES = ["60M, no immunosuppression", "1) Fever, no source yet", "2.Line infection", "on: hand written", "no blood products, stool soft, urine output ok",
+LINES = ["60M, no immunosuppression", "1) Fever, no source yet", "2.Line infection", "on abx: hand written", "no blood products, stool soft, urine output ok",
          "MRSA nares neg, sputum cx 05/12 pending", "MICRO - BCx 06/12 neg"]
 o, on, c = b2_card([], "08.12.2026", LINES)
 ok("m1_micro_only_on_real_culture_words", c[1:] == ["60M, no immunosuppression", "1) Fever, no source yet", "2.Line infection", "On: none",
@@ -160,6 +168,62 @@ o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "2.5 L positive balance
 ok("m2_a_decimal_is_not_an_issue_number", c[1:4] == ["60M", "1. Fever", "On: none"], c)
 o, _on, _c = b2_card([], "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "6. f"])
 ok("m2_seven_real_lines_still_an_error", "WA ERROR B2: 7 lines, max 6 under the header" in o, o)
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
+
+# Chris 10.12.2026: the antibiotics line is On:, the pressor / oxygen support line is Support:; a hand-written On: line
+# that is not antibiotics only is never deleted
+MERO = ["Mero IV q8h 04/12-"]
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: NE since 06/12, HFNC 40 L", "Plan: watch"])
+ok("s1_support_on_line_becomes_support", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE since 06/12, HFNC 40 L",
+                                                   "Plan: watch"]
+   and "WA WARN B2: hand-written On: line kept as Support: (On: is the antibiotics line): On: NE since 06/12, HFNC 40 L" in o
+   and "WA OK" in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "Support: NE since 06/12, NC 2 L, BCx team aware", "Plan: watch"])
+ok("s1_support_line_kept_as_written_no_micro", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-",
+                                                         "Support: NE since 06/12, NC 2 L, BCx team aware", "Plan: watch"]
+   and "WA WARN B2" not in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "on: Mero, NE since 06/12", "Plan: watch"])
+ok("s1_mixed_on_line_split", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE since 06/12", "Plan: watch"]
+   and "WA WARN B2: hand-written On: line split, its support part kept as Support:" in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "Support: NE, RA", "On: NE, RA", "Plan: watch"])
+ok("s1_duplicate_support_resolved", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE, RA", "Plan: watch"]
+   and "WA WARN B2: hand-written On: line duplicates a Support: line, dropped: On: NE, RA" in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: hydrocortisone since 06/12", "Plan: watch"])
+ok("s1_unrecognised_on_line_kept_with_warning", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "On: hydrocortisone since 06/12",
+                                                          "Plan: watch"]
+   and "WA WARN B2: hand-written On: line not recognised as antibiotics or support, kept as written" in o and "WA OK" in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: meropenem since 04/12", "Plan: watch"])
+ok("s1_antibiotic_on_line_replaced_silently", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"]
+   and "WA WARN B2" not in o, (c, o))
+o, on, c = b2_card(["Levo PO OD 04/12-"], "08.12.2026", ["60M", "1. CAP", "On: levo", "Plan: watch"])
+ok("s1_levo_course_is_an_antibiotic", c[1:] == ["60M", "1. CAP", "On: Levo PO OD 04/12-", "Plan: watch"] and "WA WARN B2" not in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: levo since 06/12", "Plan: watch"])
+ok("s1_levo_without_a_course_is_support", "Support: levo since 06/12" in c, c)
+o, on, c = b2_card(["Levo PO OD 04/12-"], "08.12.2026", ["60M", "1. CAP", "On: Levophed since 06/12", "Plan: watch"])
+ok("s1_levophed_is_support_even_with_a_levo_course", "Support: Levophed since 06/12" in c, c)
+o, _on, _c = b2_card(MERO, "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "On: NE"])
+ok("s1_converted_support_line_counts", "WA ERROR B2: 7 lines, max 6 under the header" in o, o)
+o, _on, _c = b2_card(MERO, "08.12.2026", ["60M", "1. a", "2. b", "3. c", "4. d", "5. e", "On: Mero"])
+ok("s1_replaced_antibiotic_line_does_not_count", "WA ERROR" not in o and "WA OK" in o, o)
+
+# segments in any order; an end that cannot be read is never struck and never silent
+ok("o1_out_of_order_open_segment_runs", b2_card(["Mero IV q8h 08/12-, 01/12-04/12", "Vanco IV q12h 03/12-"], "10.12.2026")[1]
+   == "On: Mero q8h 08/12-, 01/12-04/12; Vanco q12h 03/12-")
+ok("o1_out_of_order_closed_by_latest_end", b2_card(["Mero IV q8h 05/12-07/12, 01/12-03/12"], "10.12.2026")[1]
+   == "On: ~Mero q8h 05/12-07/12, 01/12-03/12~"
+   and b2_card(["Mero IV q8h 05/12-12/12, 01/12-03/12"], "10.12.2026")[1] == "On: Mero q8h 05/12-12/12, 01/12-03/12")
+o, on, _c = b2_card(["Mero IV q8h 20/02-29/02"], "10.03.2027")
+ok("f1_29_02_in_a_year_without_it_not_struck_warned", on == "On: Mero q8h 20/02-29/02"
+   and "WA WARN B2: course end date not readable, shown plain (check the dates): Mero IV q8h 20/02-29/02" in o, (on, o))
+ok("f1_29_02_in_a_leap_year_reads", b2_card(["Mero IV q8h 20/02-29/02"], "10.03.2028")[1] == "On: ~Mero q8h 20/02-29/02~")
+o, on, _c = b2_card(["Mero IV q8h 01/06-02/01"], "05.01.2027")
+ok("f1_wrap_beyond_half_a_year_not_struck_warned", on == "On: Mero q8h 01/06-02/01" and "course end date not readable" in o, (on, o))
+
+# Micro: edge cases
+o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "Microbiology: BCx 06/12 neg", "Micro-BCx 07/12 pending",
+                                       "micro-organism count high", "Micro", "Plan: BCx again"])
+ok("m3_micro_edge_cases", c[1:] == ["60M", "1. Fever", "On: none", "Micro: BCx 06/12 neg", "Micro: BCx 07/12 pending",
+                                    "micro-organism count high", "Micro", "Plan: BCx again"], c)
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
 
 # ======================================================================= D1 against the code before the change (pinned)
@@ -190,9 +254,9 @@ if MAIN:
     bw = b[1]["out/wa_handout.txt"].decode().splitlines()
     gone = [l for l in mw if l not in bw]
     new = [l for l in bw if l not in mw]
-    strip = lambda L: [l[7:] if l.startswith("Micro: ") and l[7:] in mw else l for l in L if not l.startswith("On:")]
-    ok("d1_wa_changes_are_on_and_micro_lines", strip(bw) == [l for l in mw if not l.startswith("On:")]
-       and all(l.startswith("On:") for l in gone) and all(l.startswith(("On: ", "Micro: ")) for l in new), (gone, new))
+    strip = lambda L: [l[7:] if l.startswith("Micro: ") and l[7:] in mw else l for l in L if not l.startswith(("On:", "Support:"))]
+    ok("d1_wa_changes_are_on_and_micro_lines", strip(bw) == [l for l in mw if not l.startswith(("On:", "Support:"))]
+       and all(l.startswith("On:") for l in gone) and all(l.startswith(("On: ", "Micro: ", "Support: ")) for l in new), (gone, new))
     ok("d1_wa_warn_in_the_build_note", "wa_handout: WA WARN " in b[2] and "STAGE OK: build" in b[2], b[2][-800:])
     ok("d1_recap_unchanged", m1[1]["out/recap_email.txt"] == b[1]["out/recap_email.txt"]
        and m1[1]["out/recap_email.html"] == b[1]["out/recap_email.html"])
