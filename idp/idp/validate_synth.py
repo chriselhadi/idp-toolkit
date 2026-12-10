@@ -148,6 +148,7 @@ def short_course_warnings(mod, cens, today, list_date):
         if not isinstance(e, dict) or c.get("listed_since") != today or c.get("as_unread"):
             continue
         st, na = c.get("as_standing") or [], {drug_canon(d) for d in (e.get("not_applied") or {})}
+        allas = list(st) + [o.get("drug") for o in c.get("as_orders") or [] if isinstance(o, dict)]
         lines = [ab for iss in e.get("issues") or [] if isinstance(iss, dict) for ab in iss.get("abx") or []] + list(e.get("abx_other") or [])
         text = " ".join(x for x in list(e.get("updates") or []) + [e.get("one_liner")] + list(e.get("id_plan") or [])
                         + list(WA.get(pid) or []) if isinstance(x, str))
@@ -156,7 +157,7 @@ def short_course_warnings(mod, cens, today, list_date):
             if not m:
                 continue
             drug = m.group("drug")
-            if short_course(ab, today, st, today) and drug_canon(drug) not in na:
+            if short_course(ab, today, allas, today) and drug_canon(drug) not in na:
                 names = [drug] + [k for k, v in DRUG_SHORT if v == drug]
                 if any(re.search(r"(?<![A-Za-z])" + re.escape(n), text, re.I) for n in names):
                     out.append("[note] new patient mentions an antimicrobial under 24 hours: %s %s (\u00a76.2)" % (pid, drug))

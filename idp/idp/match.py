@@ -1092,7 +1092,7 @@ def main():
         rs = reg.p[r["pid"]]
         if r["pid"] not in prior_active and (rs.get("first_seen") or today) < today:
             rs["listed_since"] = today
-        r["listed_since"] = rs.get("listed_since") or rs.get("first_seen") or today
+        r["listed_since"] = rs.get("listed_since") or rs.get("first_seen")   # no first_seen: unset, nothing hidden
     out_census["patients"] = [{k: v for k, v in r.items() if k not in ("ward_rows", "ams_block")} for r in ordered]
     out_census["cs_id_offlist"] = [{k: v for k, v in o.items() if k != "row"} for o in cs_offlist]
     jdump(out_census, os.path.join(a.out, "census.json"))
