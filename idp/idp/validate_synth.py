@@ -47,6 +47,17 @@ OWNER = re.compile(r"(\b[A-Z][A-Za-z]{1,7}\b[^.;|]{0,20}\b(plan|rec|asks?|wants?
 DASH = "—"
 
 
+# Review round 3 (10.12.2026): a count of tablets, capsules, puffs, drops, ampoules, vials or sachets is a dose too
+# ('2 tabs', '1 DS tab'); common.find_doses does not read them, and common.py stays as it is (stage 3 changes the gate)
+UNIT_DOSE_RE = re.compile(r"\b\d+(?:[.,]\d+)?\s?(?:(?:DS|SS|forte)\s)?(?:tabs?|tablets?|caps?|capsules?|puffs?|drops?|amps?|ampoules?"
+                          r"|vials?|sachets?)\b", re.I)
+
+
+def doses_in(text):
+    """find_doses plus the unit counts of UNIT_DOSE_RE, in order of appearance."""
+    return find_doses(text) + [m.group(0) for m in UNIT_DOSE_RE.finditer(text or "")]
+
+
 def segment_checks(ab, segs, today, w, errors, warns):
     """Stage 2 (Chris 10.12.2026): the order of an abx line's segments. A change segment (one with a prefix) that
     overlaps the segment before it, starts before it, follows a segment still running, or restates the same route and
@@ -66,6 +77,10 @@ def segment_checks(ab, segs, today, w, errors, warns):
         if (b["change"] and not b["single"] and not a["single"] and a["route"] == b["route"] and a["freq"] != b["freq"]
                 and freq_class(a["freq"] or "") and freq_class(a["freq"] or "") == freq_class(b["freq"] or "")):
             warns.append("%s: same-class respelling %s -> %s is not a regimen change (keep one spelling): %s" % (w, a["freq"], b["freq"], ab))
+        if b["change"] and b["start"] is None and not b["single"]:
+            errors.append("%s: a regimen change needs its start date ('?-' only as the first segment): %s" % (w, ab))
+        if b["change"] and not b["single"] and b["start"] and b["start"] == b["end"]:
+            errors.append("%s: a regimen change that ends the day it starts (write a single dose as 'x1 dd/mm'): %s" % (w, ab))
         if a["open"]:
             fault = "a segment follows one still running (close it on the change date)"
         elif a["start"] and b["start"] and b["start"] < a["start"]:
@@ -299,7 +314,7 @@ def validate(mod, census, today):
         if DASH in alltext or "–" in alltext:
             errors.append(w + ": em/en dash present; use comma, colon, parentheses or a new sentence")
         for _s in _strings({k: v for k, v in e.items() if k != "name"}):  # OVERLAY_6 4a: frequencies only
-            for _d in find_doses(_s):
+            for _d in doses_in(_s):
                 errors.append("%s: dose '%s' in: %s (frequencies only, never a dose)" % (w, _d, _s[:100]))
         size = sum(len(s) for s in [ol] + e["updates"] + [i.get("dx", "") for i in e["issues"] if isinstance(i, dict)] +
                    [ab for _, ab in all_abx] + e["micro"] + e["vitals"] + e["pendings"])
@@ -357,7 +372,7 @@ def validate(mod, census, today):
         if not isinstance(SO.get(o["pid"]), str) or not SO.get(o["pid"]).strip():
             errors.append("SIGNED_OFF needs a one-liner for %s (%s %s): off the ID list (ID consulted in a handoff, or AS-list standing therapy)" % (o["pid"], o["room"], o["name"]))
     for _pid, _s in (SO or {}).items():  # OVERLAY_6 4a
-        for _d in find_doses(_s if isinstance(_s, str) else ""):
+        for _d in doses_in(_s if isinstance(_s, str) else ""):
             errors.append("SIGNED_OFF %s: dose '%s' (frequencies only, never a dose)" % (_pid, _d))
     for f in getattr(mod, "FLAGS_EXTRA", []):
         if DASH in f: errors.append("FLAGS_EXTRA: em dash")

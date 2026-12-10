@@ -181,6 +181,18 @@ ok("s2_undocumented_start_closed_by_change", seg_check("Mero IV q8h ?-, q12h 03/
 rc, out = validate_with("'Ceftriax IV OD 04/09-'", "'Ceftriax IV q12h 04/09-06/09, OD x1 06/09'", "synth_x1.py")
 ok("s2_single_dose_prefix_refused_message", rc == 1 and "a single dose takes no frequency prefix" in out, out[-1500:])
 
+# review round 3 (10.12.2026): a zero-length change and a change with an undocumented start are ERRORs; unit counts
+# (tablets, capsules ...) are doses for the gate
+e, w = seg_check("Mero IV q8h 01/12-03/12, q12h 03/12-03/12, q8h 03/12-")
+ok("s2_zero_length_change_refused", any("ends the day it starts" in x for x in e), (e, w))
+e, w = seg_check("Mero IV q8h 01/12-03/12, q12h ?-")
+ok("s2_change_with_undocumented_start_refused", any("needs its start date" in x for x in e), (e, w))
+UNITS = ["%d tabs" % 2, "%d DS tab" % 1, "%d caps" % 2, "%d puffs" % 2, "%d vial" % 1, "%d sachets" % 3]
+ok("s2_unit_counts_are_doses", all(validate_synth.doses_in("Bactrim %s BID" % u) for u in UNITS)
+   and not validate_synth.doses_in("Bactrim PO TIW 01/10-15/11, TID 15/11-") and not validate_synth.doses_in("2 tabs of info, 3 tablets?".replace("2 tabs", "two tabs").replace("3 tablets", "three tablets")))
+rc, out = validate_with("'Ceftriax IV OD 04/09-'", "'Ceftriax IV OD 04/09- (then %s)'" % UNITS[0], "synth_tabs.py")
+ok("s2_unit_count_refused_by_validator", rc == 1 and re.search(r"ERROR .*dose '", out), out[-1200:])
+
 # ======================================================================= S3 renders
 ok("s3_handout_regimen_day", render.abx_line("Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP proph then tx)", T)
    == "Bactrim PO TIW 01/10-15/11, TID 15/11- D67 (TID D22) (PJP proph then tx)"
@@ -202,6 +214,8 @@ for day, want in (("2027-01-05", "D96 (TID D51)"), ("2027-01-02", "D93 (TID D48)
     ok("s3_january_%s" % day[5:], render.abx_line(l, day) == l.replace(" (PJP", " %s (PJP" % want)
        and render_wa.rx_short([l], day) == l.split(" (")[0] + " " + want and render_wa.drug_text(l, day)[0].endswith(want + " (PJP proph then tx)"),
        (render.abx_line(l, day), render_wa.rx_short([l], day)))
+ok("s3_undocumented_first_start_no_repeat", render.abx_line("Mero IV q8h ?-, q12h 03/12-", T) == "Mero IV q8h ?-, q12h 03/12- D4"
+   and render_wa.rx_short(["Mero IV q8h ?-, q12h 03/12-"], T) == "Mero q8h ?-, q12h 03/12-")
 ok("s3_january_change_in_december", render.abx_line("Mero IV q8h 28/12-30/12, q12h 30/12-", "2027-01-05") == "Mero IV q8h 28/12-30/12, q12h 30/12- D8 (q12h D6)"
    and render.abx_line("Cipro IV q12h 20/12-30/12, PO BID 30/12-", "2027-01-02") == "Cipro IV q12h 20/12-30/12, PO BID 30/12- D13")
 
@@ -226,7 +240,9 @@ ok("s4_abx_row_first_start", X10.abx_row("Bactrim PO TIW 01/10-15/11, TID 15/11-
 AR = load("ams_rows_s", os.path.join(I, "ams_rows.py"))
 ok("s4_ams_rows_current_regimen", AR.parse_abx("Bactrim PO TIW 01/10-15/11, TID 15/11-")["freq"] == "TID"
    and AR.parse_abx("Mero IV q8h 25/11-30/11, q12h 30/11-")["freq"] == "q12h"
-   and AR.parse_abx("Mero IV q8h 25/11-30/11, q12h 30/11-")["start"] == "25/11")
+   and AR.parse_abx("Mero IV q8h 25/11-30/11, q12h 30/11-")["start"] == "25/11"
+   and [(x["route"], x["freq"]) for x in (AR.parse_abx(l) for l in ("Cipro IV q12h 01/12-04/12, PO BID 04/12-", "Amika inh q12h 01/12-04/12, IV OD 04/12-",
+        "Cipro IV q12h 01/12-04/12, topical BID 04/12-"))] == [("PO", "BID"), ("IV", "OD"), ("topical", "BID")])
 
 # ======================================================================= S5 Feed
 X = load("idp11_s", os.path.join(I, "idp11.py"))

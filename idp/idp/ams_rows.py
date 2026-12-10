@@ -277,7 +277,11 @@ def parse_abx(line):
     if _dm.dates_only_line(line) != line:
         # stage 2 (10.12.2026): a line with a regimen change gives the current regimen's frequency (datamodel), not
         # whichever token this regex meets first; the frequency does not depend on the dates, so any reference day does
-        freq = _dm.parse_abx(line, _dt.date.today())["freq"] or freq
+        rec = _dm.parse_abx(line, _dt.date.today())
+        freq = rec["freq"] or freq
+        cur = [sg for sg in rec["segments"] if not sg["single"]]
+        if cur and cur[-1]["route"]:       # review round 3: the route of the current regimen too (TOP is written topical)
+            route = "topical" if cur[-1]["route"] == "TOP" else cur[-1]["route"]
     return dict(drug=toks[0], route=route.upper() if route.lower() != "topical" else "topical",
                 freq=freq, start=start, end=end, open=not end)
 

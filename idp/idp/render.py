@@ -41,7 +41,9 @@ def changed_days(ab, today):
     rec = parse_abx(ab, dt.date.fromisoformat(today))
     if not rec["parse_ok"] or not rec["segments"]:
         return None
-    return rec["days"], (" (%s D%d)" % (rec["phase_freq"], rec["phase_days"]) if rec["n_phases"] > 1 else "")
+    # the regimen D only when it differs from the course D (an undocumented first start '?-' adds no day)
+    show = rec["n_phases"] > 1 and rec["phase_days"] != rec["days"]
+    return rec["days"], (" (%s D%d)" % (rec["phase_freq"], rec["phase_days"]) if show else "")
 
 
 def abx_line(ab, today):
