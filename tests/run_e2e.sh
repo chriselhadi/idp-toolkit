@@ -387,4 +387,7 @@ python3 "$T/tests/test_recipient_headers.py" "$I" "$W/recipient_headers" || fail
 # ---------------- run.py sendcheck enforces the recipient rule on the sent-message readback (07.12.2026) ----------------
 python3 "$T/tests/test_sendcheck_recipient.py" "$I" "$W/sendcheck_recipient" || fail sendcheck_recipient "tests/test_sendcheck_recipient.py failed"
 
+# ---------------- Leaving the ID list for good (Chris 10.12.2026): removals stick, re-entry on a dated event, 2-run drop ----------------
+python3 "$T/tests/test_membership.py" "$I" "$W/membership" "$D1" "$D2" || fail membership "tests/test_membership.py failed"
+
 echo "E2E OK: $W"
