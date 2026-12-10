@@ -1544,8 +1544,10 @@ def main():
                     and (not pid or (pid not in census and not reg.p[pid].get("active"))):  # OVERLAY_8 D8
                 if not pid:
                     pid = reg.add(p["name"], p["mrn"], today)
-                r8 = reg.p[pid]; r8["active"] = False; r8["archived"] = r8.get("archived") or today
-                r8["archived_reason"] = r8.get("archived_reason") or "AS list standing therapy, not on the ID list"
+                r8 = reg.p[pid]; r8["active"] = False
+                if not r8.get("archived"):   # round 14: an archived record keeps its reason, an unknown cause ('' / None) too
+                    r8["archived"] = today
+                    r8["archived_reason"] = r8.get("archived_reason") or "AS list standing therapy, not on the ID list"
                 reg.alias(pid, p["name"], p["mrn"])
                 if not any(o["pid"] == pid for o in as_offlist):
                     as_offlist.append({"pid": pid, "name": r8["name"], "room": p.get("room") or "?", "doc": "AS list",
@@ -1581,6 +1583,10 @@ def main():
     # 2b. Handoff rows marked Cs ID / UC ID (Chris, 28.09.2026): a new name enters as a new
     # consult; a name that came off the ID list is listed once in cs_id_offlist.
     cs_offlist = list(as_offlist)  # OVERLAY_8 D8: AS-list signed-off patients first
+    # round 14: mrn_pending = records a row named under a DIFFERENT MRN (that question stands; no later row re-enters them);
+    # reentered_2b = records a handoff row re-entered in this loop; kept_flags = the 'not re-entered' flags whose question
+    # is dropped when a later row re-enters the record (flags and questions stay consistent)
+    mrn_pending, reentered_2b, kept_flags = set(), {}, {}
     for row in adult_rows:  # Pediatrics rows never change membership (05.12.2026): see peds_cs_id below
         if not (row.get("id_consult") or row.get("uc_id")):
             continue
@@ -1592,11 +1598,22 @@ def main():
         rr = parse_bed(row["room"])[0] if row.get("room") and row["room"] != "?" else None
         hit = next((c for c in census.values()
                     if ward_lookup([row], c["name"], age=patient_age(c) or patient_age(reg.p.get(c["pid"])))), None)
+        same = [c for c in census.values() if len(name_tokens(nm)) >= 2 and name_sim(nm, c["name"]) >= 0.5]
+        back = hit or (same[0] if same else None)
+        if back and back["pid"] in reentered_2b and mrn_differs(row.get("mrn"), (reg.p.get(back["pid"]) or {}).get("mrn")):
+            # round 14: another row re-entered this record today; this row names it under a DIFFERENT MRN: a question
+            # (the re-entry stands; no off-list line for a census patient)
+            r9 = reg.p[back["pid"]]
+            if ask_q({"kind": "reentry_mrn", "pid": back["pid"], "name": r9["name"], "room": row.get("room") or "?", "doc": row.get("doc"),
+                      "tag": "UC ID" if row.get("uc_id") else "Cs ID", "removed_on": removal_date(r9) or "", "event": "",
+                      "mrn": r9.get("mrn"), "row_mrn": row.get("mrn"), "back_by": reentered_2b[back["pid"]]}):
+                flags.append("different MRN: %s %s handoff row carries MRN %s, the record (back today by %s) has MRN %s: asked"
+                             % (back["pid"], row.get("doc"), row.get("mrn"), reentered_2b[back["pid"]], r9.get("mrn")))
+            continue
         if hit:
             if rr and hit.get("room") not in (None, "?", rr):  # the room is reported, never used to identify
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, hit.get("room"), hit["pid"]))
             continue
-        same = [c for c in census.values() if len(name_tokens(nm)) >= 2 and name_sim(nm, c["name"]) >= 0.5]
         if same:
             if rr and same[0].get("room") not in (None, "?", rr):
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, same[0].get("room"), same[0]["pid"]))
@@ -1636,6 +1653,7 @@ def main():
                         r9["asked_transfer"] = rem; r9["asked_on"] = today   # once per removal (round 7)
                         flags.append("not re-entered: %s %s %s row DOA %s after the removal, but the row tells of a transfer: asked"
                                      % (pid, row.get("doc"), tag, ddmm(doa.isoformat())))
+                        kept_flags.setdefault(pid, []).append(flags[-1])
                     if not any(o["pid"] == pid for o in cs_offlist):   # round 12: still in the off-list block
                         cs_offlist.append({"pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
                                            "doc": row.get("doc"), "archived": r9.get("archived"), "row": row})
@@ -1647,6 +1665,8 @@ def main():
                     # another MRN, while the removed record has an MRN: it may be another patient with the same name (and
                     # would carry this record's history): a question, the re-entry withheld; the row stays in the off-list block
                     r9 = reg.p[pid]
+                    if other:
+                        mrn_pending.add(pid)
                     if (r9.get("asked_byname") != rem or r9.get("asked_on") == today) and ask_q(
                             {"kind": "reentry_mrn" if other else "reentry_name", "pid": pid, "name": r9["name"],
                              "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?", "doc": row.get("doc"), "tag": tag,
@@ -1655,15 +1675,23 @@ def main():
                         flags.append("not re-entered: %s %s %s row %s after the removal %s (the record has MRN %s): asked"
                                      % (pid, row.get("doc"), tag, ev, ("carries a different MRN %s" % row.get("mrn")) if other
                                         else "names them by name only", r9.get("mrn")))
+                        if not other:   # a different-MRN flag and question always stay
+                            kept_flags.setdefault(pid, []).append(flags[-1])
                     if not any(o["pid"] == pid for o in cs_offlist):
                         cs_offlist.append({"pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
                                            "doc": row.get("doc"), "archived": r9.get("archived"), "row": row})
+                    continue
+                if ev and pid in mrn_pending:
+                    # round 14: an earlier row named this record under a DIFFERENT MRN: that question stands; no re-entry
+                    flags.append("not re-entered: %s %s %s row %s: a different-MRN question for this record is pending"
+                                 % (pid, row.get("doc"), tag, ev))
                     continue
                 if ev:
                     reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""
                     rb = parse_bed(row["room"]) if rr else (None, None, None)
                     rec1 = touch(pid, nm, None, rb[0], rb[1], "ward")
                     rec1["reentered"] = "handoff %s %s row %s" % (row.get("doc"), tag, ev)
+                    reentered_2b[pid] = rec1["reentered"]
                     if row.get("uc_id") and "uc" not in rec1["tags"]:
                         rec1["tags"].append("uc")
                     flags.append("re-entered: %s %s" % (pid, rec1["reentered"]))
@@ -1675,6 +1703,7 @@ def main():
                     r9["asked_reentry"] = rem; r9["asked_on"] = today   # a same-day re-run asks again
                     flags.append("not re-entered: %s %s %s row with no event dated after the removal %s (same stay or undated tag)"
                                  % (pid, row.get("doc"), tag, ddmm(rem)))
+                    kept_flags.setdefault(pid, []).append(flags[-1])
             nd = None if rem else row_newest(row, today)
             if not rem and pid not in removed_today and arc < today and nd and nd.isoformat() > arc:
                 # rule B: a Cs ID / UC ID row dated after the removal brings the patient back on the service
@@ -1682,6 +1711,7 @@ def main():
                 rb = parse_bed(row["room"]) if rr else (None, None, None)
                 rec1 = touch(pid, nm, None, rb[0], rb[1], "ward")
                 rec1["reentered"] = "handoff %s %s row %s" % (row.get("doc"), "UC ID" if row.get("uc_id") else "Cs ID", ddmm(nd.isoformat()))
+                reentered_2b[pid] = rec1["reentered"]
                 if row.get("uc_id") and "uc" not in rec1["tags"]:
                     rec1["tags"].append("uc")
                 flags.append("re-entered: %s %s" % (pid, rec1["reentered"]))
@@ -1707,8 +1737,10 @@ def main():
     if any(o["pid"] in back for o in cs_offlist):
         gone = {o["pid"] for o in cs_offlist if o["pid"] in back}
         cs_offlist[:] = [o for o in cs_offlist if o["pid"] not in gone]
-        member_q[:] = [q for q in member_q if not (q.get("pid") in gone and q.get("kind") in ("reentry", "reentry_name", "reentry_mrn", "doa_transfer"))]
-        flags[:] = [f for f in flags if not any(f.startswith("not re-entered: %s " % g) for g in gone)]
+        # round 14: a different-MRN question (reentry_mrn) is never dropped; only the kept-off questions and their own flags
+        member_q[:] = [q for q in member_q if not (q.get("pid") in gone and q.get("kind") in ("reentry", "reentry_name", "doa_transfer"))]
+        drop = {f for g in gone for f in kept_flags.get(g, [])}
+        flags[:] = [f for f in flags if f not in drop]
     # 2c. A fresh Pediatrics row tagged Cs ID (or UC ID) whose MRN is neither on the census nor in the service list's
     # removed[] becomes one question for Chris (run.py prep: a [membership] run item); it changes nothing here.
     cen_mrns = {mrn_norm(c.get("mrn")) for c in census.values()} - {""}

@@ -1159,6 +1159,41 @@ for tag, recs, wards, chk in [
     c13, f13, q13, cen13 = r12(tag, recs, wards)
     ok("r13_" + tag, chk(c13, f13, q13, cen13), (sorted(c13), f13, q13))
 
+# ======================================================================= round 14: a different MRN always asks; validate_synth gate
+SO14 = os.path.join(W, "synth14.py")
+write(SO14, "SYNTH = {}\nSIGNED_OFF = {}\n")
+def vs14(tag):
+    r = subprocess.run([sys.executable, os.path.join(I, "validate_synth.py"), SO14, os.path.join(X6, "r12_" + tag, "o", "census.json"), iso(0)],
+                       capture_output=True, text=True)
+    return r.stdout + r.stderr
+for tag in ("h2_withheld_then_cl", "h5_noevent_then_cl"):
+    out14 = vs14(tag)
+    ok("r14_%s_validate_synth_no_signed_off" % tag, "missing entry for P0004" in out14 and "SIGNED_OFF needs a one-liner" not in out14, out14)
+def W14(first, second):
+    return [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False), first, second]
+fl14 = ward("Mike Member", "712", "new admission (%s) febrile" % dm(0), doa=dm(-1), mrn="800999")
+icu14 = dict(ward("Mike Member", "ICU3", "Cs ID %s new fever" % dm(-1), doa=""), doc="icu")
+c14, f14, q14, cen14 = r12("r14_other_mrn_then_cl", {"P0001": A11(), "P0004": MM12()}, W14(fl14, icu14))
+ok("r14_other_mrn_then_byname_cl_stays_off", "P0004" not in c14 and [x["kind"] for x in q14] == ["reentry_mrn"] and "different MRN 800999" in f14
+   and "a different-MRN question for this record is pending" in f14 and any(o["pid"] == "P0004" for o in cen14["cs_id_offlist"]), (sorted(c14), f14, q14))
+c14, f14, q14, cen14 = r12("r14_cl_then_other_mrn", {"P0001": A11(), "P0004": MM12()}, W14(icu14, fl14))
+ok("r14_byname_cl_then_other_mrn_asks", "P0004" in c14 and [x["kind"] for x in q14] == ["reentry_mrn"] and "re-entered: P0004 handoff icu" in f14
+   and "different MRN: P0004 floors handoff row carries MRN 800999" in f14 and not cen14["cs_id_offlist"]
+   and "back on the list today by the handoff icu" in runmod.membership_item(q14[0]), (sorted(c14), f14, q14))
+c14, f14, q14, cen14 = r12("r14_name_check_then_cl", {"P0001": A11(), "P0004": MM12()},
+                           W14(ward("Member Mike", "712", "(%s) ok" % dm(0), doa=dm(-1)), ward("Mike Member", "714", "new admission (%s)" % dm(0), doa=dm(-1)))
+                           + [icu14])   # name_check, then a withheld DOA row (off-list), then a re-entering row
+ok("r14_name_check_flag_and_question_stay", "P0004" in c14 and [x["kind"] for x in q14] == ["name_check"]
+   and "does not carry the record's name words: asked" in f14, (sorted(c14), f14, q14))
+for rs in ("", None, "not on today's ID Active Patients list"):
+    asM14 = as_pt("Mike Member", "800004", "712", [order("Vanco", -12)])
+    tg = "r14_as_keeps_reason_%s" % ("none" if rs is None else ("empty" if rs == "" else "legacy"))
+    c14, f14, q14 = xrun(tg, E0, {"P0001": A11(), "P0004": MM12(archived_reason=rs)}, R12, asl=[asA11, asM14],
+                         wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False)],
+                         yday={"list_date": iso(-1), "patients": [asA11, asM14]})
+    st14 = J(os.path.join(X6, tg, "o", "state_matched.json"))["patients"]["P0004"]
+    ok(tg, "P0004" not in c14 and st14.get("archived_reason") == rs and st14.get("archived") == MM12()["archived"], (f14, st14))
+
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
 os.makedirs(B)

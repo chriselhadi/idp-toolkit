@@ -367,6 +367,11 @@ def _dm(iso):
 
 def membership_item(x):
     """A [membership] run item from match.py's out/membership_q.json (Chris 10.12.2026)."""
+    if x.get("kind") == "reentry_mrn" and x.get("back_by"):   # round 14: back today by another row; this row, another MRN
+        return ("[membership] %s %s: %s handoff %s row carries a different MRN (%s; that record: MRN %s), while the record is back "
+                "on the list today by the %s: same patient, or a new patient with the same name (to be added)?"
+                % (x.get("room") or "?", x.get("name") or "?", x.get("doc") or "?", x.get("tag") or "Cs ID",
+                   x.get("row_mrn") or "?", x.get("mrn") or "?", x.get("back_by")))
     if x.get("kind") == "reentry_mrn":   # round 12: the row carries a different MRN than the removed record
         return ("[membership] %s %s: %s handoff %s row %s after the removal %s carries a different MRN (%s; that record: MRN %s): "
                 "kept off the list; same patient (re-add) or a new patient with the same name?"
