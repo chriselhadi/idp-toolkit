@@ -21,6 +21,9 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SHORT COURSES 
           transfer, Dialyse, fortgesetzt, weiter, restart, followed by, after ...), brand or unknown names (Tazocin,
           Rocephin, Cefiderocol), long-acting drugs by either name, AS names both ways, a once order on today's AS list,
           an AS list not of today, an unread AS row, no listed_since
+  R4      BD / TDS / QDS / b.i.d. / hourly / x5d / course / maintenance / pharmacy / due / again / re-given / kept on,
+          full-width text (NFKC), long-term prophylaxis (PJP, CMV, HSV, antifungal, suppression; prophylaxis alone is no
+          reason), another hospital's ER dose hidden unless the note says it went on, not_applied as a list
   C4      match.py: listed_since on every census patient (first_seen; a re-entry starts a listing that day and keeps it)
   D1      against the code before the change (commit pinned in tests/pinned_tree.py): run.py prep and build on the
           stage, where no line is under 24 hours, give the same files (the Recap and the WhatsApp Handout byte
@@ -64,7 +67,7 @@ T = "2026-12-10"
 ok("t1_er_shot_hidden", SC("Flagyl x1 x1 08/12 (ER)", T, [], T) and SC("Flagyl x1 x1 08/12 (emergency)", T, [], T))
 ok("t1_intra_op_and_rrt_hidden", SC("Ceftriax IV x1 x1 08/12 (intra-op)", T, [], T) and SC("Ecalta IV x1 x1 08/12 (at the RRT)", T, [], T)
    and all(SC("Cefazolin IV x1 x1 08/12 (%s)" % n, T, [], T) for n in ("intraop", "peri-op", "periop", "pre-op", "OR", "theatre",
-                                                                      "procedure", "prophylaxis", "proph")))
+                                                                      "procedure", "surgical prophylaxis")))
 ok("t1_no_note_or_other_note_shown", not SC("Flagyl x1 x1 08/12", T, [], T) and not SC("Flagyl x1 x1 08/12 (single shot)", T, [], T)
    and not SC("Cefazolin IV x1 x1 08/12 (or so)", T, [], T) and not SC("Flagyl x1 x1 08/12 (pulse)", T, [], T)
    and not SC("Flagyl x1 x1 08/12 (dose when febrile)", T, [], T))
@@ -91,7 +94,7 @@ ok("r2a_named_regimen_one_segment_shown", not any(SC(l, T, [], T) for l in (
 ok("r2b_approximate_date_shown", not SC("Flagyl x1 x1 ~08/12 (ER)", T, [], T))
 NOTES = ["x1, q8h from 09/12", "followed by q12h", "load, q12h after", "LD 25mg/kg", "until 12/12", "for 7 days", "planned 14d",
          "cont'd", "cont. by ward", "contd", "on going", "ongoing", "iHD", "HD", "random", "TDM", "AUC", "since 01/12 at outside hospital",
-         "other hospital", "transfer", "Dialyse", "fortgesetzt", "weiter", "restart", "still on", "trough", "level 14", "after HD",
+         "transfer", "Dialyse", "fortgesetzt", "weiter", "restart", "still on", "trough", "level 14", "after HD",
          "CRRT", "CVVH", "SLED", "PD", "once then q48h", "then TID", "redose", "to repeat", "next dose due", "prior to adm", "PTA",
          "at home", "continue", "6 d outpatient before adm", "BID", "x1 then OD", "loading"]
 ok("r3_continuation_notes_shown", [n for n in NOTES if SC("Mero IV x1 x1 08/12 (ER, %s)" % n, T, [], T)] == [])
@@ -112,6 +115,24 @@ ok("r3_once_order_on_the_as_list_kept", datamodel.hide_short_courses(EF, {"liste
 ok("r3_no_first_seen_nothing_hidden", datamodel.hide_short_courses(EF, {"listed_since": None}, T, T)[1] == [])
 ok("r2g_listing_day_dose", not SC("Vanco IV x1 x1 09/12", T, [], "2026-12-09") and SC("Mero IV x1 x1 09/12 (ER)", T, [], "2026-12-09")
    and not SC("Vanco IV x1 x1 09/12 (ER)", "2026-12-09", [], "2026-12-09"))
+
+# ---- round 4: more continuation words, full-width text, long-term prophylaxis, another hospital's ER
+R4 = ["BD", "TDS", "QDS", "b.i.d.", "t.i.d.", "8 hourly", "x5d", "x 7 d", "course", "maintenance", "per pharmacy", "dose due 11/12",
+      "due tonight", "again tonight", "re-given", "regiven", "kept on", "\uff51\uff18\uff48", "PJP", "CMV", "HSV", "antifungal",
+      "suppression", "long-term", "long term"]
+ok("r4_continuation_words_shown", [n for n in R4 if SC("Mero IV x1 x1 08/12 (ER, %s)" % n, T, [], T)] == [])
+ok("r4_long_term_prophylaxis_shown", [l for l in ("Bactrim PO x1 x1 08/12 (PJP prophylaxis)", "Valganci PO x1 x1 08/12 (CMV prophylaxis)",
+    "Fluco PO x1 x1 08/12 (prophylaxis)", "Acyclo PO x1 x1 08/12 (proph)", "Fluco PO x1 x1 08/12 (ER, antifungal prophylaxis)")
+    if SC(l, T, [], T)] == [] and SC("Cefazolin IV x1 x1 08/12 (surgical prophylaxis)", T, [], T))
+ok("r4_other_hospital_er_hidden", SC("Flagyl x1 x1 08/12 (other hospital ER)", T, [], T) and SC("Flagyl x1 x1 08/12 (SJH ER)", T, [], T)
+   and SC("Ceftriax IV x1 x1 08/12 (ER at outside hospital)", T, [], T))
+ok("r4_other_hospital_going_on_shown", [n for n in ("other hospital ER, on it since", "ER at outside hospital since 01/12",
+    "SJH ER, still on", "other hospital ER, q8h there", "other hospital ER for 3 days", "other hospital ER, on") if SC("Flagyl x1 x1 08/12 (%s)" % n, T, [], T)] == [])
+ER_REAL = {"issues": [{"dx": "Colitis (08/12) | - | resolved", "abx": ["Flagyl x1 x1 08/12 (other hospital ER)"]}], "abx_other": []}
+ok("r4_real_wording_hidden_for_a_new_patient", datamodel.hide_short_courses(ER_REAL, {"name": "Nora Sample", "listed_since": T}, T, T)[1]
+   == ["Flagyl x1 x1 08/12 (other hospital ER)"])
+ok("r4_not_applied_as_a_list", datamodel.hide_short_courses(dict(ER_REAL, not_applied=[{"drug": "Metronidazole", "why": "x"}]), {"listed_since": T}, T, T)[1] == []
+   and datamodel.hide_short_courses(dict(ER_REAL, not_applied=["Flagyl"]), {"listed_since": T}, T, T)[1] == [])
 
 # hide_short_courses on an entry: census record keys, not census "new"
 E = {"issues": [{"dx": "Cholangitis (08/12) | ERCP 09/12 | improving", "abx": ["Mero IV q12h x1 09/12, 10/12-"]},

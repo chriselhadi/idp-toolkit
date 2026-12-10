@@ -6,6 +6,7 @@ those strings into records with real dates, so the dashboard, the research table
 read the same structure. Pure functions, no I/O, no patient data.
 """
 import datetime as dt
+import unicodedata
 import os
 import re
 import sys
@@ -195,16 +196,19 @@ def patient_record(pid, rec, ref):
 # ------------------------------------------------------------------ antimicrobials under 24 hours (Chris 10.12.2026)
 # "For antibiotics that last < 24h, do not mention them in the new patients." A WHITELIST (review round 3): a line is
 # hidden only when it is one exact dose before the listing, its note names an explicit one-shot reason (ER, intra-op,
-# RRT, prophylaxis ...), nothing in the note hints at continuation, the drug is a known one with no AS order and not
+# RRT, surgical prophylaxis ...), nothing in the note hints at continuation, the drug is a known one with no AS order and not
 # long acting. Any other line, a line with no note among them, stays: an active drug wrongly hidden is worse than an
 # extra mention.
-REASON_RE = re.compile(r"\b(?:ER|OR|RRT)\b|(?i:\bemergency|\bintra.?op|\bperi.?op|\bpre.?op|\btheatre|\bprocedur"
-                       r"|\bprophyla|\bproph\b)")
+REASON_RE = re.compile(r"\b(?:ER|OR|RRT)\b|(?i:\bemergency|\bintra.?op|\bperi.?op|\bpre.?op|\btheatre|\bprocedur|\bsurgical)")
 KEEP_RE = re.compile(r"trough|level|\brandom\b|\bTDM\b|\bAUC\b|dialys|\bi?HD\b|\bCRRT\b|\bCVVH|\bSLED\b|\bPD\b"
                      r"|once then|\bthen\b|followed by|\bafter\b|\bLD\b|\bload|\bcont\b|\bcont[.'\u2019]|\bcontd\b|continu"
                      r"|on.?going|\buntil\b|planned|re-?dose|repeat|next dose|restart|still on|before adm|prior to adm|\bPTA\b"
-                     r"|outpatient|outside hospital|other hospital|transfer|at home|\bhome\b|weekly|long.acting"
-                     r"|benzathine|bicillin|fortgesetzt|weiter", re.I)
+                     r"|outpatient|transfer|at home|\bhome\b|weekly|long.acting|benzathine|bicillin|fortgesetzt|weiter"
+                     r"|\bBD\b|\bTDS\b|\bQDS\b|[bt]\.i\.d|hourly|\bx\d+\s*d\b|course|maint|pharmac|dose due|\bdue\b|again"
+                     r"|re-?given|kept on|\bPJP\b|\bCMV\b|\bHSV\b|antifungal|suppress|long.term", re.I)
+# a dose at another hospital (ER before the transfer) is a one-shot; it keeps the line only with a sign it went on
+OTHER_HOSP_RE = re.compile(r"other hospital|outside hospital|\bSJH\b", re.I)
+OTHER_ON_RE = re.compile(r"\bsince\b|\bon\b", re.I)
 NOTE_DATE_RE = re.compile(r"\b\d{1,2}/\d{1,2}\b")
 NOTE_DURATION_RE = re.compile(r"\b\d+\s*-?\s*(?:d|days?|wks?|weeks?|h|hrs?|hours?)\b", re.I)
 LONG_ACTING = ("dalba", "orita", "benza", "bicillin", "fosfo", "azithro", "rezaf", "xydalba", "orbactiv", "kimyrsa",
@@ -258,6 +262,8 @@ def note_keeps(note):
     from freq import FREQ_RE
     if KEEP_RE.search(note) or NOTE_DATE_RE.search(note) or NOTE_DURATION_RE.search(note):
         return True
+    if OTHER_HOSP_RE.search(note) and OTHER_ON_RE.search(note):
+        return True
     return any(FREQ_RE.match(t) for t in re.findall(r"[A-Za-z0-9/?]+", note))
 
 
@@ -266,7 +272,7 @@ def short_course(line, today, as_drugs, listed_since):
     False). All of these must hold: (i) the frequency is x1 or ? and the one segment is 'x1 dd/mm' with an exact date
     (no '~'), before today and on or before listed_since (the first day of the current listing); (ii) the note names an
     explicit one-shot reason (REASON_RE: ER, emergency, intra-op, peri-op, pre-op, OR, theatre, RRT, procedure,
-    prophylaxis); (iii) the note shows no sign of continuation (note_keeps: a frequency token, a date, a duration, a
+    surgical; prophylaxis alone is no reason, long-term prophylaxis is given once too); (iii) the note shows no sign of continuation (note_keeps: a frequency token, a date, a duration, a
     KEEP_RE word); (iv) the drug is a known DRUG_SHORT drug (known_short); (v) the drug has no AS order today, standing
     or once (as_drugs, names compared through DRUG_SHORT both ways); (vi) it is not long acting. today and
     listed_since: ISO strings or dates."""
@@ -278,7 +284,7 @@ def short_course(line, today, as_drugs, listed_since):
     t, since = _as_date(today), _as_date(listed_since)
     if not sm or not t or not since:
         return False
-    note = m.group("note") or ""
+    note = unicodedata.normalize("NFKC", m.group("note") or "")   # full-width 'q8h' reads as q8h
     d = seg_start(sm.group(1), t)   # the renders' year rule; None (29/02 in a year without it) keeps the line
     if d is None or d >= t or d > since:
         return False
@@ -288,6 +294,13 @@ def short_course(line, today, as_drugs, listed_since):
     if not known_short(drug) or long_acting(drug, note, m.group("route")):
         return False
     return drug_canon(drug) not in {drug_canon(x) for x in as_drugs or []}
+
+
+def not_applied_drugs(e):
+    """The drugs an entry's not_applied names, canonical: a {drug: why} dict, or a list of names or of dicts."""
+    na = (e or {}).get("not_applied") or {}
+    items = na.keys() if isinstance(na, dict) else [x.get("drug", "") if isinstance(x, dict) else x for x in na if isinstance(x, (str, dict))]
+    return {drug_canon(d) for d in items if isinstance(d, str)}
 
 
 def hide_short_courses(e, c, today, list_date):
@@ -301,7 +314,7 @@ def hide_short_courses(e, c, today, list_date):
     since = (c or {}).get("listed_since")
     if not since or not isinstance(e, dict) or (c or {}).get("as_unread") or _as_date(list_date) != _as_date(today):
         return e, []   # no listing date, or no AS list of today (missing, stale, or the patient's row unread)
-    keep_drugs = {drug_canon(d) for d in (e.get("not_applied") or {})}
+    keep_drugs = not_applied_drugs(e)
     st = list((c or {}).get("as_standing") or []) + [o.get("drug") for o in (c or {}).get("as_orders") or [] if isinstance(o, dict)]
 
     def hide(line):

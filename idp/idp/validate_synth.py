@@ -138,7 +138,7 @@ def short_course_warnings(mod, cens, today, list_date):
     'once' also reads 'vomiting once'). New = listed_since today (census, match.py). (1) a hidden line whose drug, or
     its generic name, appears in the updates, the one_liner, id_plan or the WA lines; (2) a single 'x1' line from the ER, intra-op
     or at the RRT whose drug has a standing AS order today: probably the first of the course, check the line."""
-    from datamodel import short_course, drug_canon
+    from datamodel import short_course, drug_canon, not_applied_drugs
     from common import DRUG_SHORT
     out, WA = [], getattr(mod, "WA", {}) or {}
     if (list_date or "")[:10] != today:
@@ -147,7 +147,7 @@ def short_course_warnings(mod, cens, today, list_date):
         c = cens.get(pid) or {}
         if not isinstance(e, dict) or c.get("listed_since") != today or c.get("as_unread"):
             continue
-        st, na = c.get("as_standing") or [], {drug_canon(d) for d in (e.get("not_applied") or {})}
+        st, na = c.get("as_standing") or [], not_applied_drugs(e)
         allas = list(st) + [o.get("drug") for o in c.get("as_orders") or [] if isinstance(o, dict)]
         lines = [ab for iss in e.get("issues") or [] if isinstance(iss, dict) for ab in iss.get("abx") or []] + list(e.get("abx_other") or [])
         text = " ".join(x for x in list(e.get("updates") or []) + [e.get("one_liner")] + list(e.get("id_plan") or [])
