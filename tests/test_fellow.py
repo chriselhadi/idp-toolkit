@@ -271,7 +271,10 @@ if STAGE and os.path.isdir(STAGE):
 
     MAIN, ref = main_toolkit()
     if MAIN:
-        mm = subprocess.run(["git", "-C", _REPO, "diff", "--quiet", ref, "--", "idp/idp/match.py"]).returncode
+        import pinned_tree
+        # the fellow change left match.py alone: compared between the pinned commits (later changes to match.py, such
+        # as the phonetic keys of 08.12.2026, are tested by their own differentials)
+        mm = subprocess.run(["git", "-C", _REPO, "diff", "--quiet", ref, pinned_tree.BEFORE_PHONETIC, "--", "idp/idp/match.py"]).returncode
         ok("d1_match_py_unchanged", mm == 0)
         res, variants = {}, {"no_fellow": lambda d: json.dump(dict(service_list(PIDS), patients=[dict(q, fellow_edited=False)
                                                                                                  for q in service_list(PIDS)["patients"]]),
