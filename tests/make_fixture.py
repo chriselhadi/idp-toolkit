@@ -11,6 +11,7 @@ Writes <workdir>/in/:
   ams.json      AMS workbook blocks
   roster.txt    day 1 only: the ID Active Patients roster lines
   id_email.txt  day 2 only: the plain-text ID Active Patients email (email_roster.py makes roster.txt)
+  service_list.json day 2 only: the app's service list, removed[] holds the day-1 patient Raniya (10.12.2026)
 """
 import sys, os, io, json
 from email.message import EmailMessage
@@ -146,7 +147,11 @@ if DAY == 1:
     ]) + "\n")
 else:
     # Real-email shape: roster lines (no roster block), a consult note opening with a name,
-    # then *Updates* with a first-name line. Raniya is not mentioned: OFF today.
+    # then *Updates* with a first-name line. Raniya is still on the email's list; she leaves by a fellow removal in the
+    # app's service list (10.12.2026: update email text never removes anyone, so the fixture removes her the one
+    # automatic way; in/service_list.json, passed by run_e2e.sh and the stage).
+    write("service_list.json", json.dumps({"last_edit_at": "2026-09-06T18:00:00+00:00", "patients": [], "removed": [
+        {"name": "RANIYA Kilo JULIET", "mrn": "100011", "removed_at": "2026-09-06T17:00:00+00:00"}]}, indent=1) + "\n")
     write("id_email.txt", "\n".join([
         "Good morning all,", "",
         "*708B Alpha Tester One (UC)* CH",
@@ -157,7 +162,8 @@ else:
         "ER IN India Tester Nine ?",
         "311 Mike Tester Eleven",
         "409 November Tester Twelve CH",
-        "312 Oscar Tester Fourteen MA", "",
+        "312 Oscar Tester Fourteen MA",
+        "707A RANIYA Kilo JULIET MA", "",
         "Lima Tester Ten Admitted today with fever and flank pain, UCx sent, on ceftriaxone.", "",
         "*Updates*",
         "Alpha",

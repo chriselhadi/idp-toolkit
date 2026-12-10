@@ -5,8 +5,8 @@ Usage: test_stages.py <toolkit idp/idp dir> <workdir> <day-1 run dir> <day-2 run
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "STAGES TESTS OK" at the end.
 
   A. run.py prep / build / post on the e2e day-2 fixture: STAGE OK lines, post_ops INDEX, chkw, a failed gate
-  B. membership (match.py): removal only by a fellow removal, a sign-off email or a newer full roster block;
-     absence alone = "possibly gone"; re-entry by AS list, handoff Cs ID row or email dated after the removal
+  B. membership (match.py): removal only by a fellow removal (10.12.2026: a sign-off email or a roster block that omits a
+     patient only asks); absence alone = "possibly gone"; re-entry by AS list or handoff Cs ID row (an email only asks)
   C. AS list missing by 08:00: rooms from yesterday's list, one-line Delta Report, missed day carried to the next delta
   D. learned rules: plain-answer rules "proposed", RULE: lines "active", promote after one email, undo, active_rules
   E. coverage gate: misses, waivers, tolerant matching
@@ -58,6 +58,7 @@ for f in ("wards.json", "ams.json", "as_today.json"):
     shutil.copy(os.path.join(D2, "in", f), os.path.join(S, "in", f))
 shutil.copy(os.path.join(D2, "in", "roster.txt"), os.path.join(S, "in", "roster.txt"))
 shutil.copy(os.path.join(D2, "in", "id_email.txt"), os.path.join(S, "in", "email_today.txt"))
+shutil.copy(os.path.join(D2, "in", "service_list.json"), os.path.join(S, "in", "service_list.json"))   # Raniya's removal (10.12.2026)
 shutil.copy(os.path.join(D1, "out", "state_new.json"), os.path.join(S, "in", "state.json"))
 J(os.path.join(S, "in", "bfq.json"), {})
 write(os.path.join(S, "in", "cultures.txt"),
@@ -129,7 +130,8 @@ write(os.path.join(S, "synth_delta.py"), "\n".join([
     "WAIVED = %r" % {alpha: [{"item": "Blood I 900101: Klebsiella pneumoniae", "reason": "fixture: blood isolate left out on purpose"}]},
     ""]))
 write(os.path.join(S, "out", "roster_out.txt"),   # the agent resolves the room and initials of the consult-note patient
-      open(os.path.join(D2, "in", "roster.txt")).read().replace("*?* Lima Tester Ten (new) ?", "*206* Lima Tester Ten (new) CH"))
+      "".join(l for l in open(os.path.join(D2, "in", "roster.txt")).read().replace("*?* Lima Tester Ten (new) ?", "*206* Lima Tester Ten (new) CH")
+              .splitlines(True) if "RANIYA" not in l))   # Raniya was removed in the app (service list): not on the ID list
 rc, o = run(RUN, "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S)
 ok("build_stage_ok", rc == 0 and "STAGE OK: build 2026-09-07" in o, o)
 ok("build_gates_seen", all(x in o for x in ("APPLY OK", "0 errors", " 0 unexplained", "COVERAGE OK: ", "1 waived", "BUILD OK",
@@ -466,7 +468,9 @@ def match(out, *extra, email="email.txt", state_p="state.json", as_t="as_today.j
 
 cen, c, fl = match("m1")
 ok("member_fellow_removal", "P0003" not in cen and "removed: Charlie Example (P0003): removed by a fellow in the service list" in fl, fl)
-ok("member_signed_off_email", "P0004" not in cen and "signed off" in fl.split("(P0004)")[1].splitlines()[0], fl)
+# ask-only free text (Chris 10.12.2026): a sign-off line in an update email asks, never removes
+mq1 = J(os.path.join(M, "m1", "membership_q.json"))
+ok("member_signed_off_email_asks", "P0004" in cen and "removed: Delta Example" not in fl and any(q.get("pid") == "P0004" for q in mq1), fl)
 ok("member_absence_never_removes", "P0002" in cen and "possibly gone: P0002 absent from AS list, handoffs and emails" in fl
    and cen["P0002"]["room"] == "702", fl)
 ok("member_kept_flag", "kept: Bravo Example (P0002)" in fl, fl)
@@ -474,15 +478,18 @@ ok("member_not_possibly_gone_when_seen", "possibly gone: P0001" not in fl and "p
 ok("member_reentry_as_list", "P0005" in cen and "re-entered: P0005 AS list standing therapy new since removal" in fl
    and cen["P0005"]["reentered"].startswith("AS list"), fl)
 ok("member_reentry_handoff", "P0006" in cen and "re-entered: P0006 handoff floors Cs ID row 27/11" in fl and cen["P0006"]["room"] == "706", fl)
-ok("member_reentry_email", "P0007" in cen and "re-entered: P0007 update email 2026-11-28" in fl and cen["P0007"]["room"] == "707", fl)
+ok("member_reentry_email_asks", "P0007" not in cen and "not re-entered: P0007 update email 2026-11-28 names them for ID: asked" in fl
+   and any(q.get("pid") == "P0007" and q.get("kind") == "email" for q in mq1), fl)
 ok("member_old_row_stays_off", "P0009" not in cen and any(o["pid"] == "P0009" for o in c["cs_id_offlist"]), c["cs_id_offlist"])
 st = J(os.path.join(M, "m1", "state_matched.json"))
 ok("member_removed_state", st["patients"]["P0003"]["active"] is False and st["patients"]["P0003"]["archived"] == "2026-11-28"
    and "removed by a fellow" in st["patients"]["P0003"]["archived_reason"])
 # a full roster block in a newer update email decides; an email older than the service list's last edit does not
-write(os.path.join(M, "email_block.txt"), "701 Alpha Example CH\n702 Bravo Example MA\n705 Echo Example CH\n")
+write(os.path.join(M, "email_block.txt"), "701 Alpha Example CH\n702 Bravo Example MA\n703 Charlie Example CH\n704 Delta Example CH\n"
+      "705 Echo Example CH\n")   # 10.12.2026: a full block names at least half of the list
 cen, c, fl = match("m2", email="email_block.txt")
-ok("member_roster_block_omits", "P0008" not in cen and "omitted from the full roster block" in fl and "P0002" in cen, fl)
+ok("member_roster_block_omits_asks", "P0008" in cen and "removed: Hotel Example" not in fl and "P0002" in cen
+   and any(q.get("pid") == "P0008" for q in J(os.path.join(M, "m2", "membership_q.json"))), fl)
 write(os.path.join(M, "email_old.txt"), "=== 2026-11-27T08:00:00\n701 Alpha Example CH\n702 Bravo Example MA\n705 Echo Example CH\n")
 cen, c, fl = match("m3", email="email_old.txt")
 ok("member_old_block_ignored", "P0008" in cen and "omitted from" not in fl, fl)

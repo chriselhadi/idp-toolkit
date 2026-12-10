@@ -50,8 +50,10 @@ prep (after the morning gather; inputs under in/):
                  Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]; --service-lists
                  in/service_lists/*.json (every other service list file since the last run) and --edits in/edits.json
                  (app 'Final note on leaving the ID list' edits): removals from the last run's day on; out/membership_q.json ->
-                 one [membership] run item per stale handoff tag of a removed patient (once per removal) and per
-                 patient dropped after 2 complete runs absent from every source (Chris 10.12.2026)
+                 one [membership] run item per patient and run: a stale handoff tag of a removed patient (once per
+                 removal), update email free text (ask-only: never removes or re-enters), a removed patient back on
+                 the roster, a patient dropped after 2 complete runs absent from every source; [note] items for a
+                 doc that paused the count and for malformed removal sources (Chris 10.12.2026)
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt
   fellow edits   in/service_list.json + out/census.json -> out/fellow_edits.txt/.json: fellow-edited write-ups of census
                  patients (pid, else MRN), the text as written (ASCII folded), Plan block first, labelled "Service list,
@@ -365,12 +367,22 @@ def _dm(iso):
 
 def membership_item(x):
     """A [membership] run item from match.py's out/membership_q.json (Chris 10.12.2026)."""
+    if x.get("kind") == "note":   # round 6: malformed inputs read as absent
+        return "[note] " + str(x.get("text") or "")
+    if x.get("kind") in ("email", "doa_transfer", "as_nodate"):
+        why = x.get("why") or {"doa_transfer": "%s handoff %s row with an admission date after the removal %s, but the row tells of a "
+                                               "transfer (same stay?): re-add?" % (x.get("doc") or "?", x.get("tag") or "Cs ID", _dm(x.get("removed_on"))),
+                               "as_nodate": "off the list since %s, on the AS list (%s) with orders that carry no start date: re-add?"
+                                            % (_dm(x.get("removed_on")), x.get("drugs") or "?")}.get(x.get("kind"), "re-add?")
+        line = (' update email %s: "%s":' % (_dm((x.get("ts") or "")[:10]), x.get("line"))) if x.get("line") else ""
+        return "[membership] %s %s:%s %s" % (x.get("room") or "?", x.get("name") or "?", line, why)
     if x.get("kind") == "paused":   # round 4: a handoff doc short or missing paused the absence count
         return "[note] Absence count paused today: the %s doc was %s with %s patient row(s) (last runs %s)" % (
             x.get("slot"), x.get("status"), x.get("rows"), ", ".join(str(r) for r in x.get("hist") or []) or "none")
-    if x.get("kind") == "discharge":   # round 3: a non-strict discharge or sign-off line in an update email
-        return "[membership] %s %s: update email %s: \"%s\": %s" % (x.get("room") or "?", x.get("name") or "?",
-            _dm((x.get("ts") or "")[:10]), x.get("line") or "", x.get("why") or "discharged? remove from the list?")
+    if x.get("kind") == "discharge":   # ask-only free text (Chris 10.12.2026): a line in an update email, nothing changed
+        src = ('update email %s: "%s":' % (_dm((x.get("ts") or "")[:10]), x.get("line"))) if x.get("ts") else ('"%s":' % x.get("line"))
+        return "[membership] %s %s: %s %s" % (x.get("room") or "?", x.get("name") or "?", src,
+                                              x.get("why") or "discharged or signed off? remove from the list?")
     if x.get("kind") == "roster":   # round 5: removed by us, back on the app's list with no event since
         return ("[membership] %s %s: on today's roster (service list) but removed %s with no event since: kept off the list; "
                 "back on the list?" % (x.get("room") or "?", x.get("name") or "?", _dm(x.get("removed_on"))))
