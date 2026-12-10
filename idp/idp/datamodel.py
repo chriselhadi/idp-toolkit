@@ -11,6 +11,7 @@ import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from segdates import seg_start, seg_end  # noqa: E402
 from freq import FREQ_RE, freq_class  # noqa: E402  the reader token (07.12.2026): every old token plus TIW, MWF, BIW, qod ... (freq.py)
 
 # The one route set (stage 2 review, 10.12.2026), imported by validate_synth: WRITTEN_ROUTES are the forms the synthesis
@@ -165,18 +166,25 @@ def parse_abx(line, ref, issue=None):
             rec["parse_ok"] = False
             continue
         single, a, dash, b = sm.group(1), sm.group(2), sm.group(3), sm.group(4)
-        s_date, s_approx = (None, False) if a == "?" else parse_day(a, ref)
+        # year boundary (08.12.2026; review 10.12.2026): a start as segdates.seg_start (at most 7 days ahead, never a
+        # start 11 months ago read as ahead), the end against its own start (segdates.seg_end)
+        s_date, s_approx = (None, False) if a == "?" else (seg_start(a, ref), a.startswith("~"))
+        unreadable = False
         if single or (not dash and not b):            # x1 03/09 or a bare date: one dose
             e_date, e_approx, is_open = s_date, s_approx, False
         elif dash and not b:                            # 03/09- running
             e_date, e_approx, is_open = None, False, True
         else:
-            e_date, e_approx = parse_day(b, ref)
+            e_approx = b.startswith("~")
+            e_date = seg_end(b, s_date) if s_date else parse_day(b, ref)[0]
+            unreadable = bool(s_date) and e_date is None   # 29/02 in a year without it, a reversed segment: not running
             is_open = False
         days = 0
-        if s_date:
+        if unreadable:
+            rec["parse_ok"] = False
+        elif s_date:
             end = e_date or ref
-            days = max(0, (end - s_date).days)  # end minus start: started today = 0, one dose = 0
+            days = max(0, (end - s_date).days)  # end minus start: started today = 0, one dose = 0, a start ahead = 0
         is_single = bool(single) or (not dash and not b)
         change = bool(p_route or p_freq)
         route = p_route or base[0]

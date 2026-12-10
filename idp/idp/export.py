@@ -199,7 +199,8 @@ def build(run_dir, date):
         "schema": SCHEMA_VERSION, "kind": "idp_dashboard", "date": date,
         "generated": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         "run_status": read_text(os.path.join(o, "run_status.txt")).strip(),
-        "flags": [l for l in read_text(os.path.join(o, "flags.txt")).splitlines() if l.strip()],
+        "flags": [l for l in read_text(os.path.join(o, "flags.txt")).splitlines()
+                  if l.strip() and not l.startswith("phonetic candidate:")],   # name candidates stay out of the app (08.12.2026)
         "counts": {"census": len(patients), "new": sum(p["new"] for p in patients), "uc": sum(p["uc"] for p in patients),
                    "running_abx": sum(1 for p in patients for c in p["courses"] if c["running"]),
                    "pendings": sum(len(p["pendings"]) for p in patients),

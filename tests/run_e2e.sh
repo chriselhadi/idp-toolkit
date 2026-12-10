@@ -377,6 +377,8 @@ python3 "$T/tests/test_fellow.py" "$I" "$W/fellow" "$W/stages/stage" || fail fel
 python3 "$T/tests/test_freq.py" "$I" "$W/freq" "$W/stages/stage" || fail freq "tests/test_freq.py failed"
 # ---------------- Segments with their own frequency, no doses (stage 2 of the dose and frequency design, 10.12.2026) ----------------
 python3 "$T/tests/test_segments.py" "$I" "$W/segments" "$W/stages/stage" "$D2" || fail segments "tests/test_segments.py failed"
+python3 "$T/tests/test_phonetic.py" "$I" "$W/phonetic" "$W/stages/stage" || fail phonetic "tests/test_phonetic.py failed"
+python3 "$T/tests/test_year_boundary.py" "$I" "$W/year_boundary" "$W/stages/stage" || fail year_boundary "tests/test_year_boundary.py failed"
 
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"

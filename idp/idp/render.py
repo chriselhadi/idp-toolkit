@@ -7,6 +7,7 @@ Writes outdir/render.json and outdir/recap_concise.txt. Prints counts only.
 import sys, os, re, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm, ddmm, handout_vitals
+from segdates import seg_start, seg_end  # year boundary (08.12.2026)
 from validate_synth import load_synth, ABX_RE, PEND_RE
 from datamodel import parse_abx, has_change  # stage 2 (Chris 10.12.2026): segments with a regimen change
 import idp9  # OVERLAY_9
@@ -14,16 +15,16 @@ import idp9  # OVERLAY_9
 
 def seg_days(segs, today):
     """Days inside segments, each end minus start (open segment ends today; started today = D0). None if any date unknown."""
-    y = int(today[:4]); total = 0
+    ref = dt.date.fromisoformat(today); total = 0
     for seg in segs.split(", "):
         m = re.match(r"^~?(\d{2}/\d{2})-~?(\d{2}/\d{2})?$", seg)
         if m:
-            a = iso_from_ddmm(m.group(1), y); b = iso_from_ddmm(m.group(2), y) if m.group(2) else today
+            # year boundary (08.12.2026): the start against today, the end against its own start
+            a = seg_start(m.group(1), ref)
+            b = seg_end(m.group(2), a) if m.group(2) else ref
             if not a or not b:
                 return None
-            if a > today:  # a start after today means the drug is dated last year
-                a = iso_from_ddmm(m.group(1), y - 1)
-            total += (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days  # today - start (started today = D0), as the app counts
+            total += max(0, (b - a).days)  # today - start (started today = D0), as the app counts; a start after today adds 0
         elif seg.startswith("x1 "):
             total += 0  # a single dose adds no day
         else:
@@ -34,8 +35,8 @@ def seg_days(segs, today):
 def changed_days(ab, today):
     """(course D, ' (<freq> D<n>)' or '') for a line with a regimen change, from datamodel.parse_abx (stage 2, Chris
     10.12.2026: the day count is the course D plus the regimen D when the frequency class changed, e.g. 'D67 (TID D22)').
-    parse_abx reads each date in the year that puts it at most 31 days after today, so a course that crossed New Year
-    counts right (05/01: 01/10-15/11, 15/11- is D96). None for a line that does not read. A line with no regimen
+    parse_abx reads each start against today and each end against its own start (segdates, PR 55), so a course that
+    crossed New Year counts right (05/01: 01/10-15/11, 15/11- is D96). None for a line that does not read. A line with no regimen
     change never comes here: it keeps seg_days, byte for byte."""
     rec = parse_abx(ab, dt.date.fromisoformat(today))
     if not rec["parse_ok"] or not rec["segments"]:

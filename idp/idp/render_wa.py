@@ -28,6 +28,7 @@ Content rules (set by Chris, 08.09.2026):
 import sys, os, re, difflib, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm
+from segdates import seg_start, seg_end  # year boundary (08.12.2026)
 from validate_synth import load_synth, ABX_RE, DX_RE, PEND_RE
 from datamodel import dates_only, has_change  # stage 2 (Chris 10.12.2026): segments with a regimen change
 from render import changed_days  # noqa: E402  course D and regimen D of a changed line (datamodel.parse_abx)
@@ -48,19 +49,26 @@ def dmy(iso):
     return "%s/%s" % (iso[8:10], iso[5:7]) if iso else None
 
 
-def seg_bounds(segs, year):
-    """(first start ISO, last stop ISO or None) for a segment list; None start if unparseable."""
+def _iso(d):
+    return d.isoformat() if d else None
+
+
+def seg_bounds(segs, today):
+    """(first start ISO, last stop ISO or None) for a segment list; None start if unparseable. Year boundary
+    (08.12.2026): each start against today (seg_start), each end against its own start (seg_end)."""
+    ref = dt.date.fromisoformat(today)
     first, last, open_end = None, None, False
     for seg in segs.split(", "):
         m = re.match(r"^~?(\d{2}/\d{2})-~?(\d{2}/\d{2})?$", seg.strip())
         if m:
-            a = iso_from_ddmm(m.group(1), year)
-            b = iso_from_ddmm(m.group(2), year) if m.group(2) else None
+            s0 = seg_start(m.group(1), ref)
+            a = _iso(s0)
+            b = _iso(seg_end(m.group(2), s0)) if m.group(2) else None
         else:
             m2 = re.match(r"^x1 ~?(\d{2}/\d{2})$", seg.strip())
             if not m2:
                 continue
-            a = b = iso_from_ddmm(m2.group(1), year)
+            a = b = _iso(seg_start(m2.group(1), ref))
         if a and (first is None or a < first):
             first = a
         if b is None:
@@ -71,16 +79,15 @@ def seg_bounds(segs, year):
 
 
 def days(segs, today):
-    y = int(today[:4]); total = 0
+    ref = dt.date.fromisoformat(today); total = 0
     for seg in segs.split(", "):
         m = re.match(r"^~?(\d{2}/\d{2})-~?(\d{2}/\d{2})?$", seg.strip())
         if m:
-            a = iso_from_ddmm(m.group(1), y); b = iso_from_ddmm(m.group(2), y) if m.group(2) else today
+            a = seg_start(m.group(1), ref)   # year boundary (08.12.2026): the end against its own start
+            b = seg_end(m.group(2), a) if m.group(2) else ref
             if not a or not b:
                 return None
-            if a > today:
-                a = iso_from_ddmm(m.group(1), y - 1)
-            total += (dt.date.fromisoformat(b) - dt.date.fromisoformat(a)).days  # today - start (started today = D0), as the app counts
+            total += max(0, (b - a).days)  # today - start (started today = D0), as the app counts; a start after today adds 0
         elif seg.strip().startswith("x1 "):
             total += 0  # a single dose adds no day
         else:
@@ -106,7 +113,7 @@ def drug_text(ab, today):
     txt = "%s %s%s" % (head, segs, tail)
     if m.group("note"):
         txt += " (%s)" % m.group("note")
-    a, b = seg_bounds(dates_only(segs), int(today[:4]))
+    a, b = seg_bounds(dates_only(segs), today)
     return txt, a, b
 
 
@@ -173,7 +180,7 @@ def rx_short(abx, today):
         route = m.group("route") or ""
         head = m.group("drug") + ("" if route in ("", "IV") else " " + route)
         segs = m.group("segs")
-        a, _b = seg_bounds(dates_only(segs), int(today[:4]))
+        a, _b = seg_bounds(dates_only(segs), today)
         if has_change(segs):          # stage 2: the regimen changed, so the frequencies and the day counts print
             cd = changed_days(ab, today)
             tail = " D%d%s" % cd if cd and cd[1] else ""
