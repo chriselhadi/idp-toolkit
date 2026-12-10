@@ -631,25 +631,76 @@ unchanged:
   the synth writes is still a `WA ERROR`; the rendered line gets the full markup rule with only its paired strike
   tildes taken out;
 - `Support: ` is the pressor / oxygen support line (Chris 10.12.2026, spec 6.8 item 5), kept as written and counted
-  toward the 6 line limit. A hand-written line starting `On:` (any case) is decided by its content, never deleted
-  unless it holds antibiotics only:
-  - `On abx:`, antibiotics only (the patient's course names, a prefix of 4 letters or more, the antimicrobial stems of
-    `coverage_gate.DRUGS` without `levo`, `abx`) or `none`, `nil`, `off`: replaced by the rendered line, not counted
-    toward the 6 line limit; a `WA WARN` when it names a drug that is not a course of the synth;
-  - support only (the pressor words of `render_wa.PRESS_RE`, NC, HFNC, NRB, BiPAP, CPAP, NIV, vent, intubated, O2,
-    FiO2, PEEP, RA ...): becomes `Support: <as written>` with a `WA WARN`; `Levo` is an antibiotic only when the
-    patient has a Levo course, `Levophed` is always support;
-  - antibiotics and support: split on `,`, `;`, `+` and `and`; the antibiotics are replaced, the support parts kept as
-    `Support: <parts>` with a `WA WARN`;
-  - anything else (no course name of the patient, no support word: `On: hydrocortisone`): kept as written with a
-    `WA WARN`;
+  toward the 6 line limit. A hand-written line starting `On:` or `On abx:` (any case) is split on `,`, `;`, `+` and
+  `and` and read part by part; nothing but antibiotics is ever deleted:
+  - antibiotic parts (the patient's course names, a prefix of 4 letters or more, the antimicrobial stems of
+    `coverage_gate.DRUGS` without `levo`, `abx`, `none`, `nil`, `off`; in an `On abx:` line any part that is not
+    support): replaced by the rendered line, not counted toward the 6 line limit; a `WA WARN` when one names a drug
+    that is not a course of the synth;
+  - support parts (the pressor words of `render_wa.PRESS_RE`, NC, HFNC, NRB, BiPAP, CPAP, NIV, vent, intubated, O2,
+    FiO2, PEEP, RA ...): kept as `Support: ...` (the text as written when the line holds nothing else) with a
+    `WA WARN`; `Levo` is an antibiotic only when the patient has a Levo course, `Levophed` is always support;
+  - any other part (`hydrocortisone`): kept on a line of its own without the label, with a `WA WARN`, so a card never
+    carries two `On:` lines;
   - a converted line that repeats a `Support:` line (case, spaces and punctuation folded) is dropped with a `WA WARN`;
+  - the same course twice in the synth is shown once on `On:`;
 - a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA screen, MRSA nares;
   not the bare words blood, urine or stool, and not "cx team") and is not the first, an issue, On, Support or Plan line
   gets `Micro: ` in front; a line that already holds `Micro:` anywhere (any case) is left as is (never doubled), and
-  `Micro BCx ...`, `MICRO - BCx ...`, `Micro-BCx ...` or `Microbiology: BCx ...` becomes `Micro: BCx ...`
-  (`micro-organism ...` and a bare `Micro` stay as written).
+  `Micro BCx ...`, `MICRO - BCx ...`, `Micro-BCx ...` or `Microbiology: BCx ...` becomes `Micro: BCx ...`; without a
+  colon or dash only before a culture or specimen word or a date (`Micro wound swab 07/12`, `Micro 06/12 BCx`), so
+  `micro-organism ...`, `Micro organism grew`, `Microbiology team to call back` and a bare `Micro` stay as written.
+  Course starts are read with `segdates.seg_start`, ends with `segdates.seg_end` (PR 55).
 Doses and dashes stay forbidden (spec 1.3); checks_R text accepts the tilde.
+
+## Phonetic name matching (Chris 08.12.2026): candidates, flag only
+
+Chris: "Patient names are approximated phonetically, not by letters." `phonetic.py` writes a name as a rough phoneme
+key and keeps its consonant skeleton: kh, q, c and k one sound; sh and ch one; th, dh, d and z one; j, dj, g and gh
+one; a leading y before a vowel as j; ph as f; x as ks; h before a consonant dropped; every vowel and y after the first
+letter dropped (a leading vowel kept as one "a"); double letters single; token order and particles el, al, abou, bin ...
+ignored, and a particle joined to the name (abou, abu, bou, el + a consonant) taken off; Arabizi digits between two
+letters or leading a word mapped first (7 h, 5 kh, 8 gh, 9 q, 6 t, 2 and 3 nothing: A7mad / Ahmad, Fa6ima / Fatima;
+a trailing digit dropped: Fadi9 / Fadi); a leading ou before a vowel as w (Oualid /
+Walid); abd el / abdel- / abdul + a name joined into one token in a name of 3 tokens or more. The owner's own example names
+are in the owner's request, not in this repository; the tests use invented names that exercise the same rules
+(Bexuri / Beksury, Folmay / Pholmey, Karnuto / Qarnuto / Carnuto, Wuzelin / Wudhelin) and common first names (Marie /
+Mary, Joseph / Yusuf, Mohamad / Muhammad, Jamal / Gamal, Chadia / Shadia, Fatima / Fatmeh / Fatme, Aisha / Ayesha,
+Ghassan / Gassan).
+
+FLAG ONLY. Sound linking is deliberately NOT done: the second review of PR 54 found wrong attribution risks (a link by
+sound can put one patient's antimicrobials and cultures on another). The key is coarse on purpose (Rami and Rima share
+one, so do Omar and Amar). No patient, record or ward row is ever linked by sound; census.json, ward_rows.json and the
+state are exactly what they would be without it. match.py only adds lines to out/flags.txt:
+- `phonetic candidate: 'X' ~ P0012 (Y): NOT linked, flag only (age 65 and 64: within a year; sex M and M: agree;
+  MRN not compared (? and 1234); active record)`: a roster, AS list, email or Cs ID / UC ID handoff name that matched no
+  record by MRN, exact or close name, one line per state record that sounds alike. Ages: the source's and the record's
+  one-liner prefix; sex: M/F after an age, or male, man, boy / female, woman, girl in the leading header; MRN: same,
+  "MRNs equal", "MRNs differ (a and b)" or "MRN not compared"; whether the record is archived or removed.
+- `phonetic candidate: ward row 'X' (floors) ~ P0012 'Y': NOT linked, flag only (age 61 and 60: within a year; sex M and
+  M: agree; MRN not compared (5678 and ?))`: a non-Pediatrics ward row that sounds like a census patient none of whose rows
+  matched by MRN or name. The row's age is read from its leading header only.
+At most 30 candidate lines per run, one per (source name, record), most informative first (ages within a year, sexes
+agree, MRNs not differing; archived records last), then `phonetic candidate: N more not listed`. report.py leaves them
+out of the delta report's AMS conflicts, and export.py leaves them out of the dashboard bundle the AMS app reads. The roster and synthesis agent (with the sources) resolves each candidate:
+when it is the same patient, it writes the right name or an alias into roster.txt. An unresolved candidate goes ONLY
+into the reconciliation email, as a [membership] or [decision] run item (patient names only there); never into chat,
+the closing note or the push. Name matching elsewhere (id_list, email_roster, idp9
+ID-list pairing, coverage gate, state merge, AMS lookup) is unchanged.
+
+## Course segments across the new year (08.12.2026)
+
+A course segment's dd/mm dates are resolved in order (`segdates.py`): the start against today (the year that puts it
+at most 7 days ahead and less than 358 days back, `segdates.seg_start`: one reading for every dd/mm, so a start 11
+months ago is in the past, never a date ahead), the end against its own start (the same year, else the next when that
+is at most 183 days after the start: `segdates.seg_end`), so on 05/01/2027 `Mero IV q8h 20/12-03/01` runs 20/12/2026
+to 03/01/2027 and an end more than 31 days ahead stays ahead. A start after today adds 0 days (never a negative day
+count). An end that cannot be read (29/02 in a year without it, an end more than 183 days on in the next year) is
+not running: datamodel.parse_abx marks the course parse_ok False with 0 days. validate_synth (segment order and
+dates), datamodel.parse_abx (data model and export), render.seg_days and render_wa (Recap day counts, start order) use
+it. validate_synth errors on a segment whose end falls before its start unless it can cross the new year within 183
+days (`10/12-05/12` is a typo, `20/12-03/01` is not, `01/06-02/01` is an error), and on a segment date that is not a
+date (`29/02` in a year without it).
 
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)
 
