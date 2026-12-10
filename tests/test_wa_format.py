@@ -25,6 +25,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
       support; a converted line counts toward the 6 line limit, a replaced one does not
   O1  segments in any order: an open segment anywhere runs, closed ones by their latest end
   F1  an end that cannot be read (29/02 in a year without it, a wrap beyond half a year) is plain with a WA WARN
+  R2  (round 2 review) an On abx: line is split like an On: line (support kept, an unknown word an antibiotic); an
+      antibiotic and another part leave one On: line and the other part on its own line; a bare "Micro" takes the
+      colon only before a culture or specimen word or a date; starts read with segdates.seg_start (a start 11 months
+      ago is past); the same course twice is shown once
   M3  Micro: edge cases: "Microbiology:" and "Micro-BCx" take the colon form; "micro-organism" and a bare "Micro" do not
   D1  against the code before the change (commit pinned in tests/pinned_tree.py): run.py build gives the same files
       except out/wa_handout.txt, whose changes are On: lines and Micro: prefixes only; the Recap is byte identical
@@ -189,9 +193,25 @@ o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "Support: NE, 
 ok("s1_duplicate_support_resolved", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE, RA", "Plan: watch"]
    and "WA WARN B2: hand-written On: line duplicates a Support: line, dropped: On: NE, RA" in o, (c, o))
 o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: hydrocortisone since 06/12", "Plan: watch"])
-ok("s1_unrecognised_on_line_kept_with_warning", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "On: hydrocortisone since 06/12",
-                                                          "Plan: watch"]
-   and "WA WARN B2: hand-written On: line not recognised as antibiotics or support, kept as written" in o and "WA OK" in o, (c, o))
+ok("s1_unrecognised_on_line_kept_without_label", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "hydrocortisone since 06/12",
+                                                           "Plan: watch"]
+   and "WA WARN B2: hand-written On: line: not an antibiotic or support, kept on its own line: On: hydrocortisone since 06/12" in o
+   and "WA OK" in o, (c, o))
+# round 2 review (10.12.2026)
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On abx: Mero, NE since 06/12", "Plan: watch"])
+ok("r2_on_abx_line_keeps_its_support_part", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE since 06/12", "Plan: watch"]
+   and "WA WARN B2: hand-written On: line split, its support part kept as Support:" in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On abx: Mero, Zzzcillin", "Plan: watch"])
+ok("r2_on_abx_unknown_word_is_an_antibiotic", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"], (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: Mero, hydrocortisone", "Plan: watch"])
+ok("r2_mixed_antibiotic_and_other_one_on_line", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "hydrocortisone", "Plan: watch"]
+   and sum(1 for x in c if x.startswith("On:")) == 1 and "kept on its own line: On: Mero, hydrocortisone" in o, (c, o))
+o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "Micro organism grew on plate", "Microbiology team to call back",
+                                       "Micro 06/12 BCx neg", "Plan: watch"])
+ok("r2_bare_micro_only_before_a_culture_word", c[1:] == ["60M", "1. Fever", "On: none", "Micro organism grew on plate",
+                                                         "Microbiology team to call back", "Micro: 06/12 BCx neg", "Plan: watch"], c)
+ok("r2_start_eleven_months_ago_struck", b2_card(["Mero IV q8h 01/02-10/02"], "05.01.2027")[1] == "On: ~Mero q8h 01/02-10/02~")
+ok("r2_duplicate_course_shown_once", b2_card(["Mero IV q8h 01/12-", "Mero IV q8h 01/12-"], "08.12.2026")[1] == "On: Mero q8h 01/12-")
 o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: meropenem since 04/12", "Plan: watch"])
 ok("s1_antibiotic_on_line_replaced_silently", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"]
    and "WA WARN B2" not in o, (c, o))
