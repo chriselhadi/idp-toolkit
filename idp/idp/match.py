@@ -73,6 +73,20 @@ class Registry:
         self.p = state["patients"]
         self.next = state.get("next_pid", 1)
         self.flags = []
+        self._idx, self._idx_n = None, -1
+
+    def _index(self):
+        """Exact-name index (round 10, speed): name key (norm_name, or the space-folded text of a name with no Latin
+        letter) -> pids, built lazily and rebuilt when a record or an alias is added."""
+        if self._idx is None or self._idx_n != len(self.p):
+            idx = {}
+            for pid, rec in self.p.items():
+                for a in [rec.get("name") or ""] + list(rec.get("aliases") or []):
+                    k = name_key(a)
+                    if k and pid not in idx.setdefault(k, []):
+                        idx[k].append(pid)
+            self._idx, self._idx_n = idx, len(self.p)
+        return self._idx
 
     def find(self, name, mrn=None, age=None, sex=None):
         nn = norm_name(name)
@@ -84,18 +98,13 @@ class Registry:
                         return pid, "mrn"
                     self.flags.append("MRN %s carries '%s' but %s is %s: not merged, check the MRN" % (mrn, name, pid, rec["name"]))
                     return None, None
-        exact = [pid for pid, rec in self.p.items() if nn and nn in [norm_name(a) for a in [rec["name"]] + rec.get("aliases", [])]]
-        if not nn and (name or "").strip():
-            # round 9: a name with no Latin letter (Arabic script) is found by its own text, spaces folded (else a new
-            # record every run)
-            raw = " ".join(name.split())
-            exact = [pid for pid, rec in self.p.items() if raw in [" ".join(str(a or "").split()) for a in [rec["name"]] + rec.get("aliases", [])]]
+        # rounds 9, 10: exact hits by the sorted name key (a name with no Latin letter: its own text); a record whose
+        # stored MRN differs from the incoming one is another patient; prefer the same words in the same order, then an
+        # active record (a removed homonym never shadows today's patient, yesterday's new record is found again)
+        exact = [pid for pid in self._index().get(name_key(name), []) if pid in self.p
+                 and not (mrn and self.p[pid].get("mrn") and mrn_differs(self.p[pid]["mrn"], mrn))]
         if exact:
-            # round 9: norm_name sorts the tokens; among exact hits prefer the record with the same words in the same order,
-            # then an active one (a removed homonym never shadows today's patient, yesterday's new record is found again)
-            w = _entry_words(name)
-            exact.sort(key=lambda pid: (not any(w == _entry_words(a) for a in [self.p[pid]["name"]] + self.p[pid].get("aliases", [])),
-                                        not self.p[pid].get("active")))
+            exact.sort(key=lambda pid: (not same_words(name, self.p[pid]), not self.p[pid].get("active")))
             return exact[0], "name"
         toks = name_tokens(name)
         best, score = None, 0.0
@@ -145,6 +154,7 @@ class Registry:
         rec = self.p[pid]
         if name and norm_name(name) not in [norm_name(a) for a in [rec["name"]] + rec["aliases"]]:
             rec["aliases"].append(name)
+            self._idx = None
         if mrn and not rec.get("mrn"):
             rec["mrn"] = mrn
 
@@ -585,9 +595,42 @@ def _fold(t):
     return "".join(ch for ch in t if not unicodedata.combining(ch)).lower().replace("'", "").replace("\u2019", "")
 
 
+_TITLE = re.compile(r"^\s*(?:mr|mrs|ms|miss|dr|baby)\.?\s+", re.I)
+
+
+def _clean_name(name):
+    """A name without a trailing bracketed tag ('X (UC)') or leading titles ('Mr', 'Mrs', 'Ms', 'Dr', 'Baby'; round 10);
+    not text: ''."""
+    if not isinstance(name, str):
+        return ""
+    t = re.sub(r"(?:\s*\([^)]*\))+\s*$", "", name)
+    while _TITLE.match(t):
+        t = _TITLE.sub("", t, count=1)
+    return t
+
+
 def _entry_words(name):
     """Every word of a name, one-letter initials included (round 9: 'Golf J. Will' is not 'Golf Will')."""
-    return re.sub(r"[^a-z ]+", " ", _fold(name)).split()
+    return re.sub(r"[^a-z ]+", " ", _fold(_clean_name(name))).split()
+
+
+def name_key(name):
+    """The exact-match key of a name: common.norm_name (sorted words, accents dropped), else, for a name with no Latin
+    letter (Arabic script), its own text with spaces folded; '' for no name."""
+    if not isinstance(name, str):
+        return ""
+    k = norm_name(name)
+    return k if k else ("text:" + " ".join(name.split()) if name.strip() else "")
+
+
+def names_equal(a, b):
+    """One name is the other (rounds 8 to 10): the same words in the same order, initials included, accents folded,
+    titles and a trailing bracketed tag left out; a name with no Latin letter by its own text, spaces folded."""
+    wa, wb = _entry_words(a), _entry_words(b)
+    if wa or wb:
+        return wa == wb
+    ta, tb = " ".join(_clean_name(a).split()), " ".join(_clean_name(b).split())
+    return bool(ta) and ta == tb
 
 
 def _surname(name):
@@ -691,9 +734,8 @@ def parse_line_room(line):
 
 
 def same_words(name, rec):
-    """The name's words are the record's name or an alias, every token (initials too) in the same order (rounds 8, 9)."""
-    w = _entry_words(name)
-    return bool(w) and any(w == _entry_words(a) for a in [rec.get("name", "")] + (rec.get("aliases") or []))
+    """The name is the record's name or an alias (names_equal; rounds 8 to 10, Arabic script included)."""
+    return any(names_equal(name, a) for a in [rec.get("name", "")] + (rec.get("aliases") or []))
 
 
 def svc_resolve(q, recs):
@@ -701,13 +743,11 @@ def svc_resolve(q, recs):
     A pid decides (lenient form: 'p6', '6', ' P0006 '), unless the entry's name and MRN both contradict that record (then
     ambiguous: a question); else the MRN (two set MRNs only; an entry with an MRN never matches by name); else the name,
     every token the same and in the same order. More than one record: ambiguous, nobody is removed."""
-    qp, qm, qn = _pid(q.get("pid")), mrn_norm(q.get("mrn")), _entry_words(q.get("name") or "")
-    raw = str(q.get("name") or "").strip() if isinstance(q.get("name"), str) else ""
+    qp, qm = _pid(q.get("pid")), mrn_norm(q.get("mrn"))
+    raw = q.get("name").strip() if isinstance(q.get("name"), str) else ""
+    qn = bool(raw and _clean_name(raw).strip())
     def name_is(r):
-        names = [r.get("name", "")] + (r.get("aliases") or [])
-        if not qn:   # a name with no Latin letter (Arabic script): the text itself, spaces folded
-            return bool(raw) and any(" ".join(raw.split()) == " ".join(str(a or "").split()) for a in names)
-        return any(qn == _entry_words(a) for a in names)
+        return qn and same_words(raw, r)
     def pick(hits, why):
         return ("one", hits[0]) if len(hits) == 1 else ("amb", hits[:4]) if hits else ("none", why)
     if qp:
@@ -716,13 +756,13 @@ def svc_resolve(q, recs):
         r, rm = recs[qp], mrn_norm(recs[qp].get("mrn"))
         if qm and rm and qm == rm:
             return "one", qp   # the MRN confirms the pid
-        if (qm and rm and qm != rm and (not qn or not name_is(r))) or ((qn or raw) and not name_is(r)):
+        if (qm and rm and qm != rm) or (qn and not name_is(r)):   # round 10: another MRN always asks
             # round 9: a pid whose record carries another name (a stale or reused pid) or another MRN: ask
             return "amb", [qp] + [k for k, x in recs.items() if k != qp and ((qm and mrn_norm(x.get("mrn")) == qm) or name_is(x))][:3]
         return "one", qp
     if qm:
         return pick([k for k, x in recs.items() if mrn_norm(x.get("mrn")) == qm], "MRN %s is no record" % qm)
-    if qn or raw:
+    if qn:
         return pick([k for k, x in recs.items() if name_is(x)], "name '%s' is no record" % raw)
     return "none", "no pid, MRN or name"
 
@@ -985,8 +1025,14 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
         if not isinstance(pl, list) or not isinstance(rl, list):
             out["bad"].append("%s (patients or removed not a list)" % name)
             pl, rl = pl if isinstance(pl, list) else [], rl if isinstance(rl, list) else []
-        out["patients"] += [p for p in pl if isinstance(p, dict)]
+        def named(q, what):   # round 10: a name that is not text reads as no name, with a [note] naming the file
+            if isinstance(q, dict) and q.get("name") is not None and not isinstance(q.get("name"), str):
+                out["bad"].append("%s (%s %s: name is not text)" % (name, what, _pid(q.get("pid")) or "?"))
+                return dict(q, name="")
+            return q
+        out["patients"] += [named(p, "patient") for p in pl if isinstance(p, dict)]
         for q in rl:
+            q = named(q, "removed entry")
             if not isinstance(q, dict):
                 out["bad"].append("%s (a removed entry that is not an object)" % name)
             elif not _parse_ts(q.get("removed_at")):
@@ -1294,6 +1340,11 @@ def main():
     if roster:
         for r in roster:
             pid, how = reg.find(r["name"])
+            if pid and any(c[0] == pid for c in cand) and not same_words(r["name"], reg.p[pid]):
+                # round 10: two roster lines whose words only sort alike ('Ali Hassan', 'Hassan Ali') are two patients
+                name_qs.append({"kind": "name_check", "line": r["name"], "other": reg.p[pid]["name"], "room": r["room"], "other_is": "also on today's roster"})
+                pid = reg.add(r["name"], None, today)
+                name_qs[-1]["pid"], name_qs[-1]["name"] = pid, r["name"]
             if pid and not reg.p[pid].get("active") and removal_date(reg.p[pid]) and not same_words(r["name"], reg.p[pid]):
                 # round 8: the registry's match ignores word order; a removed record is kept off or comes back only by its
                 # own name words: this roster line is another patient, added new, with a question
@@ -1331,7 +1382,8 @@ def main():
         return True
     for nq in name_qs:
         if ask_q(nq):
-            flags.append("new record: %s (%s) from the roster, not the removed %s (other word order or name): asked" % (nq["name"], nq["pid"], nq["other"]))
+            flags.append("new record: %s (%s) from the roster, not %s (other word order or name): asked"
+                         % (nq["name"], nq["pid"], ("%s, %s" % (nq["other"], nq["other_is"])) if nq.get("other_is") else "the removed " + nq["other"]))
     known_names = sorted({r.get("name") or "" for r in reg.p.values()} - {""})
     resolve_removals(extra_rm, reg.p)
     if extra_rm.get("bad"):   # round 7: the [note] names the file and the pid

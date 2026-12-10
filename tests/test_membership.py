@@ -519,9 +519,9 @@ for i, ln in enumerate(["Kilo Brown: nephrology and ID consulted", "Kilo Brown: 
 ok("r5_event_name_order", matchmod.id_event_line("Hassan Ali re-consulted", "Ali Hassan") is None)
 for i, (txt, new_) in enumerate([
         ("ok\n\nFrom: Fellow Name\nSent: Monday, December 7, 2026 9:00 AM\nTo: ID Team\n\nGolf Will discharged home", "ok"),
-        ("Merci\n\nLe lun. 7 déc. 2026 à 09:00, Fellow <f@x.org> a écrit :\nGolf Will discharged home", "Merci"),
-        ("Gracias\n\nEl lun, 7 dic 2026 a las 09:00, Fellow (<f@x.org>) escribió:\nGolf Will discharged home", "Gracias"),
-        ("Thanks\n\nOn Mon, 7 Dec 2026 at 09:00, Fellow Name <\nfellow@x.org> wrote:\n\nGolf Will discharged home", "Thanks"),
+        ("Merci\n\nLe lun. 7 déc. 2026 à 09:00, Fellow <f@example.invalid> a écrit :\nGolf Will discharged home", "Merci"),
+        ("Gracias\n\nEl lun, 7 dic 2026 a las 09:00, Fellow (<f@example.invalid>) escribió:\nGolf Will discharged home", "Gracias"),
+        ("Thanks\n\nOn Mon, 7 Dec 2026 at 09:00, Fellow Name <\nfellow@example.invalid> wrote:\n\nGolf Will discharged home", "Thanks"),
         ("Thanks\n&gt; Golf Will discharged home", "Thanks"), ("a\n________________\nGolf Will discharged home", "a"),
         ("a\nBegin forwarded message:\nGolf Will discharged home", "a")]):
     nw, qt = matchmod.split_quoted(txt.split("\n"))
@@ -964,6 +964,80 @@ for tag, entry, chk in [("N2_accent", {"name": "Renée KHOURY", "removed_at": at
     ok("r9_" + tag, chk(c9, f9, q9, st9) and len(st9["patients"]) == 4, (sorted(c9), f9, q9, sorted(st9["patients"])))
 ok("r9_pinned_keys", _pt.LISTED_SINCE_KEYS == ("listed_since", "as_unread", "as_rows")
    and _pt.without_listed_since({"c.json": b'{"as_rows":[1],"b":1}'}) == {"c.json": b'{"b":1}'})
+
+# ======================================================================= round 10: Arabic names at the gates, MRNs, titles, speed
+AR = "محمد علي"
+c10, f10, q10 = xrun("r10_arabic_removed_on_roster", E0, {"P0001": rec("Alpha Keeper", "900001"), "P0010": rec(AR, "", removed=-3, room="710")},
+                     "701 Alpha Keeper CH\n710 %s CH\n" % AR)
+st10 = J(os.path.join(X6, "r10_arabic_removed_on_roster", "o", "state_matched.json"))
+ok("r10_arabic_roster_gate", "P0010" not in c10 and len(st10["patients"]) == 2 and [x["kind"] for x in q10] == ["roster"], (f10, q10))
+c10, f10, q10 = xrun("r10_arabic_handoff_doa", E0, {"P0001": rec("Alpha Keeper", "900001"), "P0010": rec(AR, "", removed=-3, room="710")},
+                     "701 Alpha Keeper CH\n", wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False),
+                                                    ward(AR, "710", "new adm (%s) afebrile" % dm(0), doa=dm(-1))])
+ok("r10_arabic_handoff_reenters", "P0010" in c10 and "re-entered: P0010 handoff floors Cs ID row DOA" in f10 and not qpids(q10), (f10, q10))
+ok("r10_names_equal", matchmod.names_equal(AR, "محمد  علي") and not matchmod.names_equal(AR, "علي محمد")
+   and matchmod.names_equal("Mr Golf Will", "Golf Will") and matchmod.names_equal("Golf Will (UC)", "golf  WILL")
+   and not matchmod.names_equal("Golf J. Will", "Golf Will") and not matchmod.names_equal("Baby of Rana Aoun", "Rana Aoun"))
+P10 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"), "P0007": rec("Hotel Rest", "900007", room="707")}
+R10 = "701 Alpha Keeper CH\n706 Golf Will CH\n707 Hotel Rest CH\n"
+for tag, rm, pts, chk in [
+        ("name_int", [{"pid": "P0006", "name": 123, "removed_at": at8}], [], lambda c, f, q: "P0006" not in c and any("name is not text" in n["text"] for n in notes(q))),
+        ("name_int_nopid", [{"name": 123, "removed_at": at8}], [], lambda c, f, q: "P0006" in c and notes(q)),
+        ("name_list", [{"pid": "P0006", "name": ["Golf", "Will"], "removed_at": at8}], [], lambda c, f, q: "P0006" not in c and notes(q)),
+        ("pts_name_int", [{"pid": "P0006", "name": "Golf Will", "removed_at": at8}], [{"pid": "P0006", "name": 7, "updated_at": T + "T07:00:00+00:00"}],
+         lambda c, f, q: "P0006" in c and notes(q)),
+        ("mrn_other_patient", [{"pid": "P0006", "name": "Golf Will", "mrn": "900007", "removed_at": at8}], [],
+         lambda c, f, q: {"P0006", "P0007"} <= c and "removed:" not in f and set(qpids(q)) == {"P0006", "P0007"}),
+        ("pid_title", [{"pid": "P0006", "name": "Mr Golf Will", "removed_at": at8}], [], lambda c, f, q: "P0006" not in c),
+        ("pid_tag", [{"pid": "P0006", "name": "Golf Will (UC)", "removed_at": at8}], [], lambda c, f, q: "P0006" not in c),
+        ("name_title_no_pid", [{"name": "Dr. Golf Will", "removed_at": at8}], [], lambda c, f, q: "P0006" not in c)]:
+    c10, f10, q10 = xrun("r10_" + tag, E0, P10(), R10, svc=sv8(rm, pts))
+    ok("r10_" + tag, chk(c10, f10, q10), (sorted(c10), f10, q10))
+# two roster lines whose words only sort alike are two patients (first run)
+c10, f10, q10 = xrun("r10_roster_two_orders", E0, {"P0001": rec("Alpha Keeper", "900001")}, "701 Alpha Keeper CH\n702 Ali Hassan CH\n703 Hassan Ali CH\n")
+st10 = J(os.path.join(X6, "r10_roster_two_orders", "o", "state_matched.json"))
+ok("r10_roster_two_orders", sorted(v["name"] for v in st10["patients"].values()) == sorted(["Alpha Keeper", "Ali Hassan", "Hassan Ali"])
+   and [x["kind"] for x in q10] == ["name_check"] and "also on today's roster" in runmod.membership_item(q10[0]), (f10, q10))
+# an exact name under another stored MRN is another patient (never merged into the record)
+reg10 = matchmod.Registry({"patients": {"P0006": rec("Golf Will", "900006")}, "next_pid": 10})
+ok("r10_exact_name_other_mrn", reg10.find("Golf Will", "900777")[0] is None and reg10.find("Golf Will", "900006")[0] == "P0006"
+   and reg10.find("Golf Will")[0] == "P0006")
+# ten days: a removed Golf Will, a different Golf Will (later on the AS list under MRN 900777), a removal by that MRN
+st = {"version": 2, "next_pid": 40, "observations": [], "roster_last": None, "run_stats": {"ward_rows": 117},
+      "patients": {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"), "P0005": rec("India Ink", "900005", room="705")}}
+R100 = "701 Alpha Keeper CH\n705 India Ink CH\n"
+GB = as_pt("Golf Will", "900777", "712", [order("Vanco", 5)])
+GA = as_pt("Golf Will", "900006", "706", [order("Mero", 7)])
+prev = [AK9, II9]
+plan = [(0, R100 + "706 Golf Will CH\n", [AK9, II9], Wd9(0, [ward("Golf Will", "706", "(%s) ok" % dm(0), consult=False)]), None),
+        (1, R100 + "706 Golf Will CH\n", [AK9, II9], Wd9(1), {"last_edit_at": iso(1) + "T06:30:00+00:00", "patients": [],
+                                                          "removed": [{"pid": "P0006", "name": "Golf Will", "mrn": "900006", "removed_at": iso(1) + "T06:00:00+02:00"}]}),
+        (2, R100, [AK9, II9], Wd9(2), None)] + \
+       [(n, R100 + "712 Golf Will CH\n", [AK9, II9], Wd9(n, [ward("Golf Will", "712", "(%s) febrile" % dm(n), doa=dm(3))]), None) for n in (3, 4)] + \
+       [(n, R100 + "712 Golf Will CH\n", [AK9, II9, GB], Wd9(n, [ward("Golf Will", "712", "(%s) ok" % dm(n), doa=dm(3), consult=False)]), None) for n in (5, 6)] + \
+       [(n, R100 + "712 Golf Will CH\n706 Golf Will CH\n", [AK9, II9, GB, GA], Wd9(n, [ward("Golf Will", "712", "(%s) ok" % dm(n), doa=dm(3), consult=False)]), None) for n in (7, 8)]
+for n, ros, asl, wd, svc10 in plan:
+    st, f10, q10, c10 = sim_day("t", n, st, ros, asl, prev, wd, svc=svc10)
+    prev = asl
+mrns = sorted({v.get("mrn") for v in st["patients"].values() if v["name"] == "Golf Will"})
+pidB = [k for k, v in st["patients"].items() if v.get("mrn") == "900777"]
+ok("r10_ten_days_two_records", mrns == ["900006", "900777"] and len(pidB) == 1, sorted((k, v["name"], v.get("mrn")) for k, v in st["patients"].items()))
+st, f10, q10, c10 = sim_day("t", 9, st, R100 + "712 Golf Will CH\n706 Golf Will CH\n", [AK9, II9, GB, GA], prev, Wd9(9),
+                            svc={"last_edit_at": iso(9) + "T06:30:00+00:00", "patients": [],
+                                 "removed": [{"name": "Golf Will", "mrn": "900777", "removed_at": iso(9) + "T06:00:00+02:00"}]})
+ok("r10_removal_by_second_mrn", pidB[0] not in c10 and "P0006" in c10 and "removed: Golf Will (%s)" % pidB[0] in f10, f10)
+# speed: the exact-name index keeps find fast on a large registry
+import random, time  # noqa: E402
+random.seed(3)
+FN = ["Kilo", "Lima", "Mike", "Oscar", "Papa", "Romeo", "Sierra", "Tango"]
+LN = ["Qelvan", "Zelnar", "Ovid", "Brakk", "Tormel", "Vasko"]
+big = {"P%04d" % i: {"name": "%s %s %s" % (random.choice(FN), chr(65 + i % 26) * (1 + i % 3), random.choice(LN)), "aliases": [], "mrn": "%06d" % i,
+                     "active": i % 3 == 0} for i in range(2000)}
+regb = matchmod.Registry({"patients": big, "next_pid": 2001})
+qsb = [big["P%04d" % random.randint(0, 1999)]["name"] for _ in range(50)]
+t0 = time.time()
+hits = sum(1 for q in qsb if regb.find(q)[0])
+ok("r10_find_indexed", hits == 50 and time.time() - t0 < 2.0, time.time() - t0)
 
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
