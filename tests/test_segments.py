@@ -12,9 +12,12 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SEGMENTS TESTS
   S2  validate_synth: the grammar accepts a change segment '[route ]<freq> <dates>' and refuses a dose in a segment, a
       route-only change (its own message) and a reader alias (MWF); segment order: overlap, a start before the
       previous start, a change after a running segment, a change that restates the same regimen are ERRORs; the same
-      faults between bare segments are WARNs only; the dose gate still fires on a synth with a dose in a segment
+      faults between bare segments are WARNs only; the dose gate still fires on a synth with a dose in a segment;
+      one route set (PR and topical change routes read by datamodel too); a same-class respelling (q8h -> TID) is a
+      WARN; a single dose takes no frequency prefix; an undocumented start '?-' closes on the next change's date
   S3  renders: the handout line gets ' (<freq> D<n>)' only when the frequency class changed; the Recap (rx_short)
       prints the frequencies of a changed line, the day counts when the class changed, and an unchanged line as before;
+      a changed line's course D counts across New Year (viewed 05/01 and 02/01);
       checks_R text and the WhatsApp Handout dose pattern find no dose in any new form (3-digit D, loading, route switch)
   S4  idp10.abx_row: the first start of a changed line (the old splitter took the change date); ams_rows.parse_abx: the
       current regimen's frequency of a changed line; an old line gives the same result in both (D1)
@@ -121,7 +124,7 @@ def seg_check(line):
 
 
 ORDER = [("Mero IV q8h 01/12-05/12, q12h 03/12-", "segments overlap", True),
-         ("Mero IV q8h 01/12-, TID 05/12-", "still running", True),
+         ("Mero IV q8h 01/12-, BID 05/12-", "still running", True),
          ("Mero IV q8h 03/12-05/12, q12h 01/12-", "out of order", True),
          ("Bactrim PO TIW 01/10-15/11, TIW 15/11-", "same regimen continues", True),
          ("Mero IV q8h 01/12-05/12, 03/12-", "segments overlap", False),
@@ -155,6 +158,29 @@ ok("s2_dose_in_segment_still_refused", rc == 1 and "abx grammar" in out and re.s
 rc, out = validate_with("'Ceftriax IV OD 04/09-'", "'Ceftriax IV q12h 04/09-06/09, PO 06/09-'", "synth_nofreq.py")
 ok("s2_route_only_change_refused", rc == 1 and "a regimen change restates the frequency" in out, out[-1500:])
 
+# review round 2 (10.12.2026): one route set (PR and topical change routes read), a same-class respelling is a WARN,
+# a single dose takes no frequency prefix, an undocumented start '?-' closes on the date of the change after it
+ok("s2_one_route_set", validate_synth.ROUTE == "(" + "|".join(datamodel.WRITTEN_ROUTES) + ")"
+   and all(datamodel.route_code(r) for r in datamodel.WRITTEN_ROUTES) and datamodel.route_code("topical") == "TOP")
+for l, rt in (("Cipro IV q12h 01/12-04/12, PR BID 04/12-", "PR"), ("Cipro IV q12h 01/12-04/12, topical BID 04/12-", "TOP")):
+    r = datamodel.parse_abx(l, REF)
+    ok("s2_change_route_%s" % rt, validate_synth.ABX_RE.match(l) and seg_check(l) == ([], []) and r["parse_ok"]
+       and [(s["route"], s["freq"]) for s in r["segments"]] == [("IV", "q12h"), (rt, "BID")] and r["freq"] == "BID"
+       and render_wa.rx_short([l], T) == l.replace("Cipro IV", "Cipro") and render.abx_line(l, T) == l + " D6", (r, render_wa.rx_short([l], T)))
+e, w = seg_check("Mero IV q8h 01/12-04/12, TID 04/12-")
+ok("s2_same_class_respelling_warns", not e and any("same-class respelling q8h -> TID" in x for x in w)
+   and datamodel.parse_abx("Mero IV q8h 01/12-04/12, TID 04/12-", REF)["n_phases"] == 1, (e, w))
+ok("s2_single_dose_no_frequency_prefix", not validate_synth.ABX_RE.match("Vanco IV q12h 01/12-03/12, q12h x1 04/12")
+   and validate_synth.X1_WITH_FREQ.search("Vanco IV q12h 01/12-03/12, q12h x1 04/12")
+   and datamodel.split_segment("q12h x1 04/12") is None and datamodel.split_segment("PO x1 04/12") == ("PO", "", "x1 04/12")
+   and validate_synth.ABX_RE.match("Vanco IV q12h 01/12-03/12, PO x1 04/12") and validate_synth.ABX_RE.match("Vanco IV q12h 01/12-03/12, x1 04/12"))
+r = datamodel.parse_abx("Mero IV q8h ?-, q12h 03/12-", REF)
+ok("s2_undocumented_start_closed_by_change", seg_check("Mero IV q8h ?-, q12h 03/12-") == ([], []) and r["parse_ok"]
+   and [(s["start"], s["end"], s["open"]) for s in r["segments"]] == [(None, "2026-12-03", False), ("2026-12-03", None, True)]
+   and r["days"] == 4 and r["running"] and any("still running" in x for x in seg_check("Mero IV q8h ?-, 03/12-")[1]), r)
+rc, out = validate_with("'Ceftriax IV OD 04/09-'", "'Ceftriax IV q12h 04/09-06/09, OD x1 06/09'", "synth_x1.py")
+ok("s2_single_dose_prefix_refused_message", rc == 1 and "a single dose takes no frequency prefix" in out, out[-1500:])
+
 # ======================================================================= S3 renders
 ok("s3_handout_regimen_day", render.abx_line("Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP proph then tx)", T)
    == "Bactrim PO TIW 01/10-15/11, TID 15/11- D67 (TID D22) (PJP proph then tx)"
@@ -170,12 +196,21 @@ ok("s3_recap_unchanged_lines_plain", render_wa.rx_short(["Mero IV q8h 01/12-", "
 ok("s3_recap_start_order_uses_first_start", render_wa.rx_short(["Mero IV q8h 05/12-", "Bactrim PO TIW 01/10-15/11, TID 15/11-"], T)
    .startswith("Bactrim PO TIW 01/10-15/11"))
 
+# January (review round 2): the course D of a changed line counts across New Year (datamodel.parse_abx dates)
+for day, want in (("2027-01-05", "D96 (TID D51)"), ("2027-01-02", "D93 (TID D48)")):
+    l = "Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP proph then tx)"
+    ok("s3_january_%s" % day[5:], render.abx_line(l, day) == l.replace(" (PJP", " %s (PJP" % want)
+       and render_wa.rx_short([l], day) == l.split(" (")[0] + " " + want and render_wa.drug_text(l, day)[0].endswith(want + " (PJP proph then tx)"),
+       (render.abx_line(l, day), render_wa.rx_short([l], day)))
+ok("s3_january_change_in_december", render.abx_line("Mero IV q8h 28/12-30/12, q12h 30/12-", "2027-01-05") == "Mero IV q8h 28/12-30/12, q12h 30/12- D8 (q12h D6)"
+   and render.abx_line("Cipro IV q12h 20/12-30/12, PO BID 30/12-", "2027-01-02") == "Cipro IV q12h 20/12-30/12, PO BID 30/12- D13")
+
 # the send-path dose checkers on every new rendered form (a false positive would stop the morning send)
 FORMS = ["Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP proph then tx)", "Mero IV x1 x1 03/12, q8h 03/12-", "Cipro IV q12h 01/12-04/12, PO BID 04/12-",
-         "Fluco PO OD 01/01-10/08, BID 10/08- (long course)", "Mero IV q8h 25/11-30/11, q12h 30/11-", "Vanco IV q12h 01/12-05/12, x1 06/12"]
+         "Fluco PO OD 01/03-10/08, BID 10/08- (long course)", "Mero IV q8h 25/11-30/11, q12h 30/11-", "Vanco IV q12h 01/12-05/12, x1 06/12"]
 txt = "\n".join(f(l) for l in FORMS for f in (lambda x: render.abx_line(x, T), lambda x: render_wa.rx_short([x], T),
                                               lambda x: render_wa.drug_text(x, T)[0])) + "\n"
-ok("s3_three_digit_day_rendered", "D340 (BID D119)" in txt, txt)
+ok("s3_three_digit_day_rendered", "D281 (BID D119)" in txt, txt)
 fp = os.path.join(W, "forms.txt")
 open(fp, "w", encoding="utf-8").write(txt)
 rc = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", fp], capture_output=True, text=True)

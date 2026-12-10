@@ -21,16 +21,19 @@ def _strings(x):
         for v in x:
             yield from _strings(v)
 
-from freq import VALIDATOR_FREQ as FREQ, validator_warning  # noqa: E402  (07.12.2026: old tokens plus TIW and BIW; freq.py)
+from freq import VALIDATOR_FREQ as FREQ, validator_warning, freq_class  # noqa: E402  (07.12.2026: old tokens plus TIW and BIW; freq.py)
 from datamodel import parse_abx, segment_prefixes, dates_only  # noqa: E402  (stage 2, 10.12.2026: segments with a regimen change)
-ROUTE = r"(IV|PO|IM|inh|IT|SC|PR|topical)"
+from datamodel import WRITTEN_ROUTES  # noqa: E402  the one route set (stage 2 review, 10.12.2026), shared with datamodel
+ROUTE = "(" + "|".join(WRITTEN_ROUTES) + ")"
 DATE = r"~?\d{2}/\d{2}"
 SEG = r"(%s-(%s)?|x1 %s|\?-)" % (DATE, DATE, DATE)
 # Stage 2 of the dose and frequency design (Chris 10.12.2026): a segment after the first may record a regimen change,
 # '[route ]<freq> <dates>' ('Bactrim PO TIW 01/10-15/11, TID 15/11-', 'Cipro IV q12h 01/12-04/12, PO BID 04/12-'). A
 # change restates the frequency (a route-only prefix is refused, CHANGE_NO_FREQ names it); a bare segment inherits the
 # regimen. No dose slot: a dose in a segment fails the grammar, and the dose gate below stays (doses wait for stage 3).
-CSEG = r"(?:%s )?%s %s" % (ROUTE, FREQ, SEG)
+# a change: '[route ]<freq> <range>' or '[route ]x1 <date>' (a single dose: x1 is its frequency, no other prefix)
+CSEG = r"(?:(?:%s )?%s (%s-(%s)?|\?-)|%s x1 %s)" % (ROUTE, FREQ, DATE, DATE, ROUTE, DATE)
+X1_WITH_FREQ = re.compile(r", (?:%s )?%s x1 %s" % (ROUTE, FREQ, DATE))
 ABX_RE = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( (?P<route>%s))? (?P<freq>%s) (?P<segs>%s(, (%s|%s))*)( \((?P<note>[^()]*)\))?$"
                     % (ROUTE, FREQ, SEG, SEG, CSEG))
 CHANGE_NO_FREQ = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( %s)? %s %s(, (%s )?(%s )?%s)*( \([^()]*\))?$" % (ROUTE, FREQ, SEG, ROUTE, FREQ, SEG))
@@ -46,7 +49,8 @@ DASH = "—"
 def segment_checks(ab, segs, today, w, errors, warns):
     """Stage 2 (Chris 10.12.2026): the order of an abx line's segments. A change segment (one with a prefix) that
     overlaps the segment before it, starts before it, follows a segment still running, or restates the same route and
-    frequency the day the one before ends, is an ERROR (a new form, so no carried line has it). The same faults between bare segments, and a bare segment that starts the day the one
+    frequency the day the one before ends, is an ERROR; a change that only respells the frequency within its class
+    (q8h -> TID) is a WARN; an undocumented start '?-' closes on the date of the change that follows it (datamodel) (a new form, so no carried line has it). The same faults between bare segments, and a bare segment that starts the day the one
     before ends ('same regimen continues: no new segment'), are a WARN only: carried lines may hold them today."""
     sp = segment_prefixes(segs) or []
     for r, f, _ in sp:
@@ -58,6 +62,9 @@ def segment_checks(ab, segs, today, w, errors, warns):
         return
     for a, b in zip(sg, sg[1:]):
         fault = None
+        if (b["change"] and not b["single"] and not a["single"] and a["route"] == b["route"] and a["freq"] != b["freq"]
+                and freq_class(a["freq"] or "") and freq_class(a["freq"] or "") == freq_class(b["freq"] or "")):
+            warns.append("%s: same-class respelling %s -> %s is not a regimen change (keep one spelling): %s" % (w, a["freq"], b["freq"], ab))
         if a["open"]:
             fault = "a segment follows one still running (close it on the change date)"
         elif a["start"] and b["start"] and b["start"] < a["start"]:
@@ -232,6 +239,8 @@ def validate(mod, census, today):
         for blk, ab in all_abx:
             m = ABX_RE.match(ab)
             if not m:
+                if X1_WITH_FREQ.search(ab):
+                    errors.append("%s: a single dose takes no frequency prefix (write 'x1 dd/mm', or '<route> x1 dd/mm'): %s" % (w, ab)); continue
                 if CHANGE_NO_FREQ.match(ab):
                     errors.append("%s: a regimen change restates the frequency ('<route> <freq> <dates>', e.g. 'PO BID 04/12-'): %s" % (w, ab)); continue
                 errors.append("%s: abx grammar '<Drug> [route] <freq> <seg>[, [route] <freq> <seg>] [(note)]': %s" % (w, ab)); continue

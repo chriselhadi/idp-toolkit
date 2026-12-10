@@ -8,7 +8,7 @@ import sys, os, re, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm, ddmm, handout_vitals
 from validate_synth import load_synth, ABX_RE, PEND_RE
-from datamodel import parse_abx, dates_only  # stage 2 (Chris 10.12.2026): segments with a regimen change
+from datamodel import parse_abx, has_change  # stage 2 (Chris 10.12.2026): segments with a regimen change
 import idp9  # OVERLAY_9
 
 
@@ -31,27 +31,31 @@ def seg_days(segs, today):
     return total
 
 
-def regimen_days(ab, segs, today):
-    """' (<freq> D<n>)' for a line whose frequency class changed (datamodel n_phases > 1), else '' (stage 2, Chris
-    10.12.2026: the day count is the course D plus the regimen D when the regimen changed, e.g. 'D67 (TID D22)').
-    The regimen D is the course D's own arithmetic (seg_days) over the current phase's segments."""
+def changed_days(ab, today):
+    """(course D, ' (<freq> D<n>)' or '') for a line with a regimen change, from datamodel.parse_abx (stage 2, Chris
+    10.12.2026: the day count is the course D plus the regimen D when the frequency class changed, e.g. 'D67 (TID D22)').
+    parse_abx reads each date in the year that puts it at most 31 days after today, so a course that crossed New Year
+    counts right (05/01: 01/10-15/11, 15/11- is D96). None for a line that does not read. A line with no regimen
+    change never comes here: it keeps seg_days, byte for byte."""
     rec = parse_abx(ab, dt.date.fromisoformat(today))
-    if rec["n_phases"] < 2:
-        return ""
-    pd = seg_days(", ".join(dates_only(segs).split(", ")[rec["phase_seg"] - 1:]), today)
-    return "" if pd is None else " (%s D%d)" % (rec["phase_freq"], pd)
+    if not rec["parse_ok"] or not rec["segments"]:
+        return None
+    return rec["days"], (" (%s D%d)" % (rec["phase_freq"], rec["phase_days"]) if rec["n_phases"] > 1 else "")
 
 
 def abx_line(ab, today):
     m = ABX_RE.match(ab)
     if not m:
         return ab
-    d = seg_days(dates_only(m.group("segs")), today)   # dates_only: unchanged text for a line with no regimen change
     core = ab if not m.group("note") else ab[:ab.rfind(" (")]
     note = " (%s)" % m.group("note") if m.group("note") else ""
+    if has_change(m.group("segs")):
+        cd = changed_days(ab, today)
+        return core + note if cd is None else "%s D%d%s%s" % (core, cd[0], cd[1], note)
+    d = seg_days(m.group("segs"), today)
     if d is None:
         return core + note
-    return "%s D%d%s%s" % (core, d, regimen_days(ab, m.group("segs"), today), note)
+    return "%s D%d%s" % (core, d, note)
 
 
 def pend_line(pe, today):

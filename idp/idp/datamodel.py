@@ -13,7 +13,18 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from freq import FREQ_RE, freq_class  # noqa: E402  the reader token (07.12.2026): every old token plus TIW, MWF, BIW, qod ... (freq.py)
 
-ROUTES = {"IV", "PO", "IM", "SC", "INH", "NEB", "IT", "TOP"}
+# The one route set (stage 2 review, 10.12.2026), imported by validate_synth: WRITTEN_ROUTES are the forms the synthesis
+# writes and the validator accepts (in this order: the validator's pattern text); the reader (ROUTES, case-insensitive)
+# accepts them plus the aliases NEB, INH and TOP, and route_code() gives the stored form (upper case, topical -> TOP).
+WRITTEN_ROUTES = ("IV", "PO", "IM", "inh", "IT", "SC", "PR", "topical")
+_ROUTE_ALIAS = {"TOPICAL": "TOP"}
+ROUTES = {r.upper() for r in WRITTEN_ROUTES} | {"NEB", "TOP"}
+
+
+def route_code(t):
+    """The stored form of a route token (upper case, topical -> TOP), or '' when t is not a route."""
+    u = (t or "").upper()
+    return _ROUTE_ALIAS.get(u, u) if u in ROUTES else ""
 DM_RE = re.compile(r"(~?)(\d{1,2})/(\d{1,2})")
 SEG_RE = re.compile(r"^(x1\s+)?(~?\d{1,2}/\d{1,2}|\?)(-)?(~?\d{1,2}/\d{1,2})?$")
 DOSE_RE = re.compile(r"\b\d+(\.\d+)?\s?(mg|g|mcg|µg|units?|IU|mL/h|mg/kg)\b", re.I)
@@ -51,10 +62,13 @@ def split_segment(seg):
     while i < len(toks):
         rest = " ".join(toks[i:])
         if SEG_RE.match(rest):
+            sm = SEG_RE.match(rest)
+            if freq and (sm.group(1) or (not sm.group(3) and not sm.group(4))):
+                return None                       # a single dose (x1 dd/mm) takes no frequency prefix: x1 is its frequency
             return route, freq, rest
         t = toks[i]
         if not route and not freq and t.upper() in ROUTES:
-            route = t.upper()
+            route = route_code(t)
         elif not freq and FREQ_RE.match(t):
             freq = t
         else:
@@ -134,7 +148,7 @@ def parse_abx(line, ref, issue=None):
            "start_approx": False, "parse_ok": True}
     i = 1
     if i < len(toks) and toks[i].upper() in ROUTES:
-        rec["route"] = toks[i].upper(); i += 1
+        rec["route"] = route_code(toks[i]); i += 1
     if i < len(toks) and FREQ_RE.match(toks[i]):
         rec["freq"] = toks[i]; i += 1
     rest = " ".join(toks[i:])
@@ -174,6 +188,11 @@ def parse_abx(line, ref, issue=None):
                                 "days": days, "route": route, "freq": freq, "change": change, "restart": restart})
         if not is_single:                           # a one-off dose never changes the regimen a bare segment inherits
             base = (route, freq)
+    # An undocumented start '?-' that a change segment follows ends on the change date (stage 2 review, 10.12.2026):
+    # 'Mero IV q8h ?-, q12h 03/12-' = q8h from an unknown day until 03/12, then q12h. It adds no day (start unknown).
+    for a, b in zip(rec["segments"], rec["segments"][1:]):
+        if a["open"] and a["start"] is None and b["change"] and b["start"]:
+            a["open"], a["end"] = False, b["start"]
     if rec["segments"]:
         rec["running"] = rec["segments"][-1]["open"]
         rec["days"] = sum(s["days"] for s in rec["segments"])

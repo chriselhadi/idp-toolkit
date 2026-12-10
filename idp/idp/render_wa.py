@@ -30,7 +30,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm
 from validate_synth import load_synth, ABX_RE, DX_RE, PEND_RE
 from datamodel import dates_only, has_change  # stage 2 (Chris 10.12.2026): segments with a regimen change
-from render import regimen_days  # noqa: E402  the regimen D, the handout's arithmetic
+from render import changed_days  # noqa: E402  course D and regimen D of a changed line (datamodel.parse_abx)
 import idp9  # OVERLAY_9
 import cards  # 29.11.2026: the "!!" lines of a card
 
@@ -96,10 +96,14 @@ def drug_text(ab, today):
     route = m.group("route") or ""
     head = m.group("drug") + ("" if route in ("", "IV") else " " + route)
     segs = m.group("segs")
-    d = days(dates_only(segs), today)
     if has_change(segs):
         head += " " + m.group("freq")
-    txt = "%s %s%s" % (head, segs, (" D%d" % d + regimen_days(ab, segs, today)) if d is not None else "")
+        cd = changed_days(ab, today)
+        tail = "" if cd is None else " D%d%s" % cd
+    else:
+        d = days(segs, today)
+        tail = " D%d" % d if d is not None else ""
+    txt = "%s %s%s" % (head, segs, tail)
     if m.group("note"):
         txt += " (%s)" % m.group("note")
     a, b = seg_bounds(dates_only(segs), int(today[:4]))
@@ -171,8 +175,8 @@ def rx_short(abx, today):
         segs = m.group("segs")
         a, _b = seg_bounds(dates_only(segs), int(today[:4]))
         if has_change(segs):          # stage 2: the regimen changed, so the frequencies and the day counts print
-            d = days(dates_only(segs), today)
-            tail = (" D%d" % d + regimen_days(ab, segs, today)) if d is not None and regimen_days(ab, segs, today) else ""
+            cd = changed_days(ab, today)
+            tail = " D%d%s" % cd if cd and cd[1] else ""
             parsed.append((a or "9999", "%s %s %s%s" % (head, m.group("freq"), segs, tail)))
             continue
         parsed.append((a or "9999", "%s %s" % (head, segs)))

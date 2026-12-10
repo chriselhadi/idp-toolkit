@@ -176,7 +176,7 @@ if MAIN:
     old_abx = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( (?P<route>%s))? (?P<freq>%s) (?P<segs>%s(, %s)*)( \((?P<note>[^()]*)\))?$"
                          % (ROUTE, old_frag, SEG, SEG))
     # stage 2 (10.12.2026): the only other change is a later segment's '[route ]<freq> ' prefix (CSEG)
-    old_cseg = r"(?:%s )?%s %s" % (ROUTE, old_frag, SEG)
+    old_cseg = r"(?:(?:%s )?%s (%s-(%s)?|\?-)|%s x1 %s)" % (ROUTE, old_frag, DATE, DATE, ROUTE, DATE)
     ok("d1_validator_pattern_rebuilt_as_before", old_abx.pattern.replace("(, %s)*" % SEG, "(, (%s|%s))*" % (SEG, old_cseg))
        == validate_synth.ABX_RE.pattern.replace(freq.VALIDATOR_FREQ, old_frag))
     diff = [l for l in LINES if old_abx.match(l) and not validate_synth.ABX_RE.match(l)]
