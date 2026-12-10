@@ -369,8 +369,11 @@ def membership_item(x):
         return "[note] Absence count paused today: the %s doc was %s with %s patient row(s) (last runs %s)" % (
             x.get("slot"), x.get("status"), x.get("rows"), ", ".join(str(r) for r in x.get("hist") or []) or "none")
     if x.get("kind") == "discharge":   # round 3: a non-strict discharge or sign-off line in an update email
-        return "[membership] %s %s: update email %s: \"%s\": discharged? remove from the list?" % (
-            x.get("room") or "?", x.get("name") or "?", _dm((x.get("ts") or "")[:10]), x.get("line") or "")
+        return "[membership] %s %s: update email %s: \"%s\": %s" % (x.get("room") or "?", x.get("name") or "?",
+            _dm((x.get("ts") or "")[:10]), x.get("line") or "", x.get("why") or "discharged? remove from the list?")
+    if x.get("kind") == "roster":   # round 5: removed by us, back on the app's list with no event since
+        return ("[membership] %s %s: on today's roster (service list) but removed %s with no event since: kept off the list; "
+                "back on the list?" % (x.get("room") or "?", x.get("name") or "?", _dm(x.get("removed_on"))))
     if x.get("kind") == "dropped":
         return "[membership] %s %s: dropped from the ID list, %s; reply keep to restore" % (
             x.get("room") or "?", x.get("name") or "?", x.get("reason") or "absent from every source on 2 complete runs")
