@@ -64,6 +64,7 @@ SAME = [("Alpha Bexuri", "Alpha Beksury"), ("Alpha Karnuto", "Alpha Qarnuto"), (
         ("Ghassan Exampleton", "Gassan Exampleton"), ("Kilo Abou Tesrafi", "Kilo Aboutesrafi"),
         ("Kilo Abu Tesrafi", "Kilo Boutesrafi"), ("Opsquin Testerian", "Upsqueen Testerian"),
         ("A7mad Exampleton", "Ahmad Exampleton"), ("Sa3id Testerian", "Said Testerian"), ("5aled Testerian", "Khaled Testerian"),
+        ("Fa6ima Exampleton", "Fatima Exampleton"), ("Fadi9 Testerian", "Fadi Testerian"), ("Rami2 Testerian", "Rami Testerian"),
         ("Oualid Testerian", "Walid Testerian"), ("Abdel-Rahman Testerian", "Abd El Rahman Testerian"),
         ("Abdelrahman Testerian", "Abdul Rahman Testerian"), ("Abdullah Exampleton", "Abdallah Exampleton")]
 bad = [(a, b, phonetic.name_key(a), phonetic.name_key(b)) for a, b in SAME if not phonetic.phon_match(a, b)]
@@ -72,7 +73,7 @@ DIFF = [("Marie Testerian", "Maha Testerian"), ("Rami Exampleton", "Ramzi Exampl
         ("Nada Exampleton", "Hoda Exampleton"), ("Marie Testerian", "Marie"), ("Bexuri", "Beksury"),
         ("Bravo Folmay", "Bravo Hulmek"), ("Tony Testerian", "Tony Exampleton"), ("Ghassan Exampleton", "Hassan Exampleton"),
         ("Elias Testerian", "Lias Testerian"), ("A7mad Exampleton", "Mahmoud Exampleton"),
-        ("Abdo Testerian", "Abdelrahman Testerian"), ("Abdel Testerian", "Abdeltesterian Kilo"), ("Ouri Testerian", "Wuri Testerian")]
+        ("Abdo Testerian", "Abdelrahman Testerian"), ("Fadi9 Testerian", "Fadiq Testerian"), ("Abdel Testerian", "Abdeltesterian Kilo"), ("Ouri Testerian", "Wuri Testerian")]
 bad = [(a, b) for a, b in DIFF if phonetic.phon_match(a, b)]
 ok("n1_different_names_do_not", not bad, bad)
 ok("n1_coarse_by_design", phonetic.phon_match("Rami Exampleton", "Rima Exampleton") and phonetic.phon_match("Foxtrot Budduk", "Foxtrot Budik")

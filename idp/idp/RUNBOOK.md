@@ -615,8 +615,9 @@ Chris: "Patient names are approximated phonetically, not by letters." `phonetic.
 key and keeps its consonant skeleton: kh, q, c and k one sound; sh and ch one; th, dh, d and z one; j, dj, g and gh
 one; a leading y before a vowel as j; ph as f; x as ks; h before a consonant dropped; every vowel and y after the first
 letter dropped (a leading vowel kept as one "a"); double letters single; token order and particles el, al, abou, bin ...
-ignored, and a particle joined to the name (abou, abu, bou, el + a consonant) taken off; Arabizi digits inside
-a word mapped first (7 h, 5 kh, 8 gh, 9 q, 2 and 3 nothing: A7mad / Ahmad); a leading ou before a vowel as w (Oualid /
+ignored, and a particle joined to the name (abou, abu, bou, el + a consonant) taken off; Arabizi digits between two
+letters or leading a word mapped first (7 h, 5 kh, 8 gh, 9 q, 6 t, 2 and 3 nothing: A7mad / Ahmad, Fa6ima / Fatima;
+a trailing digit dropped: Fadi9 / Fadi); a leading ou before a vowel as w (Oualid /
 Walid); abd el / abdel- / abdul + a name joined into one token in a name of 3 tokens or more. The owner's own example names
 are in the owner's request, not in this repository; the tests use invented names that exercise the same rules
 (Bexuri / Beksury, Folmay / Pholmey, Karnuto / Qarnuto / Carnuto, Wuzelin / Wudhelin) and common first names (Marie /

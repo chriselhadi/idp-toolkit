@@ -5,8 +5,9 @@ the tests use invented names that exercise the same rules.)
 
 The sources (AS list, handoffs, emails, app edits, AMS workbook) spell one name many ways (Arabic transliteration).
 phon_token() writes one name token as a rough phoneme string, then keeps its consonant skeleton:
-  - letters: diacritics dropped, lower case; Arabizi digits inside a word mapped first (7 -> h, 5 -> kh, 8 -> gh,
-    9 -> q, 2 and 3 -> nothing: A7mad / Ahmad); abd el / abdel- / abdul + a name joined into one token when the name
+  - letters: diacritics dropped, lower case; Arabizi digits mapped first when between two letters or leading a word
+    (7 -> h, 5 -> kh, 8 -> gh, 9 -> q, 6 -> t, 2 and 3 -> nothing: A7mad / Ahmad, Fa6ima / Fatima; a trailing digit is
+    dropped: Fadi9 / Fadi); abd el / abdel- / abdul + a name joined into one token when the name
     has 3 tokens or more (Abd El Rahman X / Abdel-Rahman X / Abdelrahman X; Abdel X stays two); then letters only
   - a leading ou before a vowel -> w (Oualid / Walid)
   - joined particles: a token starting with abou or abu (rest 4 letters or more) or bou or el (rest 5 or more), the
@@ -61,13 +62,14 @@ def phon_token(tok):
     return re.sub(r"(.)\1+", r"\1", t)
 
 
-_ARABIZI = {"7": "h", "5": "kh", "8": "gh", "9": "q", "2": "", "3": ""}
+_ARABIZI = {"7": "h", "5": "kh", "8": "gh", "9": "q", "6": "t", "2": "", "3": ""}
 
 
 def name_tokens(name):
     s = unicodedata.normalize("NFKD", name or "")
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
-    s = re.sub(r"(?<=[A-Za-z])[235789]|[235789](?=[A-Za-z])", lambda m: _ARABIZI[m.group(0)], s)   # Arabizi
+    # Arabizi: a digit between two letters or leading a word; a trailing digit is dropped (Fadi9 is Fadi)
+    s = re.sub(r"(?<=[A-Za-z])[2356789](?=[A-Za-z])|(?<![A-Za-z0-9])[2356789](?=[A-Za-z])", lambda m: _ARABIZI[m.group(0)], s)
     if len([t for t in re.split(r"[\s-]+", s.lower()) if len(t) > 1 and t not in PARTICLES]) >= 3:   # 'Abdel X' stays 2
         s = re.sub(r"\b(abd)(?:[\s-]*(?:el|al|ul|ol)[\s-]*|[\s-]+)(?=[a-z])", r"\1el", s, flags=re.I)   # abd el x -> abdelx
     return [t for t in re.sub(r"[^A-Za-z ]+", " ", s).lower().split() if len(t) > 1 and t not in PARTICLES]
