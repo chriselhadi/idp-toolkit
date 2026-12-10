@@ -12,7 +12,7 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SHORT COURSES 
   T13-T15 parse_as: a course counted in doses over 1 is standing (freq from the description); ONCE with one dose is
           once; ONCE DAILY / ONCE WEEKLY read as OD / weekly; TWICE DAILY and THREE TIMES DAILY as BID and TID
   T16     the Recap: an issue whose only line is hidden prints with no drug part and no trailing '; '
-  T17     validate_synth: a new entry that mentions the hidden drug gets one advisory WARN and no error; an 'x1 (ER)'
+  T17     validate_synth: a new entry that mentions the hidden drug (updates, one_liner, id_plan, WA) gets one advisory WARN and no error; an 'x1 (ER)'
           line of a drug on a standing AS order gets the check WARN
   T18     run.py build on the stage with a new patient's 'Flagyl x1' line: hidden in the Recap (text, html), render.json,
           logged in out/wa_dropped.txt; synth.py, the state (abx line, abx_history) and the AMS rows keep it
@@ -142,6 +142,8 @@ ok("t17_one_warn_no_error", hits == ["[note] new patient mentions an antimicrobi
    and not [x for x in err if "Flagyl" in x or "24 hours" in x], (err, wr))
 err, wr = check(FL, {}, wa=["60F", "1. Colitis, metronidazole at the other ER", "Plan: watch"])
 ok("t17_generic_name_in_wa", len([x for x in wr if "under 24 hours" in x]) == 1, wr)
+err, wr = check(dict(FL, id_plan=["08/12: no more Flagyl"]), {})
+ok("t17_id_plan_mention", len([x for x in wr if "under 24 hours" in x]) == 1, wr)
 err, wr = check(FL, {})
 ok("t17_no_mention_no_warn", not [x for x in wr if "under 24 hours" in x], wr)
 err, wr = check(FL, {"listed_since": "2026-12-06"}, wa=["Flagyl x1"])

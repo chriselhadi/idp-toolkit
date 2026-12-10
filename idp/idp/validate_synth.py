@@ -136,7 +136,7 @@ def short_course_warnings(mod, cens, today, list_date):
     """Chris 10.12.2026 (spec 6.2): a new patient's antimicrobial under 24 hours (datamodel.short_course) is written as
     its abx line and mentioned nowhere else. Advisory WARN lines only, never an error (free text matching is noisy:
     'once' also reads 'vomiting once'). New = listed_since today (census, match.py). (1) a hidden line whose drug, or
-    its generic name, appears in the updates, the one_liner or the WA lines; (2) a single 'x1' line from the ER, intra-op
+    its generic name, appears in the updates, the one_liner, id_plan or the WA lines; (2) a single 'x1' line from the ER, intra-op
     or at the RRT whose drug has a standing AS order today: probably the first of the course, check the line."""
     from datamodel import short_course, SINGLE_SEG_RE
     from common import DRUG_SHORT
@@ -149,7 +149,8 @@ def short_course_warnings(mod, cens, today, list_date):
             continue
         st, na = c.get("as_standing") or [], set((e.get("not_applied") or {}).keys())
         lines = [ab for iss in e.get("issues") or [] if isinstance(iss, dict) for ab in iss.get("abx") or []] + list(e.get("abx_other") or [])
-        text = " ".join(x for x in list(e.get("updates") or []) + [e.get("one_liner")] + list(WA.get(pid) or []) if isinstance(x, str))
+        text = " ".join(x for x in list(e.get("updates") or []) + [e.get("one_liner")] + list(e.get("id_plan") or [])
+                        + list(WA.get(pid) or []) if isinstance(x, str))
         for ab in lines:
             m = ABX_RE.match(ab) if isinstance(ab, str) else None
             if not m:
