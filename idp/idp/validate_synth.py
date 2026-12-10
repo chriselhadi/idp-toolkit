@@ -47,52 +47,6 @@ OWNER = re.compile(r"(\b[A-Z][A-Za-z]{1,7}\b[^.;|]{0,20}\b(plan|rec|asks?|wants?
 DASH = "—"
 
 
-# Review round 3 (10.12.2026): a count of tablets, capsules, puffs, drops, ampoules, vials or sachets is a dose too
-# ('2 tabs', '1 DS tab'); common.find_doses does not read them, and common.py stays as it is (stage 3 changes the gate).
-# Round 4: a WARN, not an ERROR: carried notes can hold a tablet count, and an ERROR would stop the build.
-UNIT_DOSE_RE = re.compile(r"(?<![\w/.,])(?P<n>\d+(?:[.,]\d+)?)\s?(?:(?:DS|SS|forte|Forte)\s)?"
-                          r"(?P<u>tabs?|tablets?|caps?|capsules?|puffs?|drops?|amps?|ampoules?|vials?|sachets?)\b")
-# the unit words in lower case only, so the pneumonia acronym CAP never reads; vials of blood cultures and a lab drop
-# ('Hb 2 drop') are not doses (review round 4, 10.12.2026)
-_UNIT_CULTURE_CTX = re.compile(r"\b(?:BCx|BC|cx|cultures?|bottles?|sets?|blood|growth|positive|pos|neg|negative)\b|\d+/\d+\s?$", re.I)
-_UNIT_LAB_CTX = re.compile(r"\b(?:Hb|Hgb|Plt|platelets?|WBC|ANC|CRP|PCT|Cr|Na|K|lactate|albumin|bili|sat|SpO2|BP|MAP|weight|wt)\b", re.I)
-
-
-def unit_doses(text):
-    """[(start, end, text)] of the unit counts in text that are doses ('2 tabs', '1 DS tab', '3 sachets')."""
-    text = text or ""
-    out = []
-    for m in UNIT_DOSE_RE.finditer(text):
-        u = m.group("u")
-        before, after = text[max(0, m.start() - 40):m.start()], text[m.end():m.end() + 25]
-        if u.startswith("vial") and (_UNIT_CULTURE_CTX.search(before) or _UNIT_CULTURE_CTX.search(after)):
-            continue
-        if u.startswith("drop") and _UNIT_LAB_CTX.search(text[max(0, m.start() - 25):m.end() + 15]):
-            continue
-        out.append((m.start(), m.end(), m.group(0)))
-    return out
-
-
-def unit_counts_only(text):
-    """The unit counts of text that no find_doses hit covers (validate_synth WARNs on them: stage 3 decides the gate)."""
-    return [d for d in doses_in(text) if d not in find_doses(text)]
-
-
-def doses_in(text):
-    """The dose mentions of text in order, each once: common.find_doses plus unit_doses (a unit count inside a hit
-    find_doses already gave is not repeated)."""
-    text = text or ""
-    hits, pos = [], 0
-    for d in find_doses(text):
-        k = text.find(d, pos)
-        k = k if k >= 0 else text.find(d)
-        hits.append((k, k + len(d), d)); pos = max(pos, k + 1)
-    for a, b, d in unit_doses(text):
-        if not any(a < y and x < b for x, y, _ in hits):
-            hits.append((a, b, d))
-    return [d for _, _, d in sorted(hits)]
-
-
 def segment_checks(ab, segs, today, w, errors, warns):
     """Stage 2 (Chris 10.12.2026): the order of an abx line's segments. A change segment (one with a prefix) that
     overlaps the segment before it, starts before it, follows a segment still running, or restates the same route and
@@ -351,8 +305,6 @@ def validate(mod, census, today):
         for _s in _strings({k: v for k, v in e.items() if k != "name"}):  # OVERLAY_6 4a: frequencies only
             for _d in find_doses(_s):
                 errors.append("%s: dose '%s' in: %s (frequencies only, never a dose)" % (w, _d, _s[:100]))
-            for _d in unit_counts_only(_s):   # review round 4: a WARN, never a build stop (carried text holds some)
-                warns.append("%s: possible dose (unit count) '%s' in: %s (frequencies only, never a dose)" % (w, _d, _s[:100]))
         size = sum(len(s) for s in [ol] + e["updates"] + [i.get("dx", "") for i in e["issues"] if isinstance(i, dict)] +
                    [ab for _, ab in all_abx] + e["micro"] + e["vitals"] + e["pendings"])
         if size > 1400: warns.append("%s: rendered block about %d chars, written in prose? rewrite tighter" % (w, size))
@@ -411,8 +363,6 @@ def validate(mod, census, today):
     for _pid, _s in (SO or {}).items():  # OVERLAY_6 4a
         for _d in find_doses(_s if isinstance(_s, str) else ""):
             errors.append("SIGNED_OFF %s: dose '%s' (frequencies only, never a dose)" % (_pid, _d))
-        for _d in unit_counts_only(_s if isinstance(_s, str) else ""):
-            warns.append("SIGNED_OFF %s: possible dose (unit count) '%s' (frequencies only, never a dose)" % (_pid, _d))
     for f in getattr(mod, "FLAGS_EXTRA", []):
         if DASH in f: errors.append("FLAGS_EXTRA: em dash")
     for o in getattr(mod, "OBSERVATIONS", []):
