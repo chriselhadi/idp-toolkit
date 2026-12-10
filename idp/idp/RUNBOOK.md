@@ -633,8 +633,9 @@ unchanged:
 - `Support: ` is the pressor / oxygen support line (Chris 10.12.2026, spec 6.8 item 5), kept as written and counted
   toward the 6 line limit. A hand-written line starting `On:` (any case) is decided by its content, never deleted
   unless it holds antibiotics only:
-  - `On abx:`, or antibiotics only (the patient's course names, a prefix of 4 letters or more, `abx`): replaced by the
-    rendered line, not counted toward the 6 line limit, no warning;
+  - `On abx:`, antibiotics only (the patient's course names, a prefix of 4 letters or more, the antimicrobial stems of
+    `coverage_gate.DRUGS` without `levo`, `abx`) or `none`, `nil`, `off`: replaced by the rendered line, not counted
+    toward the 6 line limit; a `WA WARN` when it names a drug that is not a course of the synth;
   - support only (the pressor words of `render_wa.PRESS_RE`, NC, HFNC, NRB, BiPAP, CPAP, NIV, vent, intubated, O2,
     FiO2, PEEP, RA ...): becomes `Support: <as written>` with a `WA WARN`; `Levo` is an antibiotic only when the
     patient has a Levo course, `Levophed` is always support;

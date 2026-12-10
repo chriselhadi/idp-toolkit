@@ -20,8 +20,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
       written On: line does not count toward the 6 line limit
   S1  (Chris 10.12.2026) the antibiotics line is On:, the pressor / oxygen line Support:: a Support: line is kept as
       written (never a Micro: prefix); a hand-written On: line of support only becomes Support: (WA WARN), one of
-      antibiotics and support is split, one not recognised is kept as written (WA WARN), one of antibiotics only is
-      replaced silently; a duplicate is dropped (WA WARN); Levo is an antibiotic only with a Levo course, Levophed is
+      antibiotics and support is split, one not recognised is kept as written (WA WARN), one of antibiotics only or
+      "none" is replaced (WA WARN when it names a drug that is not a synth course); a duplicate is dropped (WA WARN); Levo is an antibiotic only with a Levo course, Levophed is
       support; a converted line counts toward the 6 line limit, a replaced one does not
   O1  segments in any order: an open segment anywhere runs, closed ones by their latest end
   F1  an end that cannot be read (29/02 in a year without it, a wrap beyond half a year) is plain with a WA WARN
@@ -195,6 +195,11 @@ ok("s1_unrecognised_on_line_kept_with_warning", c[1:] == ["60M", "1. Septic shoc
 o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: meropenem since 04/12", "Plan: watch"])
 ok("s1_antibiotic_on_line_replaced_silently", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"]
    and "WA WARN B2" not in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: none", "Plan: watch"])
+ok("s1_on_none_replaced", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"] and "WA WARN B2" not in o, (c, o))
+o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: mero 04/12-, vanco 01/12-", "Plan: watch"])
+ok("s1_drug_not_in_synth_replaced_and_warned", c[1:] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Plan: watch"]
+   and "WA WARN B2: hand-written On: line names vanco, not a course of the synth; replaced by the rendered line" in o, (c, o))
 o, on, c = b2_card(["Levo PO OD 04/12-"], "08.12.2026", ["60M", "1. CAP", "On: levo", "Plan: watch"])
 ok("s1_levo_course_is_an_antibiotic", c[1:] == ["60M", "1. CAP", "On: Levo PO OD 04/12-", "Plan: watch"] and "WA WARN B2" not in o, (c, o))
 o, on, c = b2_card(MERO, "08.12.2026", ["60M", "1. Septic shock", "On: levo since 06/12", "Plan: watch"])

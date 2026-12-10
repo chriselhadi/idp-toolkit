@@ -23,8 +23,9 @@ unchanged):
     is shown without its "~";
   - "Support: " is the pressor / oxygen support line (Chris 10.12.2026), kept as written. A hand-written line
     starting "On:" (any case) is classified by its content (on_kind), never deleted unless it holds antibiotics
-    only: "On abx:" or antibiotics only (the patient's course names, "abx") is replaced by the rendered line and does
-    not count toward the 6 line limit; support only (pressors as render_wa.PRESS_RE, NC, HFNC, vent, O2 ...; Levo is
+    only: "On abx:", antibiotics only (the patient's course names, antimicrobial names, "abx") or "none" is replaced
+    by the rendered line and does not count toward the 6 line limit (a WA WARN when it names a drug that is not a
+    course of the synth); support only (pressors as render_wa.PRESS_RE, NC, HFNC, vent, O2 ...; Levo is
     an antibiotic only when the patient has a Levo course) becomes "Support: <as written>"; antibiotics and support
     are split, the support parts kept as "Support: ..."; anything not recognised is kept as written. Each of these
     gets a WA WARN, and a converted line that repeats a Support: line is dropped with a WA WARN;
@@ -40,6 +41,7 @@ import cards
 import datamodel
 from validate_synth import ABX_RE
 from render_wa import PRESS_RE   # the pressor words of the Recap Status line
+from coverage_gate import DRUGS as _GATE_DRUGS
 idl, cen, syn, outp, d = sys.argv[1:6]
 MISSING_P = sys.argv[6] if len(sys.argv) > 6 else os.path.join(os.path.dirname(os.path.abspath(outp)), "missing_cultures.txt")
 TODAY = _dt.date(int(d[6:10]), int(d[3:5]), int(d[0:2])).isoformat()
@@ -79,6 +81,8 @@ SEG = re.compile(r"^(x1 )?~?(\d{1,2}/\d{1,2}|\?)(-)?(?:~?(\d{1,2}/\d{1,2}))?$")
 O2_RE = re.compile(r"\b(?:hfnc|hfo|nc|nrb|bipap|cpap|niv|vent(?:ed|ilated|ilation|ilator)?|intubated|mv|o2|fio2|peep|ecmo|"
                    r"trach\w*|ra|room air|venturi|face ?mask|\d+\s*l(?:/min)?)\b", re.I)
 ABX_WORD = re.compile(r"\b(?:abx|antibiotics?|antimicrobials?|antifungals?|antivirals?)\b", re.I)
+ABX_STEMS = tuple(x for x in _GATE_DRUGS if x != "levo")   # antimicrobial name stems; Levo only as a course name
+NEG = re.compile(r"^(?:none|nil|no|off|nothing)(?:\s+(?:abx|antibiotics?))?\W*$", re.I)   # "On: none": an abx line
 SEP = re.compile(r"\s*(?:[;,+]|\band\b)\s*", re.I)
 
 
@@ -181,12 +185,21 @@ def drug_words(e):
     return out
 
 
-def _is_abx(seg, drugs):
-    if ABX_RE.match(seg.strip()) or ABX_WORD.search(seg):
-        return True
+def _course_word(w, drugs):
     # a pressor word ("levophed") is an antibiotic only as the exact name of a course ("Levo" the levofloxacin)
-    return any(w == d or (not PRESS_RE.search(w) and (w.startswith(d) or (len(w) >= 4 and d.startswith(w))))
-               for w in re.findall(r"[a-z]{3,}", seg.lower()) for d in drugs)
+    return any(w == d or (not PRESS_RE.search(w) and (w.startswith(d) or (len(w) >= 4 and d.startswith(w)))) for d in drugs)
+
+
+def _foreign_abx(seg, drugs):
+    """The antimicrobial names in seg that are not a course of the patient (coverage_gate.DRUGS stems, Levo left out)."""
+    return [w for w in re.findall(r"[a-z]{3,}", seg.lower())
+            if not _course_word(w, drugs) and not PRESS_RE.search(w) and any(w.startswith(x) for x in ABX_STEMS)]
+
+
+def _is_abx(seg, drugs):
+    if ABX_RE.match(seg.strip()) or ABX_WORD.search(seg) or NEG.match(seg.strip()) or _foreign_abx(seg, drugs):
+        return True
+    return any(_course_word(w, drugs) for w in re.findall(r"[a-z]{3,}", seg.lower()))
 
 
 def _is_support(seg, drugs):
@@ -197,7 +210,8 @@ def _is_support(seg, drugs):
 def on_kind(b, drugs):
     """A hand-written line starting On: (Chris 10.12.2026: the antibiotics line is On:, the pressor / oxygen line is
     Support:), by its content, never deleted unless it holds antibiotics only:
-      ("abx", None)          On abx:, or antibiotics only: replaced by the rendered On: line;
+      ("abx", names|None)    On abx:, antibiotics only, or "none": replaced by the rendered On: line; names are the
+                             antimicrobials it names that are not a course of the synth (a warning);
       ("support", text)      support and no antibiotic: kept as "Support: <text as written>", with a warning;
       ("mixed", text)        antibiotics and support: the antibiotics replaced, the support parts kept as
                              "Support: <parts>", with a warning;
@@ -225,7 +239,8 @@ def on_kind(b, drugs):
     if other:
         return ("other", None)
     if not sup:
-        return ("abx", None)
+        foreign = [w for x in abx for w in _foreign_abx(x, drugs)]
+        return ("abx", ", ".join(foreign) or None)
     if not abx:
         return ("support", rest)
     return ("mixed", ", ".join(sup))
@@ -249,6 +264,9 @@ def card_body(body, e, today_iso):
             if kind in ("abx", "mixed") and pos is None:
                 pos = len(out)                            # the rendered line goes where the first antibiotic On: stood
             if kind == "abx":
+                if text:
+                    warn.append("hand-written On: line names %s, not a course of the synth; replaced by the rendered "
+                                "line: %s" % (text, b))
                 continue                                  # replaced by the rendered line
             if kind == "other":
                 warn.append("hand-written On: line not recognised as antibiotics or support, kept as written: " + b)
