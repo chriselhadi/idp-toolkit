@@ -5,7 +5,7 @@ Arabic-style names only.
 Usage: test_phonetic.py <toolkit idp/idp dir> <workdir> <stage dir of test_stages.py>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "PHONETIC TESTS OK" at the end.
 
-  N1  keys: invented names exercise each rule (Bexuri / Beksury, Folmay / Pholmey, Karnuto / Qarnuto / Carnuto,
+  N1  keys (Arabizi digits A7mad / Ahmad, Oualid / Walid, Abd El X / Abdel-X / AbdelX included): invented names exercise each rule (Bexuri / Beksury, Folmay / Pholmey, Karnuto / Qarnuto / Carnuto,
       Wuzelin / Wudhelin; the owner's own examples are in the owner's request) and common first names (Marie / Mary,
       Joseph / Yusuf, Mohamad / Mohammed / Muhammad, Jamale / Jamal / Gamal, Rayane / Rayan, Chadia / Shadia,
       Fatima / Fatmeh / Fatme, Aisha / Ayesha, Ghassan / Gassan, Abou X / AbouX), order tolerant, particles ignored;
@@ -62,13 +62,17 @@ SAME = [("Alpha Bexuri", "Alpha Beksury"), ("Alpha Karnuto", "Alpha Qarnuto"), (
         ("Marie Testerian", "TESTERIAN, Mary"), ("Fatima Exampleton", "Fatmeh Exampleton"),
         ("Fatima Exampleton", "Fatme Exampleton"), ("Aisha Testerian", "Ayesha Testerian"),
         ("Ghassan Exampleton", "Gassan Exampleton"), ("Kilo Abou Tesrafi", "Kilo Aboutesrafi"),
-        ("Kilo Abu Tesrafi", "Kilo Boutesrafi")]
+        ("Kilo Abu Tesrafi", "Kilo Boutesrafi"), ("Opsquin Testerian", "Upsqueen Testerian"),
+        ("A7mad Exampleton", "Ahmad Exampleton"), ("Sa3id Testerian", "Said Testerian"), ("5aled Testerian", "Khaled Testerian"),
+        ("Oualid Testerian", "Walid Testerian"), ("Abdel-Rahman Testerian", "Abd El Rahman Testerian"),
+        ("Abdelrahman Testerian", "Abdul Rahman Testerian"), ("Abdullah Exampleton", "Abdallah Exampleton")]
 bad = [(a, b, phonetic.name_key(a), phonetic.name_key(b)) for a, b in SAME if not phonetic.phon_match(a, b)]
 ok("n1_requested_pairs_share_a_key", not bad, bad)
 DIFF = [("Marie Testerian", "Maha Testerian"), ("Rami Exampleton", "Ramzi Exampleton"), ("Mona Testerian", "Maha Testerian"),
         ("Nada Exampleton", "Hoda Exampleton"), ("Marie Testerian", "Marie"), ("Bexuri", "Beksury"),
-        ("Bravo Folmay", "Bravo Hamdan"), ("Tony Testerian", "Tony Exampleton"), ("Ghassan Exampleton", "Hassan Exampleton"),
-        ("Elias Testerian", "Lias Testerian")]
+        ("Bravo Folmay", "Bravo Hulmek"), ("Tony Testerian", "Tony Exampleton"), ("Ghassan Exampleton", "Hassan Exampleton"),
+        ("Elias Testerian", "Lias Testerian"), ("A7mad Exampleton", "Mahmoud Exampleton"),
+        ("Abdo Testerian", "Abdelrahman Testerian"), ("Abdel Testerian", "Abdeltesterian Kilo"), ("Ouri Testerian", "Wuri Testerian")]
 bad = [(a, b) for a, b in DIFF if phonetic.phon_match(a, b)]
 ok("n1_different_names_do_not", not bad, bad)
 ok("n1_coarse_by_design", phonetic.phon_match("Rami Exampleton", "Rima Exampleton") and phonetic.phon_match("Foxtrot Budduk", "Foxtrot Budik")
@@ -111,7 +115,7 @@ ok("n2_one_word_never", R.find("Tony", None, "44") == (None, None) and not R.fla
 R = reg({"P0001": rec("Mohammed Testerian", 70)})
 ok("n2_close_match_unchanged", R.find("Mohamad Testerian") == ("P0001", "close") and R.flags[0].startswith("close match:"), R.flags)
 ok("n2_sex_words", [match.sex_of(t) for t in ("34M, CAP", "35 yo F", "a 60 year old woman", "elderly male", "man with DM",
-                                              "female, 70", "Gentleman 80", "DM2, CKD", "Dr Saman's patient")]
+                                              "female, 70", "Gentleman 80", "DM2, CKD", "Dr Hulmanis's patient")]
    == ["M", "F", "F", "M", "M", "F", "M", None, None])
 SRC = open(os.path.join(I, "match.py")).read()
 ok("n2_no_link_branch_left", '"phonetic")' not in SRC and "sound=" not in SRC and "PHONETIC_FLAGS" not in SRC
@@ -341,6 +345,12 @@ if MAIN:
        == m1[1]["out/flags.txt"].decode().splitlines()
        and all(k in b[1] and k not in noisy for k in ("out/delta.txt", "out/delta.html", "out/census.json", "out/ward_rows.json")),
        (m1[0], b[0], diffb, added, b[2][-800:]))
+    import export  # noqa: E402
+    bundle, _tables = export.build(os.path.join(W, "cand_branch"), "2026-09-07")
+    ok("d1_export_bundle_leaves_candidate_lines_out", added and bundle["flags"]
+       and not any(x.startswith("phonetic candidate:") for x in bundle["flags"])
+       and len(bundle["flags"]) == len([x for x in b[1]["out/flags.txt"].decode().splitlines() if x.strip()]) - len(added),
+       bundle["flags"][-5:])
 else:
     print(pinned_tree.skip_note(ref, "d1"))
 

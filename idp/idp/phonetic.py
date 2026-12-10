@@ -5,15 +5,18 @@ the tests use invented names that exercise the same rules.)
 
 The sources (AS list, handoffs, emails, app edits, AMS workbook) spell one name many ways (Arabic transliteration).
 phon_token() writes one name token as a rough phoneme string, then keeps its consonant skeleton:
-  - letters: diacritics dropped, lower case, letters only
+  - letters: diacritics dropped, lower case; Arabizi digits inside a word mapped first (7 -> h, 5 -> kh, 8 -> gh,
+    9 -> q, 2 and 3 -> nothing: A7mad / Ahmad); abd el / abdel- / abdul + a name joined into one token when the name
+    has 3 tokens or more (Abd El Rahman X / Abdel-Rahman X / Abdelrahman X; Abdel X stays two); then letters only
+  - a leading ou before a vowel -> w (Oualid / Walid)
   - joined particles: a token starting with abou or abu (rest 4 letters or more) or bou or el (rest 5 or more), the
-    rest starting with a consonant, loses the particle (Abou Khalil / Aboukhalil, as the particle words are ignored)
+    rest starting with a consonant, loses the particle (Abou Tesrafi / Aboutesrafi, as the particle words are ignored)
   - kh, q, ck, k and c (before a, o, u or a consonant) -> k; c before e, i or y -> s; x -> ks
   - ph -> f; sh and ch -> x (one sound); th, dh, d and z -> t (Arabic emphatics: a doubled or dotted d)
   - j, dj, g and gh -> j (Jamal / Gamal, Ghassan / Gassan); a y that starts the name before a vowel -> j (Yusuf / Joseph)
   - h not followed by a vowel is dropped (Fatmeh / Fatme)
   - vowels vary freely between spellings (Fatima / Fatmeh / Fatme, Aisha / Ayesha, Marie / Mary): every vowel and
-    every y after the first letter is dropped; a token that starts with a vowel keeps one "a" for it (Itani / Eteni)
+    every y after the first letter is dropped; a token that starts with a vowel keeps one "a" for it (Opsquin / Upsqueen)
   - double letters -> one
 name_key() is the sorted tuple of the token keys of a name (order tolerant), particles (el, al, abou, bin ...) and
 one-letter tokens left out. Two names are a phonetic match when their keys are equal and have at least 2 tokens.
@@ -43,6 +46,7 @@ def phon_token(tok):
     t = _JOINED.sub("", _ascii(tok))
     if not t:
         return ""
+    t = re.sub(r"^ou(?=[aeiy])", "w", t)                     # Oualid -> Walid
     t = re.sub(r"^y(?=[aeiou])", "j", t)                     # Yusuf -> Jusuf
     t = t.replace("x", "ks")                                  # before sh and ch become x
     for a, b in (("dj", "j"), ("gh", "g"), ("kh", "k"), ("ck", "k"), ("ph", "f"), ("sh", "x"), ("ch", "x"),
@@ -57,9 +61,15 @@ def phon_token(tok):
     return re.sub(r"(.)\1+", r"\1", t)
 
 
+_ARABIZI = {"7": "h", "5": "kh", "8": "gh", "9": "q", "2": "", "3": ""}
+
+
 def name_tokens(name):
     s = unicodedata.normalize("NFKD", name or "")
     s = "".join(ch for ch in s if not unicodedata.combining(ch))
+    s = re.sub(r"(?<=[A-Za-z])[235789]|[235789](?=[A-Za-z])", lambda m: _ARABIZI[m.group(0)], s)   # Arabizi
+    if len([t for t in re.split(r"[\s-]+", s.lower()) if len(t) > 1 and t not in PARTICLES]) >= 3:   # 'Abdel X' stays 2
+        s = re.sub(r"\b(abd)(?:[\s-]*(?:el|al|ul|ol)[\s-]*|[\s-]+)(?=[a-z])", r"\1el", s, flags=re.I)   # abd el x -> abdelx
     return [t for t in re.sub(r"[^A-Za-z ]+", " ", s).lower().split() if len(t) > 1 and t not in PARTICLES]
 
 

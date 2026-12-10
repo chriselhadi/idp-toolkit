@@ -447,7 +447,9 @@ Chris: "Patient names are approximated phonetically, not by letters." `phonetic.
 key and keeps its consonant skeleton: kh, q, c and k one sound; sh and ch one; th, dh, d and z one; j, dj, g and gh
 one; a leading y before a vowel as j; ph as f; x as ks; h before a consonant dropped; every vowel and y after the first
 letter dropped (a leading vowel kept as one "a"); double letters single; token order and particles el, al, abou, bin ...
-ignored, and a particle joined to the name (abou, abu, bou, el + a consonant) taken off. The owner's own example names
+ignored, and a particle joined to the name (abou, abu, bou, el + a consonant) taken off; Arabizi digits inside
+a word mapped first (7 h, 5 kh, 8 gh, 9 q, 2 and 3 nothing: A7mad / Ahmad); a leading ou before a vowel as w (Oualid /
+Walid); abd el / abdel- / abdul + a name joined into one token in a name of 3 tokens or more. The owner's own example names
 are in the owner's request, not in this repository; the tests use invented names that exercise the same rules
 (Bexuri / Beksury, Folmay / Pholmey, Karnuto / Qarnuto / Carnuto, Wuzelin / Wudhelin) and common first names (Marie /
 Mary, Joseph / Yusuf, Mohamad / Muhammad, Jamal / Gamal, Chadia / Shadia, Fatima / Fatmeh / Fatme, Aisha / Ayesha,
@@ -467,7 +469,7 @@ state are exactly what they would be without it. match.py only adds lines to out
   matched by MRN or name. The row's age is read from its leading header only.
 At most 30 candidate lines per run, one per (source name, record), most informative first (ages within a year, sexes
 agree, MRNs not differing; archived records last), then `phonetic candidate: N more not listed`. report.py leaves them
-out of the delta report's AMS conflicts. The roster and synthesis agent (with the sources) resolves each candidate:
+out of the delta report's AMS conflicts, and export.py leaves them out of the dashboard bundle the AMS app reads. The roster and synthesis agent (with the sources) resolves each candidate:
 when it is the same patient, it writes the right name or an alias into roster.txt. An unresolved candidate goes ONLY
 into the reconciliation email, as a [membership] or [decision] run item (patient names only there); never into chat,
 the closing note or the push. Name matching elsewhere (id_list, email_roster, idp9
