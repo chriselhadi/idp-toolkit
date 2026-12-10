@@ -1134,6 +1134,31 @@ c12, f12, q12 = xrun("r12_as_standing_same_mrn", E0, {"P0001": A11(), "P0004": M
                      yday={"list_date": iso(-1), "patients": [asA11]})
 ok("r12_as_standing_reenters_with_mrn", "P0004" in c12 and "re-entered: P0004 AS list" in f12, f12)
 
+# ======================================================================= round 13: a later row's re-entry wins; a different MRN asks
+def W13(t1, t2, doa1=None, doa2=None):
+    w1 = ward("Mike Member", "712", t1, doa=doa1 if doa1 is not None else dm(-1))
+    w2 = dict(ward("Mike Member", "ICU3", t2, doa=doa2 if doa2 is not None else ""), doc="icu")
+    return [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False), w1, w2]
+def clean13(c, f, q, cen, tag):
+    pk = open(os.path.join(X6, "r12_" + tag, "o", "packets.txt")).read()
+    return ("P0004" in c and not any(o["pid"] == "P0004" for o in cen["cs_id_offlist"]) and not [x for x in q if x.get("pid") == "P0004"]
+            and "not re-entered: P0004" not in f and "re-entered: P0004 handoff icu" in f and "=== OFFLIST P0004" not in pk)
+for tag, recs, wards, chk in [
+        ("h2_withheld_then_cl", {"P0001": A11(), "P0004": MM12()}, W13("new admission (%s) febrile" % dm(0), "Cs ID %s new fever" % dm(-1)),
+         lambda c, f, q, cen: clean13(c, f, q, cen, "h2_withheld_then_cl")),
+        ("h5_noevent_then_cl", {"P0001": A11(), "P0004": MM12()}, W13("(%s) ok" % dm(0), "Cs ID %s new fever" % dm(-1), doa1=dm(-20)),
+         lambda c, f, q, cen: clean13(c, f, q, cen, "h5_noevent_then_cl")),
+        ("c_other_mrn_with_cl", {"P0001": A11(), "P0004": MM12()}, W12("800999", text="Cs ID %s new fever" % dm(-1)),
+         lambda c, f, q, cen: "P0004" not in c and [x["kind"] for x in q] == ["reentry_mrn"] and "different MRN 800999" in f),
+        ("c2_other_mrn_cl_no_doa", {"P0001": A11(), "P0004": MM12()}, W12("800999", doa="", text="Cs ID %s new fever" % dm(-1)),
+         lambda c, f, q, cen: "P0004" not in c and [x["kind"] for x in q] == ["reentry_mrn"]),
+        ("reason_empty_asks", {"P0001": A11(), "P0004": MM12(archived_reason="")}, W12(),
+         lambda c, f, q, cen: "P0004" not in c and [x["kind"] for x in q] == ["reentry_name"]),
+        ("reason_legacy_asks", {"P0001": A11(), "P0004": MM12(archived_reason="not on today's ID Active Patients list")}, W12(),
+         lambda c, f, q, cen: "P0004" not in c and [x["kind"] for x in q] == ["reentry_name"])]:
+    c13, f13, q13, cen13 = r12(tag, recs, wards)
+    ok("r13_" + tag, chk(c13, f13, q13, cen13), (sorted(c13), f13, q13))
+
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
 os.makedirs(B)

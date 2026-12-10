@@ -972,6 +972,7 @@ def dc_mention(ln, name, mrn=None, known=()):
 
 
 REMOVAL_REASONS = ("removed by a fellow", "update email", "omitted from the full roster block", "absent from every source")
+LEGACY_REASON = "not on today's ID Active Patients list"   # an older state's archive reason: no cause on file
 _REASON_DATE = re.compile(r"(\d{4}-\d{2}-\d{2})")
 
 
@@ -979,8 +980,10 @@ def removal_date(rec):
     """The date a removed record left the ID list (YYYY-MM-DD): the date its removal reason carries (removed_at of
     the service list or the app note, the email's date), else the archive date (a drop for absence, a removal with no
     date); None when the record was never removed (off-list only: a handoff Cs ID row or AS therapy)."""
-    if rec.get("archived") and rec.get("archived_reason") is None:
-        return rec["archived"]   # round 12: no reason on file = an unknown removal cause, read as a removal (never rule B)
+    if rec.get("archived") and (rec.get("archived_reason") or "").strip() in ("", LEGACY_REASON):
+        # rounds 12, 13: no reason on file (None, empty, or the old roster-era reason) = an unknown removal cause, read as
+        # a removal on its archive date (never rule B)
+        return rec["archived"]
     rs = rec.get("archived_reason") or ""
     if rs.startswith(REMOVAL_REASONS):
         m = _REASON_DATE.search(rs)
@@ -1637,12 +1640,13 @@ def main():
                         cs_offlist.append({"pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
                                            "doc": row.get("doc"), "archived": r9.get("archived"), "row": row})
                     continue
-                if ev and not cl and mrn_norm(reg.p[pid].get("mrn")) and mrn_norm(row.get("mrn")) != mrn_norm(reg.p[pid].get("mrn")):
+                other = mrn_norm(row.get("mrn"))
+                if ev and (not cl or other) and mrn_norm(reg.p[pid].get("mrn")) and other != mrn_norm(reg.p[pid].get("mrn")):
+                    # round 13: a row under a DIFFERENT MRN asks even with a dated consult line
                     # rounds 11, 12: a DOA alone (no dated consult line) on a row that names the patient by name only, or under
                     # another MRN, while the removed record has an MRN: it may be another patient with the same name (and
                     # would carry this record's history): a question, the re-entry withheld; the row stays in the off-list block
                     r9 = reg.p[pid]
-                    other = mrn_norm(row.get("mrn"))
                     if (r9.get("asked_byname") != rem or r9.get("asked_on") == today) and ask_q(
                             {"kind": "reentry_mrn" if other else "reentry_name", "pid": pid, "name": r9["name"],
                              "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?", "doc": row.get("doc"), "tag": tag,
@@ -1697,6 +1701,14 @@ def main():
                                "doc": row.get("doc"), "archived": rec0["archived"], "row": row})
         flags.append("ID consult in the %s handoff, not on the ID list: listed off-list only (%s)" % (row.get("doc"), pid))
 
+    # round 13: a later row (another doc) may re-enter a record an earlier row kept off the list: the re-entry wins;
+    # drop its off-list entry, its kept-off question and its 'not re-entered' flags (one record, one state)
+    back = {k for k in census}
+    if any(o["pid"] in back for o in cs_offlist):
+        gone = {o["pid"] for o in cs_offlist if o["pid"] in back}
+        cs_offlist[:] = [o for o in cs_offlist if o["pid"] not in gone]
+        member_q[:] = [q for q in member_q if not (q.get("pid") in gone and q.get("kind") in ("reentry", "reentry_name", "reentry_mrn", "doa_transfer"))]
+        flags[:] = [f for f in flags if not any(f.startswith("not re-entered: %s " % g) for g in gone)]
     # 2c. A fresh Pediatrics row tagged Cs ID (or UC ID) whose MRN is neither on the census nor in the service list's
     # removed[] becomes one question for Chris (run.py prep: a [membership] run item); it changes nothing here.
     cen_mrns = {mrn_norm(c.get("mrn")) for c in census.values()} - {""}
