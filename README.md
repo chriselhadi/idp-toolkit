@@ -27,6 +27,7 @@ Runs in a fresh cloud container each morning: `bash bootstrap.sh <repo_url> /tmp
 | `cards.py` / `recon.py` | The clinical "!!" lines of both round cards (conflicts, not applied) and the culture alerts: since 07.12.2026 no culture line on a card; every alert, both kinds, no cap, in `out/culture_alerts.txt` (filed to Drive by post), culture items (as the router classifies them) in the run log only, never in the ID Reconciliation |
 | `freq.py` | Antimicrobial frequencies (07.12.2026): canonical token for the synthesis and validator (TIW, BIW, q48h, OD ...), the reader token `FREQ_RE` and `canon_token` (datamodel, the AMS app's port) and `freq_class` (q12h = BID); `freq_free`/`all_freqs` (free text) are a library for stage 3, not used by any pipeline path yet |
 | `phonetic.py` | Phonetic name keys (Chris 08.12.2026): one key for the spellings of a name that sound alike (Marie / Mary, Fatima / Fatmeh). FLAG ONLY: match.py never links by sound; it writes `phonetic candidate: ... NOT linked, flag only (age, sex, MRN facts)` lines into flags.txt for the roster and synthesis agent to resolve |
+| `segdates.py` | Course segment dates across the new year (08.12.2026): the start against today, the end against its own start (20/12-03/01 runs into the next year); used by validate_synth, datamodel, render and render_wa |
 
 ## Dry run
 

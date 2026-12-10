@@ -643,6 +643,20 @@ into the reconciliation email, as a [membership] or [decision] run item (patient
 the closing note or the push. Name matching elsewhere (id_list, email_roster, idp9
 ID-list pairing, coverage gate, state merge, AMS lookup) is unchanged.
 
+## Course segments across the new year (08.12.2026)
+
+A course segment's dd/mm dates are resolved in order (`segdates.py`): the start against today (the year that puts it
+at most 7 days ahead and less than 358 days back, `segdates.seg_start`: one reading for every dd/mm, so a start 11
+months ago is in the past, never a date ahead), the end against its own start (the same year, else the next when that
+is at most 183 days after the start: `segdates.seg_end`), so on 05/01/2027 `Mero IV q8h 20/12-03/01` runs 20/12/2026
+to 03/01/2027 and an end more than 31 days ahead stays ahead. A start after today adds 0 days (never a negative day
+count). An end that cannot be read (29/02 in a year without it, an end more than 183 days on in the next year) is
+not running: datamodel.parse_abx marks the course parse_ok False with 0 days. validate_synth (segment order and
+dates), datamodel.parse_abx (data model and export), render.seg_days and render_wa (Recap day counts, start order) use
+it. validate_synth errors on a segment whose end falls before its start unless it can cross the new year within 183
+days (`10/12-05/12` is a typo, `20/12-03/01` is not, `01/06-02/01` is an error), and on a segment date that is not a
+date (`29/02` in a year without it).
+
 ## Antimicrobial frequencies (stage 1 of the dose and frequency design, Chris 07.12.2026)
 
 One module, `freq.py`, defines the frequency of an abx line; the renders are unchanged (the Recap still drops it, no
