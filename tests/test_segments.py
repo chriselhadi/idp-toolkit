@@ -14,12 +14,14 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SEGMENTS TESTS
       previous start, a change after a running segment, a change that restates the same regimen are ERRORs; the same
       faults between bare segments are WARNs only; the dose gate still fires on a synth with a dose in a segment
   S3  renders: the handout line gets ' (<freq> D<n>)' only when the frequency class changed; the Recap (rx_short)
-      prints the frequencies of a changed line, the day counts when the class changed, and an unchanged line as before
-  S4  idp10.abx_row: the first start of a changed line (the old splitter took the change date); an old line gives the
-      same tuple
+      prints the frequencies of a changed line, the day counts when the class changed, and an unchanged line as before;
+      checks_R text and the WhatsApp Handout dose pattern find no dose in any new form (3-digit D, loading, route switch)
+  S4  idp10.abx_row: the first start of a changed line (the old splitter took the change date); ams_rows.parse_abx: the
+      current regimen's frequency of a changed line; an old line gives the same result in both (D1)
   S5  Feed: the Segments cell 'dd/mm/yy | route | dose | frequency' joined by ' ; ', the dose field empty; schema 7,
       Segments appended after Updated; a schema 6 tab gets the new header, every row its Segments, no Feed Changes row
-      for the new column; feedcheck matches the written tab; run.py reads A1:I of the tab; export carries the new columns
+      for the new column; feedcheck matches the written tab; run.py reads every Feed tab as wide as its header (A1:I
+      for this one); export carries the new columns
   D1  against the code before this change (commit pinned in tests/pinned_tree.py): run.py prep and build on the stage
       give the same files (no line with a regimen change); every old line renders the same handout and Recap text and
       gives the same abx_row; with one TIW -> TID style change written into the stage, only that drug's lines move
@@ -168,10 +170,28 @@ ok("s3_recap_unchanged_lines_plain", render_wa.rx_short(["Mero IV q8h 01/12-", "
 ok("s3_recap_start_order_uses_first_start", render_wa.rx_short(["Mero IV q8h 05/12-", "Bactrim PO TIW 01/10-15/11, TID 15/11-"], T)
    .startswith("Bactrim PO TIW 01/10-15/11"))
 
+# the send-path dose checkers on every new rendered form (a false positive would stop the morning send)
+FORMS = ["Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP proph then tx)", "Mero IV x1 x1 03/12, q8h 03/12-", "Cipro IV q12h 01/12-04/12, PO BID 04/12-",
+         "Fluco PO OD 01/01-10/08, BID 10/08- (long course)", "Mero IV q8h 25/11-30/11, q12h 30/11-", "Vanco IV q12h 01/12-05/12, x1 06/12"]
+txt = "\n".join(f(l) for l in FORMS for f in (lambda x: render.abx_line(x, T), lambda x: render_wa.rx_short([x], T),
+                                              lambda x: render_wa.drug_text(x, T)[0])) + "\n"
+ok("s3_three_digit_day_rendered", "D340 (BID D119)" in txt, txt)
+fp = os.path.join(W, "forms.txt")
+open(fp, "w", encoding="utf-8").write(txt)
+rc = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", fp], capture_output=True, text=True)
+WAB = re.search(r'\(r"(\\d\+\(\\\.\\d\+\)\?[^"]+)", "dose"\)', open(os.path.join(_REPO, "tools", "wa_handout.py"), encoding="utf-8").read())
+ok("s3_send_checks_pass_new_forms", rc.returncode == 0 and "CHECKS R OK" in rc.stdout and WAB and not re.search(WAB.group(1), txt, re.I),
+   rc.stdout + rc.stderr + str(WAB))
+
 # ======================================================================= S4 idp10.abx_row
 X10 = load("idp10_s", os.path.join(I, "idp10.py"))
 ok("s4_abx_row_first_start", X10.abx_row("Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP)") == ("Bactrim PO TIW", "01/10", "Ongoing at discharge", "PJP")
    and X10.abx_row("Cipro IV q12h 01/12-04/12, PO BID 04/12-07/12") == ("Cipro IV q12h", "01/12", "07/12", ""))
+
+AR = load("ams_rows_s", os.path.join(I, "ams_rows.py"))
+ok("s4_ams_rows_current_regimen", AR.parse_abx("Bactrim PO TIW 01/10-15/11, TID 15/11-")["freq"] == "TID"
+   and AR.parse_abx("Mero IV q8h 25/11-30/11, q12h 30/11-")["freq"] == "q12h"
+   and AR.parse_abx("Mero IV q8h 25/11-30/11, q12h 30/11-")["start"] == "25/11")
 
 # ======================================================================= S5 Feed
 X = load("idp11_s", os.path.join(I, "idp11.py"))
@@ -185,6 +205,9 @@ ok("s5_schema_7_appended", X.SCHEMA_VERSION == "7" and X.TABS["Feed Antimicrobia
    and any("Segments (schema 7)" in r[3] for r in X.schema_rows("feed") if r[0] == "Feed Antimicrobials"))
 RUN = open(os.path.join(I, "run.py"), encoding="utf-8").read()
 ok("s5_feed_read_range_widened", "'Feed Antimicrobials'!A1:I20000" in RUN and "'Feed Antimicrobials'!A1:H20000" not in RUN)
+# every Feed tab is read as wide as its header (feed treats a narrower header as a migration every day)
+RD = dict(re.findall(r"'(Feed [A-Za-z ]+)'!A1:([A-Z]+)\d+", RUN))
+ok("s5_feed_reads_as_wide_as_headers", all(RD.get(t) == X.col(len(h)) for t, (h, _, _) in X.TABS.items()), (RD, {t: X.col(len(h)) for t, (h, _, _) in X.TABS.items()}))
 # a schema 6 sheet: one changed line written into the day 2 state
 fd = os.path.join(W, "feed")
 now = os.path.join(fd, "now")
@@ -248,6 +271,9 @@ if MAIN:
         ok("d1_old_lines_render_the_same_%s" % day, not d and len(LINES) > 400, d[:3])
     d = [l for l in LINES if old_10.abx_row(l) != X10.abx_row(l)]
     ok("d1_old_lines_same_abx_row", not d, d[:3])
+    old_ar = load("old_ams_rows", os.path.join(MAIN, "ams_rows.py"))
+    d = [l for l in LINES if old_ar.parse_abx(l) != AR.parse_abx(l)]
+    ok("d1_old_lines_same_ams_rows_parse", not d, d[:3])
 
     def outputs(d):
         res = {}
