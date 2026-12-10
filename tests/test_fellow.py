@@ -272,10 +272,10 @@ if STAGE and os.path.isdir(STAGE):
     MAIN, ref = main_toolkit()
     import pinned_tree   # noqa: E402  (main_toolkit put tests/ on sys.path)
     if MAIN:
-        # PR 45 left match.py as it was (its merge commit against the pinned one; a later change, listed_since
-        # 10.12.2026, edits match.py and is taken out of the outputs below by pinned_tree.without_listed_since)
-        mm = subprocess.run(["git", "-C", _REPO, "diff", "--quiet", ref, pinned_tree.PR45_MERGE, "--", "idp/idp/match.py"]).returncode
-        ok("d1_match_py_unchanged", mm == 0 or not pinned_tree.available(_REPO, pinned_tree.PR45_MERGE))
+        # the fellow change left match.py alone: compared between the pinned commits (later changes to match.py, such
+        # as the phonetic keys of 08.12.2026, are tested by their own differentials)
+        mm = subprocess.run(["git", "-C", _REPO, "diff", "--quiet", ref, pinned_tree.BEFORE_PHONETIC, "--", "idp/idp/match.py"]).returncode
+        ok("d1_match_py_unchanged", mm == 0)
         res, variants = {}, {"no_fellow": lambda d: json.dump(dict(service_list(PIDS), patients=[dict(q, fellow_edited=False)
                                                                                                  for q in service_list(PIDS)["patients"]]),
                                                                open(os.path.join(d, "in", "service_list.json"), "w")),
