@@ -150,7 +150,7 @@ write(os.path.join(M, "roster.txt"), "".join("%s %s CH\n" % (P[k]["synth"]["_roo
                                              ("P0001", "P0022", "P0023", "P0024", "P0030", "P0031", "P0032", "P0033", "P0034")))
 write(os.path.join(M, "email.txt"),
       "=== %sT09:00:00\nVictor Member: fever workup\n=== %sT07:00:00\nGood morning,\nUniform Member back with a new fever, "
-      "please see him.\nWhiskey Member discharged home today.\nXray Member for discharge tomorrow.\n"
+      "ID re-consulted.\nWhiskey Member discharged home today.\nXray Member for discharge tomorrow.\n"
       "Echo Second discharged %s, readmitted overnight with fever.\n" % (iso(-4), iso(0), dm(-5)))
 J(os.path.join(M, "svc.json"), {"last_edit_at": iso(-1) + "T16:00:00+00:00", "removed": [],
                                 "patients": [{"pid": k, "name": P[k]["name"], "updated_at": iso(-1) + "T15:00:00+00:00"}
@@ -208,7 +208,8 @@ ok("a_removal_before_last_run_ignored", "P0031" in cen, fl)
 ok("a_app_final_note_removes", "P0032" not in cen and "removed by a fellow in the app (final note %s)" % iso(-1) in fl, fl)
 ok("a_listed_again_across_files", "P0033" in cen, fl)
 ok("a_removal_on_last_run_day_before_it_ran", "P0034" not in cen and "removed: Delta Second (P0034)" in fl, fl)
-ok("a_discharged_then_readmitted_stays", "P0024" in cen and "(P0024)" not in fl.split("possibly gone")[0], fl)
+ok("a_discharged_then_readmitted_stays", "P0024" in cen and not any(l.startswith("removed:") and "(P0024)" in l for l in fl.splitlines())
+   and "P0024" in {q["pid"] for q in mq if q["kind"] == "discharge"}, fl)
 st = J(os.path.join(M, "a1", "state_matched.json"))
 import match as matchmod  # noqa: E402
 ok("a_removal_date_kept", matchmod.removal_date(st["patients"]["P0030"]) == iso(-1) and matchmod.removal_date(st["patients"]["P0022"]) == iso(0)
@@ -283,7 +284,7 @@ J(os.path.join(V, "wards.json"), [ward(VP[k]["name"], VP[k]["synth"]["_room"], "
   + [ward("Delta Comma", "721", "Cs ID %s started Mero, Mero %s-%s, NF %s afebrile" % (dm(-20), dm(-20), dm(-3), dm(-1)) + NOW, doa=dmy(-21))])
 J(os.path.join(V, "ams.json"), [])
 write(os.path.join(V, "roster.txt"), "".join("%s %s CH\n" % (VP[k]["synth"]["_room"], VP[k]["name"]) for k in VP if int(k[1:]) <= 20))
-write(os.path.join(V, "email.txt"), "=== %sT12:00:00Z\nNovember Later and Oscar Earlier: please see again\n=== %sT07:00:00\n"
+write(os.path.join(V, "email.txt"), "=== %sT12:00:00Z\nNovember Later and Oscar Earlier: ID re-consulted\n=== %sT07:00:00\n"
       % (iso(-1), iso(0)) + "Foxtrot Gone discharged home; " + DC_KEEP[0] + ".\n" + "\n".join(DC_KEEP[1:]) + "\n")
 J(os.path.join(V, "svc.json"), {"last_edit_at": iso(-1) + "T16:00:00+00:00", "patients": [], "removed": [   # times read again
     {"pid": "P0023", "name": "November Later", "removed_at": iso(-1) + "T10:00:00+00:00"},
@@ -296,7 +297,7 @@ vc = {p["pid"]: p for p in J(os.path.join(V, "o", "census.json"))["patients"]}
 vf = open(os.path.join(V, "o", "flags.txt")).read()
 ok("adv_two_patients_one_line", "P0020" not in vc and "P0001" in vc, vf)
 for k, line in zip(sorted(k for k in VP if int(k[1:]) <= 10), DC_KEEP):
-    ok("adv_discharge_kept_%s" % k, k in vc and "(%s): update email" % k not in vf, line + "\n" + vf)
+    ok("adv_discharge_kept_%s" % k, k in vc and not any(l.startswith("removed:") and "(%s)" % k in l for l in vf.splitlines()), line + "\n" + vf)
 ok("adv_consult_date_next_to_phrase_only", "P0021" not in vc and "\nre-entered: P0021" not in "\n" + vf, vf)
 ok("adv_as_renewal_with_yday_gap", "P0022" not in vc, vf)
 ok("adv_email_same_day_after_removal", "P0023" in vc and "P0024" not in vc, vf)
@@ -306,6 +307,87 @@ nr = parse_wards.parse_rows("| Kilo Sepmember # 706 # DNI/DNR # DOA: %s # Uc dr 
                             "NF (%s) updates: No stools / (%s) calm |" % (dmy(-18), dm(-2), dm(-2), dm(-1), dm(0)), "floors")
 ok("adv_hash_separated_row", nr and nr[0]["id_consult"] and matchmod.row_doa(nr[0], iso(0)) == T0 - dt.timedelta(days=18)
    and matchmod.consult_line_date(nr[0], iso(-9), iso(0)) is None, nr)
+
+# ======================================================================= round 3 review: strict or ask
+# every discharge line of the review: R = removed (strict statement), A = asked, N = nothing, K = kept (asked or nothing)
+KN = ["Kilo Brown", "Lima Brown", "Lima Grey", "Golf Will", "Rose Will"]
+DC_CASES = [
+    ("Kilo Brown discharged home", "Kilo Brown", "R"), ("Kilo Brown and Lima Brown discharged home", "Lima Brown", "R"),
+    ("Kilo Brown and Lima Grey discharged home", "Kilo Brown", "K"), ("Kilo Brown stable on Mero and Lima Grey discharged home", "Kilo Brown", "K"),
+    ("Lima Grey discharged home and Kilo Brown continues Mero", "Kilo Brown", "K"), ("Kilo Brown: discharge planning underway", "Kilo Brown", "A"),
+    ("Kilo Brown not discharged, fever overnight", "Kilo Brown", "A"), ("Kilo Brown discharged 02/12 readmitted 09/12", "Kilo Brown", "A"),
+    ("Kilo Brown d/c'd home", "Kilo Brown", "R"), ("Kilo Brown was discharged yesterday", "Kilo Brown", "R"),
+    ("Kilo Brown, Mero day 5. Lima Grey discharged home", "Kilo Brown", "K"), ("Kilo Brown Mero day 5 Lima Grey discharged home", "Kilo Brown", "K"),
+    ("Rose Will discharged home", "Rose Will", "R"), ("Kilo Brown discharged home, Golf Will to stay", "Golf Will", "K"),
+    ("Kilo Brown: home on PO, discharged home", "Kilo Brown", "A"), ("Kilo Brown discharged home on cefuroxime, follow up in clinic", "Kilo Brown", "A"),
+    ("Kilo Brown discharged home, follow up in clinic next week", "Kilo Brown", "R"),
+    ("Kilo Brown discharged home on PO; follow-up when cultures back", "Kilo Brown", "A"), ("Kilo Brown discharged from ID service", "Kilo Brown", "A"),
+    ("Kilo Brown discharged against medical advice", "Kilo Brown", "R"), ("Kilo Brown discharged home with Lima Grey's family", "Lima Grey", "K"),
+    ("Kilo Brown (MRN 900001) discharged home", "Lima Grey", "N"), ("Kilo Brown discharged home. Lima Grey too.", "Lima Grey", "K"),
+    ("Brown Kilo discharged home", "Kilo Brown", "R"), ("Kilo Brown s/p discharge from ICU, now on floor", "Kilo Brown", "A"),
+    ("Kilo Brown discharged from the ICU yesterday", "Kilo Brown", "A"), ("Kilo Brown discharged to rehab", "Kilo Brown", "A"),
+    ("Kilo Brown discharged to home hospice", "Kilo Brown", "A"), ("Kilo Brown discharged, wife Lima Brown asked about results", "Lima Brown", "K"),
+    ("Kilo Brown, discharged home", "Kilo Brown", "R"), ("Kilo Brown - discharged home", "Kilo Brown", "R"),
+    ("Kilo Brown 701: discharged home", "Kilo Brown", "R"), ("Kilo Brown went home", "Kilo Brown", "R"),
+    ("Kilo Brown going home today", "Kilo Brown", "A"), ("Kilo Brown home today", "Kilo Brown", "N"),
+    ("Discharged: Kilo Brown, Lima Grey", "Lima Grey", "R"), ("Discharged: Kilo Brown, Lima Grey", "Kilo Brown", "R"),
+    ("Discharged: Kilo Brown, Unknown Person", "Kilo Brown", "A"), ("Kilo Brown wasn't discharged", "Kilo Brown", "A"),
+    ("Kilo Brown never discharged", "Kilo Brown", "A"), ("Kilo Brown discharged? no", "Kilo Brown", "A"),
+    ("Kilo Brown discharged home but came back to ER overnight", "Kilo Brown", "A"),
+    ("Kilo Brown discharged home yesterday, now in ER with fever", "Kilo Brown", "A"),
+    ("Kilo Brown discharged home; ER visit today with fever", "Kilo Brown", "A"),
+    ("Kilo Brown discharged home 3 days ago, cultures grew E coli, called him in", "Kilo Brown", "A"),
+    ("Kilo Brown discharged home vs SNF", "Kilo Brown", "A"), ("Kilo Brown discharged home, Lima Grey re-admitted", "Kilo Brown", "A"),
+    ("Delta Example: ID signed off today.", "Delta Example", "R"), ("ID signed off Kilo Brown", "Kilo Brown", "R"),
+    ("Kilo Brown: will sign off once cultures back", "Kilo Brown", "A"), ("Kilo Brown d/c Vanco, continue Mero", "Kilo Brown", "N"),
+]
+for i, (ln, nm, exp) in enumerate(DC_CASES):
+    v = matchmod.email_dc_verdict(ln, nm, None, KN)
+    got = "N" if v is None else "A" if v == "ask" else "R"
+    ok("r3_dc_%02d" % i, got == exp or (exp == "K" and got != "R"), "%s | %s -> %s, expected %s" % (ln, nm, v, exp))
+# named_for_id: a line with a discharge or sign-off word never re-enters; an ID event word is needed
+for i, ln in enumerate(["Kilo Brown, discharged home", "Discharged: Lima Grey, Kilo Brown", "Kilo Brown discharge planning",
+                        "Kilo Brown back with fever"]):
+    ok("r3_named_for_id_no_%d" % i, matchmod.named_for_id(ln, "Kilo Brown") is None, ln)
+ok("r3_named_for_id_surname_will", matchmod.named_for_id("Rose Will discharged home", "Rose Will") is None)
+ok("r3_named_for_id_event", matchmod.named_for_id("Kilo Brown re-presented, ID re-consulted", "Kilo Brown"))
+# consult lines of the review
+CL = [("Cs ID %s started Mero, NF %s afebrile" % (dm(-20), dm(-1)), False), ("%s: ID consulted again for new fever" % dm(-1), True),
+      ("Cs ID %s for new fever" % dm(-1), True), ("%s ID approved Mero" % dm(-1), False), ("%s ID team aware" % dm(-1), False),
+      ("%s: ID aware, Cs ID unchanged" % dm(-1), False), ("Cs ID (%s) / %s CT abdomen" % (dm(-20), dm(-1)), False),
+      ("Cs ID, CT abd %s" % dm(-1), False), ("Cs ID CT done %s" % dm(-1), False), ("Cs ID Dr X, plastic %s debridement" % dm(-1), False),
+      ("Cs ID Cs Plastic %s" % dm(-1), False), ("Cs ID %s Cs Nephro %s" % (dm(-20), dm(-1)), False), ("Mero stopped %s as per ID" % dm(-1), False),
+      ("seen by ID %s" % dm(-1), True), ("%s seen by ID team, signed off" % dm(-1), False), ("NF %s: fever 39, consulted ID" % dm(-1), True),
+      ("ID consult requested %s" % dm(-1), True), ("%s ID re-consulted" % dm(-1), True), ("re-consult ID if fever recurs. NF %s ok" % dm(-1), False),
+      ("%s Cs ID? pending" % dm(-1), False), ("Cs ID %s %s afebrile" % (dm(-20), dm(-1)), False)]
+for i, (t, exp) in enumerate(CL):
+    ok("r3_consult_%02d" % i, bool(matchmod.consult_line_date({"text": "SYNTHESIS: " + t}, iso(-9), iso(0))) == exp, t)
+# a later email undoes a discharge; two patients joined by 'and'; a surname that is a plan word
+E = os.path.join(W, "r3")
+os.makedirs(E)
+EP = {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Charlie Floor", "900003", room="703"),
+      "P0003": rec("Foxtrot Gone", "900006", room="706"), "P0004": rec("Golf Will", "900007", room="707"),
+      "P0005": rec("Hotel Plan", "900008", room="708")}
+J(os.path.join(E, "state.json"), {"version": 2, "date": iso(-1), "next_pid": 40, "observations": [], "roster_last": None, "patients": EP})
+J(os.path.join(E, "as.json"), {"list_date": iso(0), "patients": [as_pt("Alpha Keeper", "900001", "701", [order("Mero", -5)])]})
+J(os.path.join(E, "wards.json"), [ward(EP[k]["name"], EP[k]["synth"]["_room"], "(%s) stable" % dm(0), consult=False) for k in EP])
+J(os.path.join(E, "ams.json"), [])
+write(os.path.join(E, "roster.txt"), "".join("%s %s CH\n" % (EP[k]["synth"]["_room"], EP[k]["name"]) for k in EP))
+write(os.path.join(E, "email.txt"), "=== %sT07:00:00Z\nAlpha Keeper stable on Mero and Foxtrot Gone discharged home\nCharlie Floor discharged home\n"
+      "Hotel Plan: discharge planning\n=== %sT15:00:00Z\nGolf Will discharged home\n=== %sT18:00:00Z\n"
+      "Charlie Floor re-presented, ID re-consulted for fever\n" % (iso(0), iso(0), iso(0)))
+rc, o = run(os.path.join(I, "match.py"), os.path.join(E, "state.json"), os.path.join(E, "as.json"), os.path.join(E, "wards.json"),
+            os.path.join(E, "ams.json"), os.path.join(E, "o"), "--date", arg(0), "--roster", os.path.join(E, "roster.txt"),
+            "--allow-orphans", "--update-text", os.path.join(E, "email.txt"))
+ok("r3_match_runs", rc == 0, o)
+ec = {p["pid"]: p for p in J(os.path.join(E, "o", "census.json"))["patients"]}
+ef = open(os.path.join(E, "o", "flags.txt")).read()
+eq = J(os.path.join(E, "o", "membership_q.json"))
+ok("r3_and_split_keeps_alpha", "P0001" in ec and "P0003" not in ec, ef)
+ok("r3_later_email_undoes_discharge", "P0002" in ec, ef)
+ok("r3_surname_will_removed", "P0004" not in ec and "removed: Golf Will (P0004): update email %s: discharged" % iso(0) in ef, ef)
+ok("r3_non_strict_asks_once", "P0005" in ec and [q["pid"] for q in eq if q["kind"] == "discharge"] == ["P0005"]
+   and runmod.membership_item([q for q in eq if q["kind"] == "discharge"][0]).endswith("discharged? remove from the list?"), eq)
 
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
@@ -371,6 +453,11 @@ J(os.path.join(B, "sk1.json"), sk1)
 ck2, sk2, fk2, _ = bmatch("bk2", "sk1.json", 1, stats="stats_nopeds.json")
 ok("b_peds_missing_paediatric_no_count", "P0003" in ck2 and sk2["absent_runs"]["P0003"][0] == 1 and "P0002" not in ck2, sk2.get("absent_runs"))
 write(os.path.join(B, "roster.txt"), "701 Alpha Member CH\n702 Delta Member CH\n")
+# no baseline yet: a doc marked failed with a row per 6 table lines counts (cardiology), a truncated 10 of 90 does not
+trunc = json.loads(json.dumps(STATS_OK)); trunc["floors"] = {"status": "failed", "rows": 10, "table_lines": 90}
+J(os.path.join(B, "stats_trunc.json"), trunc)
+_, st_t, ft_t, _ = bmatch("b1t", "state.json", 0, stats="stats_trunc.json")
+ok("b_first_run_truncated_doc_no_count", "absent_runs" not in st_t and "possibly gone: P0002" in ft_t, st_t.get("absent_runs"))
 # a same-day re-run from the finalized state (the patient is archived already) gives the item again
 J(os.path.join(B, "s2.json"), s2)
 cq, sq, fq, qq = bmatch("b2q", "s2.json", 1)

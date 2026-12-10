@@ -562,10 +562,15 @@ def names_line(line, name, mrn=None):
     return has(toks[-1]) and any(has(t) for t in toks[:-1])
 
 
+ID_EVENT = re.compile(r"\b(?:re-?consult\w*|consult\w*|seen\s+by\s+ID|re-?involved|we\s+(?:will\s+)?follow)\b|(?-i:\bID\b)", re.I)
+
+
 def named_for_id(text, name, mrn=None):
-    """An email line that names the patient and is not a sign-off line, else None."""
+    """An email line that names the patient for ID (consult, re-consult, ID, seen by ID, we follow, or a roster line of
+    the ID list '<room> <name> <initials>'), with no sign-off or discharge word anywhere on it (round 3), else None."""
     for ln in (text or "").splitlines():
-        if ln.strip() and not SIGNOFF.search(ln) and not discharge_of(ln, name, mrn) and names_line(ln, name, mrn):
+        if ln.strip() and not SIGNOFF.search(ln) and not DC_WORD.search(ln) and names_line(ln, name, mrn) \
+                and (ID_EVENT.search(ln) or _parse_roster_line(ln)):   # a roster line of the ID list is an ID event
             return ln
     return None
 
@@ -601,7 +606,7 @@ def _in_block(line_name, rec_name):
     return r(a[-1], b[-1]) >= 0.8 and r(a[0], b[0]) >= 0.7
 
 
-def removal_cause(rec, pid, svc, emails, block, extra=None):
+def removal_cause(rec, pid, svc, emails, block, extra=None, known=(), asks=None):
     """Why a known patient leaves the ID list today, or (None, None) (rule B): (1) the fellows removed them in the
     service list (and did not put them back later), in today's file, in another service list file read since the last
     run, or by an app edit 'Final note on leaving the ID list' (`extra`: load_removals), (2) an update email says
@@ -618,40 +623,94 @@ def removal_cause(rec, pid, svc, emails, block, extra=None):
     for n in extra["notes"]:
         if n["pid"] == pid and not back(n["at"]):
             return "removed by a fellow in the app (final note %s)" % n["at"][:10], n["at"]
-    for e in emails or []:
+    # round 3, strict or ask: newest email first; a later email naming them for ID undoes an earlier sign-off or discharge
+    for e in reversed(emails or []):
+        if named_for_id(e["text"], rec.get("name") or "", rec.get("mrn")):
+            break
         for ln in e["text"].splitlines():
-            if SIGNOFF.search(ln) and names_line(ln, rec.get("name") or "", rec.get("mrn")):
-                return "update email %s: %s" % (e["ts"][:10], "signed out" if re.search(r"out\b", SIGNOFF.search(ln).group(0), re.I) else "signed off"), None
-            if discharge_of(ln, rec.get("name") or "", rec.get("mrn")):
-                return "update email %s: discharged" % e["ts"][:10], None
+            v = email_dc_verdict(ln, rec.get("name") or "", rec.get("mrn"), known)
+            if v == "ask":
+                if asks is not None and not asks:
+                    asks.append({"ts": e["ts"], "line": ln.strip()[:140]})
+            elif v:
+                return "update email %s: %s" % (e["ts"][:10], v), None
     if block and not any(_in_block(l["name"], a) for l in block["lines"] for a in [rec.get("name", "")] + rec.get("aliases", [])):
         return "omitted from the full roster block of the update email %s" % block["ts"][:10], None
     return None, None
 
 
 # ---- Leaving for good (Chris 10.12.2026): a removed patient returns only on an event dated after the removal ----
-# Discharge (round 2): the name and the verb in the same clause, and nothing on the line that makes it a plan, a transfer
-# or a return. When in doubt the patient stays on (a wrong removal is for good, a missed one is asked about).
-DISCHARGED = re.compile(r"\b(?:discharged|(?:d/?c(?:'?e?d)?|dc'd)\s+home|went\s+home)\b", re.I)
-DC_PLAN = re.compile(r"\b(?:tomorrow|tmrw|tonight|later|will|would|can|could|may|might|should|shall|ok(?:ay)?\s+to|if|hopefully|"
-                     r"hope|plan(?:s|ned|ning)?|ready|to\s+be|for\s+(?:discharge|d/?c)|possible|possibly|pending|await\w*|once|"
-                     r"when|after|until|upon|fit|not|nearly|almost|probably|likely|soon|expect\w*|anticipat\w*|consider\w*|"
-                     r"potential\w*|candidate|prior\s+to|before)\b", re.I)
-DC_PLACE = re.compile(r"\b(?:discharged|d/?c(?:'?e?d)?)\s+(?:\w+\s+){0,2}?(?:from|to|out\s+of|into)\s+(?:the\s+)?(?:\d+\w*\s+)?"
-                      r"(?:floor|room|unit|ward|bed|ICU|CCU|CSU|SICU|MICU|NICU|PICU|OR|ER|step-?down|PACU|rehab|\d{3}\w?)\b", re.I)
-DC_BACK = re.compile(r"\b(?:re-?admi\w*|admitted|back|returned|return\w*|again|re-?consult\w*|re-?present\w*|presented|presents|"
-                     r"still\s+in(?:\s+the)?\s+(?:house|hospital)|in[\s-]house|awaiting\s+(?:a\s+)?bed|still\s+(?:here|admitted|inpatient))\b", re.I)
-DC_CLAUSE = re.compile(r"[;,]|\.(?=\s|$)|\s-\s")
+# Sign-off and discharge in update emails, strict or ask (round 3): a patient leaves only on a short statement whose
+# subject is their name and whose predicate is the sign-off or discharge verb with optional time and place words
+# ('X discharged home', 'X: ID signed off today', 'ID signed off X', 'Discharged: X, Y' when every token is a known
+# patient). Any other line naming them with such a word removes nobody and becomes one [membership] question.
+DC_WORD = re.compile(r"\b(?:discharg\w*|d/?c(?:'?e?d\b|\s+home)|went\s+home|going\s+home)|" + SIGNOFF.pattern, re.I)
+DC_VERB = re.compile(r"\b(?:discharged|d/?c'?e?d\b|dc'd|(?:d/?c|went)\s+home|signed\s+(?:off|out)|signing\s+off)", re.I)
+DC_LIST = re.compile(r"^\s*(?:discharged|d/?c'?e?d|(?:ID\s+)?signed\s+(?:off|out))\s*:\s*(.+)$", re.I)
+DC_SPLIT = re.compile(r"[;,]|\.(?=\s|$)|\s-\s|\b(?:and|but|while|vs)\b", re.I)
+DC_OK = {"id", "was", "is", "has", "been", "got", "today", "yesterday", "overnight", "this", "morning", "evening", "afternoon",
+         "last", "night", "home", "discharged", "d/c", "dc", "d/c'd", "dc'd", "dced", "d/ced", "went", "signed", "signing", "off",
+         "out", "by", "team", "the", "against", "medical", "advice", "ama", "pt", "patient", "mr", "mrs", "ms"}
+DC_GUARD = re.compile(r"\b(?:tomorrow|will|can|ok(?:ay)?\s+to|if|hopefully|plan\w*|ready|not|never|no|ER|ED|emergency|now\s+in|"
+                      r"called\b.{0,12}\bin|presented|re-?present\w*|came\s+back|back|re-?admi\w*|admitted|still\s+in(?:\s+the)?\s+"
+                      r"(?:house|hospital)|again|return\w*|vs|to\s+(?:the\s+)?(?:\d+\w*\s+)?(?:room|floor|unit|ward))\b|n't\b|\?", re.I)
 
 
-def discharge_of(ln, name, mrn=None):
-    """True when an update email line says THIS patient went home ('discharged', 'dc home', 'went home'): the name and
-    the verb in one clause (';', ',', '.' split a line naming two patients), and no word on the line that makes it a
-    plan ('ok to d/c home', 'will dc home tomorrow', 'plan: dc home on PO'), a transfer ('discharged to 4th floor',
-    'discharged from ICU') or a return or stay ('discharged 01/12, presented today', 'still in house awaiting bed')."""
-    if not DISCHARGED.search(ln) or DC_PLAN.search(ln) or DC_PLACE.search(ln) or DC_BACK.search(ln):
-        return False
-    return any(DISCHARGED.search(c) and names_line(c, name, mrn) for c in DC_CLAUSE.split(ln))
+def _name_hit(w, toks):
+    from difflib import SequenceMatcher
+    return any(w == t or (len(t) >= 4 and len(w) >= 4 and SequenceMatcher(None, w, t).ratio() >= 0.8) for t in toks)
+
+
+def _without_name(text, name, mrn=None):
+    """The text in lower case with the patient's name tokens, MRN, bracketed asides, dates and room numbers taken out."""
+    toks = [t for t in re.sub(r"[^a-z ]+", " ", (name or "").lower()).split() if len(t) >= 3]
+    low = re.sub(r"\([^)]*\)", " ", (text or "").lower())
+    if mrn:
+        low = low.replace(str(mrn).lower(), " ")
+    low = re.sub(r"\b\d{1,2}[./]\d{1,2}(?:[./]\d{2,4})?\b|\b\d+\w*\b", " ", low)
+    return " ".join(w for w in re.findall(r"[a-z][a-z/']*|\?", low) if not _name_hit(re.sub(r"'s$", "", w), toks))
+
+
+def _dc_kind(c):
+    return "signed out" if re.search(r"signed\s+out", c, re.I) else "signed off" if SIGNOFF.search(c) else "discharged"
+
+
+def email_dc_verdict(ln, name, mrn=None, known=()):
+    """'discharged' / 'signed off' / 'signed out' when the line strictly says THIS patient left (see above), 'ask'
+    when it names them with a sign-off or discharge word in any other way, else None. The guards (plan, negation,
+    question, transfer, return, still in house) run with the patient's own name tokens taken out, so a surname such
+    as Will or May neither vetoes nor triggers."""
+    if not ln.strip() or not DC_WORD.search(ln) or not names_line(ln, name, mrn):
+        return None
+    m = DC_LIST.match(ln)
+    if m:
+        toks = [t.strip(" .:") for t in re.split(r"[,;]|\band\b", m.group(1)) if t.strip(" .:")]
+        def is_name(t, k):
+            return names_line(t, k) or name_sim(t, k) >= 0.67
+        if toks and all(any(is_name(t, k) for k in list(known) + [name]) for t in toks) and any(is_name(t, name) for t in toks):
+            return _dc_kind(ln)
+        return "ask"
+    parts, i = [c for c in DC_SPLIT.split(ln) if c and c.strip()], 0
+    clauses = []
+    while i < len(parts):   # a clause that is the name alone goes with the next one ('X, discharged home', 'X - dc home')
+        c = parts[i]
+        if names_line(c, name, mrn) and not _without_name(c, name, mrn).strip(" :") and i + 1 < len(parts):
+            c, i = c + " " + parts[i + 1], i + 1
+        clauses.append(c); i += 1
+    ask = False
+    for c in clauses:
+        if not (names_line(c, name, mrn) and DC_WORD.search(c)):
+            continue
+        rest = _without_name(c, name, mrn)
+        words = rest.split()
+        if words and all(w in DC_OK for w in words) and DC_VERB.search(rest) and not DC_GUARD.search(_without_name(ln, name, mrn)):
+            return _dc_kind(c)
+        ask = True
+    if ask:
+        return "ask"
+    own = {norm_name(name)}
+    others = [k for k in known if norm_name(k) not in own and names_line(ln, k)]
+    return None if others else "ask"
 
 
 REMOVAL_REASONS = ("removed by a fellow", "update email", "omitted from the full roster block", "absent from every source")
@@ -735,27 +794,49 @@ ID_OFF_LINE = re.compile(r"\b" + _ID + r"\s*(?:\(\s*off\s*\)|off\b|signed|d/c\b|
                          r"|\b(?:d/c|stopped|no)\s+" + _ID, re.I)
 
 
+CONSULT_VERB = re.compile(r"\b(?:re-?consult\w*|consulted|consult\s+requested|seen\s+by\s+" + _ID + r")", re.I)
+_DATE_RX = re.compile(r"(?<![\d/.])(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?![\d])")
+_GAP_OK = {"on", "at", "since", "dated", "requested", "again", "today"}
+_LINE_HEAD = re.compile(r"^\s*(?:[A-Za-z]+\s+){0,2}?\(?(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?\)?\s*:")
+
+
 def consult_line_date(row, after, today):
     """The newest date of a handoff line (cells 1 to 5, never the cell 0 tags) that states an ID consult and is dated
-    after `after` (YYYY-MM-DD): '09/12: ID consulted again for new fever', 'Cs ID 09/12 for new fever'; the date must
-    sit next to the consult phrase (3 words at most) in the same clause (',', ';', ' / ' split). A sign-off line and the
-    DOA never count. Returns a date or None."""
+    after `after` (YYYY-MM-DD). Round 3: a line with a sign-off anywhere never counts; the date must sit right next to
+    the consult phrase in the same clause (',', ';', '.', ' / ' split), with only 'on', 'at', 'since', 'dated',
+    'requested', 'again', 'today' between them (no other word, no 'Cs <service>' tag, no second date): '09/12: ID
+    consulted again', 'Cs ID 09/12 for new fever', 'ID consult requested 09/12'; a phrase followed by '?' or in a clause
+    with 'if' or 'pending' is no consult. A line led by a date ('NF 09/12: ...') dates a consult verb anywhere in it
+    (consulted, re-consulted, consult requested, seen by ID; never the bare tag). The DOA never counts. Date or None."""
     t0, best = dt.date.fromisoformat(today), None
-    for seg in re.split(r"\n| / |[;,]|(?<=\.)\s+", row.get("text") or ""):
-        cms = list(ID_CONSULT_LINE.finditer(seg))
-        if not cms or ID_OFF_LINE.search(seg):
+    def take(d, m, y):
+        nonlocal best
+        x = _event_date(d, m, y, t0)
+        if x and x <= t0 + dt.timedelta(days=2) and x.isoformat() > after and (best is None or x > best):
+            best = x
+    for line in re.split(r"\n| / ", row.get("text") or ""):
+        line = re.sub(r"^\s*[A-Z]+:\s", "", line)   # the cell label of the row text ('SYNTHESIS: ')
+        if ID_OFF_LINE.search(line):
             continue
-        for mt in re.finditer(r"(?<![\d/.])(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?![\d])", seg):
-            if re.search(r"DOA\W{0,3}$", seg[:mt.start()], re.I):
+        head = _LINE_HEAD.match(line)
+        for seg in re.split(r"[;,]|(?<=\.)\s+", line):
+            if re.search(r"\b(?:if|pending)\b", seg, re.I):
                 continue
-            # round 2: only a date next to the consult phrase dates it ('dd/mm: ID consulted', 'Cs ID dd/mm'), at most
-            # 3 words apart; a night-float date further along the same line does not
-            if not any(len(re.findall(r"[A-Za-z0-9]+", seg[cm.end():mt.start()] if mt.start() >= cm.end()
-                                      else seg[mt.end():cm.start()])) <= 3 for cm in cms):
+            cms = [cm for cm in ID_CONSULT_LINE.finditer(seg) if not re.match(r"\s*\?", seg[cm.end():])]
+            if not cms:
                 continue
-            x = _event_date(mt.group(1), mt.group(2), mt.group(3), t0)
-            if x and x <= t0 + dt.timedelta(days=2) and x.isoformat() > after and (best is None or x > best):
-                best = x
+            if head and any(CONSULT_VERB.search(seg[cm.start():cm.end() + 12]) or CONSULT_VERB.search(cm.group(0)) for cm in cms):
+                take(*head.groups())
+            for mt in _DATE_RX.finditer(seg):
+                if re.search(r"DOA\W{0,3}$", seg[:mt.start()], re.I):
+                    continue
+                for cm in cms:
+                    gap = seg[cm.end():mt.start()] if mt.start() >= cm.end() else seg[mt.end():cm.start()] if mt.end() <= cm.start() else None
+                    if gap is None or "?" in gap or _DATE_RX.search(gap) or re.search(r"\bC[sS]\b", gap):
+                        continue
+                    if all(w.lower() in _GAP_OK for w in re.findall(r"[A-Za-z0-9]+", gap)):
+                        take(*mt.groups())
+                        break
     return best
 
 
@@ -777,11 +858,15 @@ def _utc(ts):
 
 def slot_ok(st, base):
     """One handoff doc counts as read for the absence count (round 2): its file was present, it gave patient rows, and
-    at least SLOT_KEEP of the rows it gave on the last complete run. The 'looks failed' table-lines ratio is not used
-    (a long-row doc such as cardiology trips it every day)."""
+    at least SLOT_KEEP of the rows it gave on the last complete run. With no baseline yet (nobody was being counted), a
+    doc marked failed needs a row per 6 table lines (cardiology, 25 of 131, passes; a truncated 10 of 90 does not)."""
     st = st if isinstance(st, dict) else {}
-    rows = st.get("rows") or 0
-    return st.get("status") in ("read", "failed") and rows > 0 and (not base or rows >= SLOT_KEEP * base)
+    rows, tl = st.get("rows") or 0, st.get("table_lines") or 0
+    if st.get("status") not in ("read", "failed") or rows <= 0:
+        return False
+    if base:
+        return rows >= SLOT_KEEP * base
+    return st.get("status") == "read" or rows * 6 >= tl   # no baseline yet (round 3): the old rows x 6 >= table lines rule
 
 
 def ward_complete(wstats, base=None):
@@ -944,10 +1029,17 @@ def main():
     removed_today = set()
     extra_rm = load_removals(a.service_lists, a.edits, (state.get("date") + "T00:00:00") if state.get("date") else "")
     member_q = []   # [membership] questions for run.py prep (Chris 10.12.2026): out/membership_q.json
+    known_names = sorted({r.get("name") or "" for r in reg.p.values()} - {""})
     for (pid, name, mrn, room, grp, prov, fellow, tags) in cand:
         rec = reg.p[pid]
         known = (rec.get("first_seen") or today) < today
-        cause, _ = removal_cause(rec, pid, svc, emails, blk_mail, extra_rm) if known else (None, None)
+        asks = []
+        cause, _ = removal_cause(rec, pid, svc, emails, blk_mail, extra_rm, known_names, asks) if known else (None, None)
+        if not cause and asks:   # round 3: a non-strict discharge or sign-off line is a question, never a removal
+            member_q.append({"kind": "discharge", "pid": pid, "name": rec["name"], "room": room or (rec.get("synth") or {}).get("_room") or "?",
+                             "ts": asks[0]["ts"], "line": asks[0]["line"]})
+            flags.append("not removed: %s (%s): update email %s names them with a discharge or sign-off word, not a plain statement: asked"
+                         % (rec["name"], pid, asks[0]["ts"][:10]))
         if not cause and not rec.get("active") and rec.get("archived") == today and (rec.get("archived_reason") or "").startswith(
                 "absent from every source"):
             cause = rec["archived_reason"]   # a same-day re-run from the finalized state keeps today's drop (round 2)

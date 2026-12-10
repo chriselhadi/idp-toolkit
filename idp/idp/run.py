@@ -365,6 +365,9 @@ def _dm(iso):
 
 def membership_item(x):
     """A [membership] run item from match.py's out/membership_q.json (Chris 10.12.2026)."""
+    if x.get("kind") == "discharge":   # round 3: a non-strict discharge or sign-off line in an update email
+        return "[membership] %s %s: update email %s: \"%s\": discharged? remove from the list?" % (
+            x.get("room") or "?", x.get("name") or "?", _dm((x.get("ts") or "")[:10]), x.get("line") or "")
     if x.get("kind") == "dropped":
         return "[membership] %s %s: dropped from the ID list, %s; reply keep to restore" % (
             x.get("room") or "?", x.get("name") or "?", x.get("reason") or "absent from every source on 2 complete runs")
