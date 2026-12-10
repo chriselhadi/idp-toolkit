@@ -42,7 +42,7 @@ if st and day and os.path.exists(st):
     recs = json.load(open(st, encoding="utf-8")).get("patients", {})
     etxt = open(em, encoding="utf-8").read() if em and os.path.exists(em) else ""
     enew = [re.sub(r"\(new\).*", "", l).replace("*", " ") for l in etxt.splitlines() if "(new)" in l]
-    back = [c.get("name", "") for c in (json.load(open(cen, encoding="utf-8")).get("patients") or [])
+    back = [c for c in (json.load(open(cen, encoding="utf-8")).get("patients") or [])
             if c.get("reentered")] if cen and os.path.exists(cen) else []
     out2 = []
     for l in lines:
@@ -51,7 +51,10 @@ if st and day and os.path.exists(st):
             nm = " ".join(nm[1:-1] if len(nm) > 2 else nm[1:])
             fs = [r.get("first_seen") for r in recs.values() if name_sim(nm, r.get("name", "")) >= 0.5]
             in_email = any(name_sim(nm, " ".join(x.split()[1:])) >= 0.6 for x in enew)
-            reentered = any(name_sim(nm, b) >= 0.5 for b in back)
+            # round 7: the re-entered census patient must be the same record (pid) or MRN as the line's state record
+            mine = [(pid, r.get("mrn")) for pid, r in recs.items() if name_sim(nm, r.get("name", "")) >= 0.5]
+            reentered = any(name_sim(nm, b.get("name", "")) >= 0.5 and any(b.get("pid") == p or (m and b.get("mrn") == m) for p, m in mine)
+                            for b in back)
             if fs and min(fs) < day and not in_email and not reentered:
                 l = re.sub(r"\s*\(new\)", "", l)
                 l = re.sub(r"^\*(\S+?)\*", r"\1", l)

@@ -673,11 +673,16 @@ def parse_line_room(line):
 
 
 def _svc_match(q, rec, pid):
-    if q.get("pid") and q["pid"] == pid:
-        return True
-    if q.get("mrn") and rec.get("mrn") and str(q["mrn"]) == str(rec["mrn"]):
-        return True
-    return max([name_sim(q.get("name") or "", a) for a in [rec.get("name", "")] + rec.get("aliases", [])] or [0]) >= 0.67
+    """A service list entry is this record (round 7): a set pid decides alone; two set MRNs decide alone; only an entry
+    with neither falls back to the name, every token the same and in the same order ('Hassan Ali' is not 'Ali Hassan')."""
+    qp = _pid(q.get("pid"))
+    if qp:
+        return qp == pid
+    qm, rm = mrn_norm(q.get("mrn")), mrn_norm(rec.get("mrn"))
+    if qm and rm:
+        return qm == rm
+    qn = _name_words(q.get("name") or "")
+    return bool(qn) and any(qn == _name_words(a) for a in [rec.get("name", "")] + rec.get("aliases", []))
 
 
 def _in_block(line_name, rec_name):
@@ -725,7 +730,7 @@ def removal_cause(rec, pid, svc, emails, block, extra=None, known=(), asks=None)
     naming them so, or a full roster block that omits them adds one question to `asks`. A later email naming them for ID
     after a fellow removal does not cancel it: a question too. An app final note with no date is a question."""
     extra = extra or {"removed": [], "patients": [], "notes": [], "undated": []}
-    listed = list((svc or {}).get("patients") or []) + extra["patients"]
+    listed = list(extra["patients"])
     nm, mr = rec.get("name") or "", rec.get("mrn")
     asks = asks if asks is not None else []
     def ask(ts, ln, why):
@@ -744,7 +749,7 @@ def removal_cause(rec, pid, svc, emails, block, extra=None, known=(), asks=None)
                 continue
             ask(e["ts"], ln, "removed on the app at %s, later email mentions ID: re-add?" % _hhmm(at))
             return
-    for q in list((svc or {}).get("removed") or []) + extra["removed"]:
+    for q in extra["removed"]:
         if isinstance(q, dict) and _svc_match(q, rec, pid) and not back(q.get("removed_at")):
             at = q.get("removed_at") if isinstance(q.get("removed_at"), str) else ""
             later_id(at)
@@ -755,6 +760,8 @@ def removal_cause(rec, pid, svc, emails, block, extra=None, known=(), asks=None)
             return "removed by a fellow in the app (final note %s)" % n["at"][:10], n["at"]
     if pid in extra.get("undated", []):
         ask("", "app final note on leaving the ID list, no date", "final note with no date: remove from the list?")
+    if any(_svc_match(q, rec, pid) for q in extra.get("undated_q", [])):
+        ask("", "removed in the service list, no time", "removed with no time: remove from the list?")
     for e in reversed(emails or []):
         for ln in e["text"].splitlines():
             if dc_mention(ln, nm, mr, known):
@@ -846,53 +853,76 @@ def removal_date(rec):
     return None
 
 
-def load_removals(svc_paths, edits_path, cutoff):
-    """Removals beyond today's service list (Chris 10.12.2026, 'every removal since the last run'): removed[] and
-    patients[] of the other service list files, and the app edit files whose Plan starts 'Final note on leaving the
-    ID list' (any pid). Only removals from `cutoff` on (the start of the last run's day) count: an older one was read
-    by an earlier run, and reading it again would remove a patient who came back since (re-entry needs an event dated
-    after the removal day, so a removal of the last run's own day read again removes nobody who came back)."""
-    out = {"removed": [], "patients": [], "notes": [], "undated": [], "bad": 0}
+def _pid(v):
+    """A pid as the registry writes it: 'P0002'; an integer 2 becomes 'P0002' (round 7)."""
+    if isinstance(v, bool):
+        return ""
+    if isinstance(v, int):
+        return "P%04d" % v
+    return str(v).strip() if isinstance(v, str) else ""
+
+
+def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
+    """Every removal the run reads (Chris 10.12.2026, 'every removal since the last run'), checked the same way for
+    today's service list (`svc_today`, the dict) and the other files since the last run (`svc_paths`), plus the app
+    edit files whose Plan starts 'Final note on leaving the ID list' (any pid). A removal counts from `cutoff` (the start
+    of the last run's day) to the end of tomorrow: an older one was read by an earlier run (reading it again would remove
+    a patient who came back since), a later one is an error. A removed[] entry or note with no usable time is a question
+    ('undated'), never a removal. Malformed files and entries are read as absent and named in `bad` for a [note]."""
+    out = {"removed": [], "patients": [], "notes": [], "undated": [], "undated_q": [], "bad": []}
     cut = (cutoff or "")[:19]
+    top = (dt.date.fromisoformat(today) + dt.timedelta(days=2)).isoformat() + "T00:00:00" if today else ""
+    def in_window(at):
+        return (not cut or not _after(cut, at)) and (not top or _after(top, at))
+    srcs = [("today's service list", svc_today)] if svc_today is not None else []
     for f in svc_paths or []:
         try:
-            o = jload(f)
+            srcs.append((os.path.basename(f), jload(f)))
         except Exception:
-            out["bad"] += 1
-            continue
+            out["bad"].append("%s (unreadable)" % os.path.basename(f))
+    for name, o in srcs:
         if not isinstance(o, dict):
-            out["bad"] += 1
+            out["bad"].append("%s (not a service list)" % name)
             continue
         pl, rl = o.get("patients") or [], o.get("removed") or []
         if not isinstance(pl, list) or not isinstance(rl, list):
-            out["bad"] += 1
+            out["bad"].append("%s (patients or removed not a list)" % name)
             pl, rl = pl if isinstance(pl, list) else [], rl if isinstance(rl, list) else []
         out["patients"] += [p for p in pl if isinstance(p, dict)]
-        for q in rl:   # round 6: an entry with no usable removal time is left out (and counted for a [note])
-            if not isinstance(q, dict) or not _parse_ts(q.get("removed_at")):
-                out["bad"] += 1
-            elif not cut or not _after(cut, q.get("removed_at")):
+        for q in rl:
+            if not isinstance(q, dict):
+                out["bad"].append("%s (a removed entry that is not an object)" % name)
+            elif not _parse_ts(q.get("removed_at")):
+                out["undated_q"].append(q)   # round 7: no usable time: a question, never a removal
+            elif not in_window(q.get("removed_at")):
+                if top and not _after(top, q.get("removed_at")):
+                    out["bad"].append("%s (%s removed in the future: %s)" % (name, _pid(q.get("pid")) or q.get("name") or "?", q.get("removed_at")))
+            else:
                 out["removed"].append(q)
     if edits_path and os.path.exists(edits_path):
         try:
             eds = jload(edits_path)
         except Exception:
-            eds, out["bad"] = None, out["bad"] + 1
+            eds = None
         eds = eds.get("edits") if isinstance(eds, dict) else None
         if not isinstance(eds, list):
-            eds, out["bad"] = [], out["bad"] + 1
-        for e in eds:   # round 6: a malformed entry is left out (and counted for a [note]), never a crash
+            eds = []
+            out["bad"].append("%s (not an edits file)" % os.path.basename(edits_path))
+        for e in eds:   # round 6: a malformed entry is left out (and named in a [note]), never a crash
             if not isinstance(e, dict) or ("fields" in e and not isinstance(e["fields"], dict)):
-                out["bad"] += 1
+                out["bad"].append("%s (%s: malformed edit)" % (os.path.basename(edits_path), _pid((e or {}).get("pid")) if isinstance(e, dict) else "?"))
                 continue
             plan = str((e.get("fields") or {}).get("Plan") or "")
-            if e.get("kind") != "plan" or not e.get("pid") or not re.match(r"\s*final note on leaving the ID list", plan, re.I):
+            pid = _pid(e.get("pid"))
+            if e.get("kind") != "plan" or not pid or not re.match(r"\s*final note on leaving the ID list", plan, re.I):
                 continue
             at = e.get("at")
             if not isinstance(at, str) or not _parse_ts(at):
-                out["undated"].append(str(e["pid"]))   # an undated final note: a question, not a removal
-            elif not _after(cut, at):
-                out["notes"].append({"pid": str(e["pid"]), "at": at})
+                out["undated"].append(pid)   # an undated final note: a question, not a removal
+            elif in_window(at):
+                out["notes"].append({"pid": pid, "at": at})
+            elif top and not _after(top, at):
+                out["bad"].append("%s (%s final note in the future: %s)" % (os.path.basename(edits_path), pid, at))
     return out
 
 
@@ -1116,6 +1146,12 @@ def main():
     adult_rows = [w for w in (wards or []) if w.get("doc") != PEDS_DOC]  # the rows that may change membership
     if a.as_missing:
         as_today = None
+    def _clean_orders(lst):   # round 7: a valid_from that is not text is no start date (never a crash)
+        for _p in ((lst or {}).get("patients") or []):
+            for _o in (_p.get("orders") or []) if isinstance(_p, dict) else []:
+                if isinstance(_o, dict) and not isinstance(_o.get("valid_from"), str):
+                    _o["valid_from"] = None
+    _clean_orders(as_today)
     as_yday = load_opt(a.as_yday) or delta_baseline(state, a.last_delta_sent)
     roster = parse_roster(a.roster) if a.roster and os.path.exists(a.roster) else None
     reg = Registry(state)
@@ -1179,7 +1215,8 @@ def main():
             flags.append("roster lines in the update email %s name %d of %d patients: not a full roster block" % (blk_mail["ts"][:10], hit, len(cand)))
             blk_mail = None
     removed_today = set()
-    extra_rm = load_removals(a.service_lists, a.edits, (state.get("date") + "T00:00:00") if isinstance(state.get("date"), str) else "")
+    extra_rm = load_removals(a.service_lists, a.edits, (state.get("date") + "T00:00:00") if isinstance(state.get("date"), str) else "",
+                             today, svc if svc is not None else None)
     member_q = []   # [membership] questions for run.py prep (Chris 10.12.2026): out/membership_q.json
 
     def ask_q(item):
@@ -1189,9 +1226,9 @@ def main():
         member_q.append(item)
         return True
     known_names = sorted({r.get("name") or "" for r in reg.p.values()} - {""})
-    if extra_rm.get("bad"):
-        member_q.append({"kind": "note", "text": "Removal sources (other service list files, app edit files): %d malformed "
-                         "entr%s read as absent" % (extra_rm["bad"], "y" if extra_rm["bad"] == 1 else "ies")})
+    if extra_rm.get("bad"):   # round 7: the [note] names the file and the pid
+        member_q.append({"kind": "note", "text": "Removal sources read as absent: %s" % "; ".join(extra_rm["bad"][:6])
+                         + ("; %d more" % (len(extra_rm["bad"]) - 6) if len(extra_rm["bad"]) > 6 else "")})
     for (pid, name, mrn, room, grp, prov, fellow, tags) in cand:
         rec = reg.p[pid]
         known = (rec.get("first_seen") or today) < today
@@ -1385,8 +1422,10 @@ def main():
                     # round 6: a DOA after the removal on a row that tells of a transfer may be the unit's admission date
                     # (same stay): a question, not a re-entry
                     r9 = reg.p[pid]
-                    if ask_q({"kind": "doa_transfer", "pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
-                              "doc": row.get("doc"), "tag": tag, "removed_on": rem, "doa": doa.isoformat()}):
+                    if (r9.get("asked_transfer") != rem or r9.get("asked_on") == today) and ask_q(
+                            {"kind": "doa_transfer", "pid": pid, "name": r9["name"], "room": row.get("room") or (r9.get("synth") or {}).get("_room") or "?",
+                             "doc": row.get("doc"), "tag": tag, "removed_on": rem, "doa": doa.isoformat()}):
+                        r9["asked_transfer"] = rem; r9["asked_on"] = today   # once per removal (round 7)
                         flags.append("not re-entered: %s %s %s row DOA %s after the removal, but the row tells of a transfer: asked"
                                      % (pid, row.get("doc"), tag, ddmm(doa.isoformat())))
                     ev = ""
@@ -1520,7 +1559,12 @@ def main():
     w_ok, w_adult, w_peds = ward_complete(wst0, base0, (state.get("run_stats") or {}).get("ward_rows"))
     paused = set()
     seeding = not any(isinstance(base0.get(s0), list) and base0.get(s0) for s0 in ADULT_SLOTS)
-    as_ok = bool(as_today) and not a.as_missing
+    # round 7: an AS list that parsed to no patient, or to under 0.6 of the last list's patients, is not complete
+    n_today = len([q for q in ((as_today or {}).get("patients") or []) if isinstance(q, dict)])
+    n_prev = len([q for q in ((as_yday or {}).get("patients") or []) if isinstance(q, dict)])
+    as_ok = bool(as_today) and not a.as_missing and n_today > 0 and (not n_prev or n_today >= SLOT_KEEP * n_prev)
+    if as_today and not a.as_missing and not as_ok and state.get("absent_runs"):
+        member_q.append({"kind": "note", "text": "Absence count paused today: the AS list has %d patient(s), the last one had %d" % (n_today, n_prev)})
     # absent_runs: pid -> [n, last counted run, first absent run], compact (it rides on one line of a state part)
     raw_abs = state.get("absent_runs") if isinstance(state.get("absent_runs"), dict) else {}
     def _ok_abs(v):
