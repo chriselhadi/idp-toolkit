@@ -86,7 +86,8 @@ def ward(name, room, text, doa=None, consult=True, uc=False):
             "text": "SYNTHESIS: " + text, "dated_lines": [], "id_consult": consult, "uc_id": uc, "consults": [], "active": []}
 
 
-STATS_OK = {s: {"status": "read", "rows": 5, "table_lines": 8} for s in ("floors", "icu", "cardio", "neuro", "peds")}
+STATS_OK = {s: {"status": "read", "rows": 20, "table_lines": 30} for s in ("floors", "icu", "neuro", "peds")}
+STATS_OK["cardio"] = {"status": "failed", "rows": 25, "table_lines": 131}   # 'looks failed' every day: still read
 
 # ======================================================================= a. leaving for good, returning on a new event
 M = os.path.join(W, "a")
@@ -214,6 +215,8 @@ ok("a_removal_date_kept", matchmod.removal_date(st["patients"]["P0030"]) == iso(
    and matchmod.removal_date(st["patients"]["P0032"]) == iso(-1) and st["patients"]["P0002"]["asked_reentry"] == iso(-9), st["patients"]["P0030"])
 # the question is asked once per removal: the next day, from today's state, no question; a new removal asks again
 J(os.path.join(M, "state_d2.json"), st)
+cs1, _, _, mqs = match("a1s", state_p="state_d2.json", date=0)
+ok("a_same_day_rerun_asks_again", "P0002" in {q["pid"] for q in mqs}, mqs)
 cen2, c2, fl2, mq2 = match("a2", state_p="state_d2.json", date=1)
 ok("a_question_once_per_removal", "P0002" not in cen2 and "P0002" not in {q["pid"] for q in mq2}
    and "P0002" in {o["pid"] for o in c2["cs_id_offlist"]}, mq2)
@@ -255,6 +258,55 @@ items = [runmod.membership_item(x) for x in mq]
 ok("d_run_items", any(i.startswith("[membership] 702 Kilo Member: floors handoff Cs ID row, same stay as the removal %s" % dm(-9))
                       and i.endswith("re-consulted?") for i in items), items)
 
+# ======================================================================= round 2 review: adversarial inputs
+V = os.path.join(W, "adv")
+os.makedirs(V)
+DC_KEEP = ["Alpha Keeper continue Mero day 5", "Bravo Plan: ok to d/c home from ID standpoint on PO cefuroxime",
+           "Golf Will will dc home tomorrow if afebrile", "Hotel Can can d/c home on PO", "India Hope hopefully discharged tomorrow",
+           "Juliet Plan plan: dc home on cefdinir", "Charlie Floor discharged to 4th floor", "Kilo Room discharged to room 512",
+           "Lima Back discharged %s, presented today with fever" % dm(-9), "Mike House discharged on oral linezolid, still in house awaiting bed"]
+names_keep = [" ".join(x.split()[:2]).rstrip(":") for x in DC_KEEP]
+VP = {"P%04d" % (i + 1): rec(n, "90%04d" % i, room="7%02d" % i) for i, n in enumerate(names_keep)}
+VP["P0020"] = rec("Foxtrot Gone", "900020", room="720")
+VP["P0021"] = rec("Delta Comma", "900021", removed=-9)
+VP["P0022"] = rec("Echo Renew", "900022", removed=-6)
+VP["P0023"] = rec("November Later", "900023"); VP["P0023"].update(active=False, archived=iso(-1),
+    archived_reason="removed by a fellow in the service list (%s)" % iso(-1))
+VP["P0024"] = rec("Oscar Earlier", "900024"); VP["P0024"].update(active=False, archived=iso(-1),
+    archived_reason="removed by a fellow in the service list (%s)" % iso(-1))
+J(os.path.join(V, "state.json"), {"version": 2, "date": iso(-1), "next_pid": 40, "observations": [], "roster_last": None, "patients": VP,
+    "as_history": [{"list_date": iso(-3), "patients": [as_pt("Echo Renew", "900022", "705", [order("Mero", -4)])]}]})
+J(os.path.join(V, "as_yday.json"), {"list_date": iso(-1), "patients": [as_pt("Alpha Keeper", "900000", "700", [order("Mero", -5)])]})
+J(os.path.join(V, "as_today.json"), {"list_date": iso(0), "patients": [as_pt("Alpha Keeper", "900000", "700", [order("Mero", -5)]),
+                                                                      as_pt("Echo Renew", "900022", "705", [order("Mero", -1)])]})
+J(os.path.join(V, "wards.json"), [ward(VP[k]["name"], VP[k]["synth"]["_room"], "(%s) stable" % dm(0), consult=False) for k in VP if int(k[1:]) <= 10]
+  + [ward("Delta Comma", "721", "Cs ID %s started Mero, Mero %s-%s, NF %s afebrile" % (dm(-20), dm(-20), dm(-3), dm(-1)) + NOW, doa=dmy(-21))])
+J(os.path.join(V, "ams.json"), [])
+write(os.path.join(V, "roster.txt"), "".join("%s %s CH\n" % (VP[k]["synth"]["_room"], VP[k]["name"]) for k in VP if int(k[1:]) <= 20))
+write(os.path.join(V, "email.txt"), "=== %sT12:00:00Z\nNovember Later and Oscar Earlier: please see again\n=== %sT07:00:00\n"
+      % (iso(-1), iso(0)) + "Foxtrot Gone discharged home; " + DC_KEEP[0] + ".\n" + "\n".join(DC_KEEP[1:]) + "\n")
+J(os.path.join(V, "svc.json"), {"last_edit_at": iso(-1) + "T16:00:00+00:00", "patients": [], "removed": [   # times read again
+    {"pid": "P0023", "name": "November Later", "removed_at": iso(-1) + "T10:00:00+00:00"},
+    {"pid": "P0024", "name": "Oscar Earlier", "removed_at": iso(-1) + "T14:00:00+00:00"}]})
+rc, o = run(os.path.join(I, "match.py"), os.path.join(V, "state.json"), os.path.join(V, "as_today.json"), os.path.join(V, "wards.json"),
+            os.path.join(V, "ams.json"), os.path.join(V, "o"), "--date", arg(0), "--roster", os.path.join(V, "roster.txt"),
+            "--as-yday", os.path.join(V, "as_yday.json"), "--allow-orphans", "--update-text", os.path.join(V, "email.txt"), os.path.join(V, "svc.json"))
+ok("adv_match_runs", rc == 0, o)
+vc = {p["pid"]: p for p in J(os.path.join(V, "o", "census.json"))["patients"]}
+vf = open(os.path.join(V, "o", "flags.txt")).read()
+ok("adv_two_patients_one_line", "P0020" not in vc and "P0001" in vc, vf)
+for k, line in zip(sorted(k for k in VP if int(k[1:]) <= 10), DC_KEEP):
+    ok("adv_discharge_kept_%s" % k, k in vc and "(%s): update email" % k not in vf, line + "\n" + vf)
+ok("adv_consult_date_next_to_phrase_only", "P0021" not in vc and "\nre-entered: P0021" not in "\n" + vf, vf)
+ok("adv_as_renewal_with_yday_gap", "P0022" not in vc, vf)
+ok("adv_email_same_day_after_removal", "P0023" in vc and "P0024" not in vc, vf)
+import match as matchmod  # noqa: E402
+nr = parse_wards.parse_rows("| Kilo Sepmember # 706 # DNI/DNR # DOA: %s # Uc dr X # Cs Endo # Cs ID # Cs Plastic Surgery Dr. Example | "
+                            "60M, DM, admitted with cellulitis | improving | Anti-microbials: Flagyl ( -%s) | Day Updates %s | "
+                            "NF (%s) updates: No stools / (%s) calm |" % (dmy(-18), dm(-2), dm(-2), dm(-1), dm(0)), "floors")
+ok("adv_hash_separated_row", nr and nr[0]["id_consult"] and matchmod.row_doa(nr[0], iso(0)) == T0 - dt.timedelta(days=18)
+   and matchmod.consult_line_date(nr[0], iso(-9), iso(0)) is None, nr)
+
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
 os.makedirs(B)
@@ -284,14 +336,14 @@ def bmatch(out, state_p, date, as_p="as.json", stats="stats.json", extra=()):
 
 c1, s1, f1, q1 = bmatch("b1", "state.json", 0)
 ok("b_day1_possibly_gone_counted", "P0002" in c1 and "possibly gone: P0002" in f1
-   and s1["absent_runs"] == {"P0002": {"n": 1, "on": iso(0), "since": iso(0)}} and not q1, s1.get("absent_runs"))
+   and s1["absent_runs"] == {"P0002": [1, iso(0), iso(0)]} and s1["absent_slots"]["cardio"] == 25 and not q1, s1)
 J(os.path.join(B, "s1.json"), s1)
 c1b, s1b, f1b, _ = bmatch("b1b", "s1.json", 0)
-ok("b_same_day_rerun_no_double_count", "P0002" in c1b and s1b["absent_runs"]["P0002"]["n"] == 1, s1b.get("absent_runs"))
+ok("b_same_day_rerun_no_double_count", "P0002" in c1b and s1b["absent_runs"]["P0002"][0] == 1, s1b.get("absent_runs"))
 cm, sm, fm, _ = bmatch("b2m", "s1.json", 1, as_p="MISSING", extra=("--as-missing",))
-ok("b_as_missing_neither_counts_nor_resets", "P0002" in cm and sm["absent_runs"]["P0002"]["n"] == 1 and "removed:" not in fm, fm)
+ok("b_as_missing_neither_counts_nor_resets", "P0002" in cm and sm["absent_runs"]["P0002"][0] == 1 and "removed:" not in fm, fm)
 ci, si, fi, _ = bmatch("b2i", "s1.json", 1, stats="stats_bad.json")
-ok("b_handoff_not_read_no_count", "P0002" in ci and si["absent_runs"]["P0002"]["n"] == 1, si.get("absent_runs"))
+ok("b_handoff_not_read_no_count", "P0002" in ci and si["absent_runs"]["P0002"][0] == 1, si.get("absent_runs"))
 cr, sr, fr, _ = bmatch("b2r", "s1.json", 1, as_p="as_back.json")
 ok("b_seen_resets", "P0002" in cr and "absent_runs" not in sr, sr.get("absent_runs"))
 c2, s2, f2, q2 = bmatch("b2", "s1.json", 1)
@@ -300,6 +352,37 @@ ok("b_day2_dropped", "P0002" not in c2 and "removed: Delta Member (P0002): absen
    and "absent_runs" not in s2, f2)
 ok("b_drop_item", [q["kind"] for q in q2] == ["dropped"] and runmod.membership_item(q2[0]).startswith(
     "[membership] 702 Delta Member: dropped from the ID list") and "reply keep to restore" in runmod.membership_item(q2[0]), q2)
+# a short read of one doc (under 0.6 of its rows on the last complete run) is not complete; the Pediatrics Handoff
+# missing does not stop the count for an adult patient but does for a paediatric one; a day with no update email counts
+short = json.loads(json.dumps(STATS_OK)); short["floors"]["rows"] = 11
+J(os.path.join(B, "stats_short.json"), short)
+cs_, ss_, fs_, _ = bmatch("b2s", "s1.json", 1, stats="stats_short.json")
+ok("b_short_read_no_count", "P0002" in cs_ and ss_["absent_runs"]["P0002"][0] == 1, ss_.get("absent_runs"))
+nop = json.loads(json.dumps(STATS_OK)); nop["peds"] = {"status": "missing", "rows": 0, "table_lines": 0}
+J(os.path.join(B, "stats_nopeds.json"), nop)
+cp_, sp_, fp_, _ = bmatch("b2p", "s1.json", 1, stats="stats_nopeds.json")
+ok("b_peds_missing_adult_still_counts_no_email", "P0002" not in cp_ and "removed: Delta Member (P0002)" in fp_, fp_)
+sk = J(os.path.join(B, "state.json")); sk["patients"]["P0003"] = rec("Lima Neonate", "800003", room="NICU2")
+sk["patients"]["P0003"]["synth"]["_group"] = "NICU"
+J(os.path.join(B, "state_nicu.json"), sk)
+write(os.path.join(B, "roster.txt"), "701 Alpha Member CH\n702 Delta Member CH\nNICU2 Lima Neonate CH\n")
+ck1, sk1, _, _ = bmatch("bk1", "state_nicu.json", 0)
+J(os.path.join(B, "sk1.json"), sk1)
+ck2, sk2, fk2, _ = bmatch("bk2", "sk1.json", 1, stats="stats_nopeds.json")
+ok("b_peds_missing_paediatric_no_count", "P0003" in ck2 and sk2["absent_runs"]["P0003"][0] == 1 and "P0002" not in ck2, sk2.get("absent_runs"))
+write(os.path.join(B, "roster.txt"), "701 Alpha Member CH\n702 Delta Member CH\n")
+# a same-day re-run from the finalized state (the patient is archived already) gives the item again
+J(os.path.join(B, "s2.json"), s2)
+cq, sq, fq, qq = bmatch("b2q", "s2.json", 1)
+ok("b_same_day_rerun_item_again", [q["kind"] for q in qq] == ["dropped"] and "P0002" not in cq, qq)
+# 60 absent patients: absent_runs stays far below the 25000 byte part limit
+many = J(os.path.join(B, "state.json"))
+for i in range(60):
+    many["patients"]["P%04d" % (100 + i)] = rec("Absent Number%s" % chr(65 + i % 26) + chr(65 + i // 26), "81%04d" % i, room="7%02d" % i)
+J(os.path.join(B, "state_many.json"), many)
+_, sm60, _, _ = bmatch("b60", "state_many.json", 0)
+ok("b_absent_runs_compact", len(sm60["absent_runs"]) == 61
+   and len(json.dumps(sm60["absent_runs"], separators=(",", ":"))) < 25000 // 4, len(json.dumps(sm60["absent_runs"])))
 c3, s3, f3, _ = bmatch("b3", "state.json", 0, stats="stats_bad.json")
 ok("b_incomplete_first_run_no_state_key", "absent_runs" not in s3 and "possibly gone: P0002" in f3, s3.get("absent_runs"))
 
@@ -347,11 +430,13 @@ else:
         return res
     r = both("d1", [os.path.join(D1, "x_missing_state"), os.path.join(D1, "in", "as_today.json"), os.path.join(D1, "in", "wards.json"),
                     os.path.join(D1, "in", "ams.json"), "@OUT", "--date", "06.09.2026", "--roster", os.path.join(D1, "in", "roster.txt")])
-    ok("diff_d1_byte_identical", r["main"] == r["branch"], [k for k in r["main"] if r["main"].get(k) != r["branch"].get(k)])
+    def same(r):   # raw bytes; else the same once PR 57's census keys (listed_since, as_unread) are taken out
+        return r["main"] == r["branch"] or pinned_tree.without_listed_since(r["main"]) == pinned_tree.without_listed_since(r["branch"])
+    ok("diff_d1_byte_identical", same(r), [k for k in r["main"] if r["main"].get(k) != r["branch"].get(k)])
     r = both("d2", [os.path.join(D1, "out", "state_new.json"), os.path.join(D2, "in", "as_today.json"), os.path.join(D2, "in", "wards.json"),
                     os.path.join(D2, "in", "ams.json"), "@OUT", "--date", "07.09.2026", "--roster", os.path.join(D2, "in", "roster.txt"),
                     "--update-text", os.path.join(D2, "in", "id_email.txt")])
     diffs = [k for k in r["main"] if r["main"].get(k) != r["branch"].get(k)]
-    ok("diff_d2_removal_byte_identical", not diffs and set(r["main"]) == set(r["branch"]), diffs)   # day 2 has a plain removal
+    ok("diff_d2_removal_byte_identical", same(r) and set(r["main"]) == set(r["branch"]), diffs)   # day 2 has a plain removal
 
 print("MEMBERSHIP TESTS OK")

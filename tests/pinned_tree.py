@@ -80,3 +80,29 @@ def without_culture_alerts(outputs):
             v = b"\n".join(l for l in v.split(b"\n") if not CULTURE_CARD_LINE.match(l))
         res[k] = v
     return res
+
+
+LISTED_SINCE_KEYS = ("listed_since", "as_unread")   # census keys PR 57 adds
+
+
+def without_listed_since(outputs, keys=LISTED_SINCE_KEYS):
+    """{relpath: bytes} with the keys PR 57 adds to census records (listed_since, as_unread) dropped from every JSON
+    output at any depth, so a differential against a commit before PR 57 compares the rest; other files unchanged.
+    Every JSON file is re-dumped (sorted keys), so compare raw bytes first and these only when the raw bytes differ."""
+    import json
+
+    def drop(o):
+        if isinstance(o, dict):
+            return {k: drop(v) for k, v in o.items() if k not in keys}
+        if isinstance(o, list):
+            return [drop(v) for v in o]
+        return o
+    res = {}
+    for k, v in outputs.items():
+        if k.endswith(".json"):
+            try:
+                v = json.dumps(drop(json.loads(v.decode("utf-8"))), ensure_ascii=False, sort_keys=True).encode("utf-8")
+            except ValueError:
+                pass
+        res[k] = v
+    return res
