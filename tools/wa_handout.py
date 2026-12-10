@@ -326,8 +326,5 @@ print("\n".join("WA ERROR " + e for e in err) if err else "WA OK: %d patients, %
 if agg.get("unnumbered"):   # one warning for all cards, not one per card
     warns.append("no numbered issue line on %d card(s) (%s): write the active issues as '1. ...'"
                  % (len(agg["unnumbered"]), ", ".join(agg["unnumbered"])))
-if agg.get("story"):
-    warns.append("drug story line dropped on %d card(s) (%s): every course in it is on On:"
-                 % (len(agg["story"]), ", ".join(agg["story"])))
 for w in warns:   # after the verdict line: a warning never blocks the send
     print("WA WARN " + w)

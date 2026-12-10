@@ -349,6 +349,17 @@ ok("z2_change_segment_read", _d == (__import__("datetime").date(2026, 12, 1), __
 _m = type("M", (), {"group": lambda self, k: "01/12-04/12, q12h 06/12-"})()
 ok("z2_change_segment_open", _g["course_dates"](_m, __import__("datetime").date(2026, 12, 10))[1] is None)
 
+# pinned_tree.wa_without_card_format takes out only what the format adds: a hand-written On: line or Micro: label lost on
+# the branch side is still a difference
+_m = ("ID Handout 1\n\nER:\n101 A B CH\nLine one\n1. Pneu\nOn: Mero q8h 05/12-\nBCx neg\nMicro: pending\nPlan: x\n!! y\n\n"
+      "102 C D CH\nLine\nPlan: z")
+_b = ("ID Handout 1\n\nER:\n101 A B CH\nLine one\n1. Pneu\nOn: Mero q8h 04/12-\nOn: Mero q8h 05/12-\nMicro: BCx neg\nMicro: pending\n"
+      "Plan: x\n!! y\n\n102 C D CH\nLine\nOn: none\nPlan: z")
+_n = lambda t, r: pinned_tree.wa_without_card_format(t, r)
+ok("z3_differential_takes_out_only_the_format", _n(_m, False) == _n(_b, True)
+   and _n(_m, False) != _n(_b.replace("On: Mero q8h 05/12-\n", ""), True)
+   and _n(_m, False) != _n(_b.replace("Micro: pending", "pending"), True))
+
 # ======================================================================= D1 against the code before the change (pinned)
 ref = pinned_tree.BEFORE_WA_FORMAT
 MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), paths=())
@@ -386,7 +397,7 @@ if MAIN:
     gone = [l for l in mw if l not in bw]
     new = [l for l in bw if l not in mw]
     ok("d1_wa_changes_are_on_support_label_and_micro_only",
-       pinned_tree.wa_without_card_format("\n".join(bw)) == pinned_tree.wa_without_card_format("\n".join(mw))
+       pinned_tree.wa_without_card_format("\n".join(bw)) == pinned_tree.wa_without_card_format("\n".join(mw), False)
        and all(l.startswith(("On: ", "Micro: ", "Support: ")) for l in new) and gone == ["On: HFNC 40L"], (gone, new))
     ok("d1_fixture_lines_present", "On: Mero (renal dose), NE since 05/09" in bw and "Support: HFNC 40L" in bw
        and "Mero stopped 05/09, restarted 06/09" in bw, bw)

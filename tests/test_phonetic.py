@@ -299,7 +299,8 @@ if MAIN:
             d = os.path.join(W, "%s_%s" % (stage, who))
             shutil.copytree(STAGE, d)
             r = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", d], capture_output=True, text=True)
-            res[who] = (r.returncode, pinned_tree.without_wa_format(outputs(d)), r.stdout + r.stderr)   # minus the WA card format (PR 53)
+            res[who] = (r.returncode, outputs(d), r.stdout + r.stderr)
+        res = pinned_tree.without_wa_format_res(res)   # minus the WA card format (PR 53)
         m1, m2, b = res["main1"], res["main2"], res["branch"]
         noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
         diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))
@@ -333,7 +334,8 @@ if MAIN:
         for args in (["prep", "--date", "2026-09-07"], ["build", "--date", "2026-09-07", "--long-date", "07 September 2026"]):
             r = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", d], capture_output=True, text=True)
             rc, log = rc or r.returncode, log + r.stdout + r.stderr
-        res[who] = (rc, pinned_tree.without_wa_format(outputs(d)), log)   # minus the WA card format (PR 53)
+        res[who] = (rc, outputs(d), log)
+    res = pinned_tree.without_wa_format_res(res)   # minus the WA card format (PR 53)
     m1, m2, b = res["main1"], res["main2"], res["branch"]
     noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
     diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))
