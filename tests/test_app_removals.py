@@ -392,6 +392,265 @@ for sq in range(nseq):
         prev = tag
 ok("fuzz_removals_readds_evidence", not bad, bad[:4])
 
+def dz(fmt, *nums):
+    """A dose string built at run time from its parts (no dose is written in the repository)."""
+    return fmt % nums
+
+
+# ---- follow-up: an MRN entry whose name is another record's; undated emails; undated removals; a roster with no line
+R2 = {"P0004": rec("Mike Member", "800004"), "P0005": rec("Nora Kettle", "800005")}
+ok("f_mrn_typo_name_of_another_record", match.svc_resolve({"mrn": "800005", "name": "Mike Member"}, R2)[0] == "amb"
+   and match.svc_resolve({"mrn": "800005", "name": "Someone Else"}, R2) == ("one", "P0005"), match.svc_resolve({"mrn": "800005", "name": "Mike Member"}, R2))
+o = run_match("f_mrn_typo_removal", P0(), 0, today_svc=svc(0, removed=[{"mrn": "800005", "name": "Mike Member", "removed_at": at(0, 7)}]))
+ok("f_mrn_typo_removes_nobody", {"P0004", "P0005"} <= set(o["census"]) and [q["kind"] for q in o["q"]] == ["note"], (o["census"], o["q"]))
+o = run_match("f_mrn_typo_readd", RM2(), 0, svcs=[svc(0, patients=[{"mrn": "800005", "name": "Mike Member", "updated_at": at(0, 6)}])])
+ok("f_mrn_typo_readds_nobody", "P0004" not in o["census"] and [q["kind"] for q in o["q"]] == ["note"] and "nobody re-added" in o["q"][0]["text"], (o["census"], o["q"]))
+# an update email with no time line: the same text read every day asks once; a new text asks again; a departure line
+# ('removed from the ID list', 'discharged home') is no evidence for a re-add
+UE = "Mike Member back with fever, ID consulted again\n"
+u0 = run_match("f_undated_0", RM2(), 0, email=UE)
+u1 = run_match("f_undated_1", "f_undated_0", 1, email=UE)
+u2 = run_match("f_undated_2", "f_undated_1", 2, email=UE)
+u3 = run_match("f_undated_3", "f_undated_2", 3, email="Mike Member readmitted, please see\n")
+ok("f_undated_email_once_per_text", [len(o["q"]) for o in (u0, u1, u2, u3)] == [1, 0, 0, 1] and all(memo_inv(o, n) for n, o in enumerate((u0, u1, u2, u3))),
+   [o["q"] for o in (u0, u1, u2, u3)])
+ok("f_undated_email_rerun_same", key(rerun("f_undated_1", 1)) == key(u1), key(u1))
+# every line naming them asks (a departure word may sit next to a readmission), each text once
+LINES = ["Mike Member discharged home yesterday, readmitted today, ID reconsulted",
+         "Alpha Keeper discharged home; Mike Member readmitted with febrile neutropenia",
+         "Mike Member dc home -> readmitted", "MRN 800004 discharged home 2 days ago, readmitted, reconsult",
+         "Mike Member: discharge postponed, new fever", "Mike Member blood culture expired? redraw",
+         "Mike Member was removed from the ID list by mistake, please add back", "Mike Member removed from ID list"]
+for n, line in enumerate(LINES):
+    o = run_match("f_line_%d" % n, RM2(), 0, email="=== %sT07:00:00Z\n%s\n" % (iso(0), line))
+    ok("f_line_asks_%d" % n, [q["evidence"] for q in o["q"]] == ["email"] and "P0004" not in o["census"], (line, o["q"]))
+def email_days(tag, texts):
+    prev, got = RM2(), []
+    for n, t in enumerate(texts):
+        o = run_match("%s_%d" % (tag, n), prev, n, email=t)
+        got.append(len(o["q"])); prev = "%s_%d" % (tag, n)
+        if not memo_inv(o, n):
+            got.append("memo")
+    return got
+TA, TB = "Mike Member back with fever, ID consulted again\n", "Mike Member readmitted to the ER\n"
+SW1 = "Mike Member back with fever\nMike Member ID consulted again\n"
+SW2 = "Mike Member ID consulted again\nMike Member back with fever\n"
+ok("f_swapped_lines_once", email_days("f_sw", [SW1, SW2, SW1, SW2]) == [1, 0, 0, 0], email_days("f_sw2", [SW1, SW2, SW1, SW2]))
+ok("f_alternating_texts_once_each", email_days("f_alt", [TA, TB, TA, TB]) == [1, 1, 0, 0], email_days("f_alt2", [TA, TB, TA, TB]))
+ok("f_dated_then_undated_same_text_once", email_days("f_du", ["=== %sT07:00:00Z\n%s" % (iso(0), TA), TA, TA]) == [1, 0, 0],
+   email_days("f_du2", ["=== %sT07:00:00Z\n%s" % (iso(0), TA), TA, TA]))
+# an undated removed[] entry: one note, the first day it is read (again on a same-day re-run), not every day
+UD = svc(0, removed=[{"pid": "P0004"}])
+n0 = run_match("f_undated_rm_0", P0(), 0, today_svc=UD)
+n1 = run_match("f_undated_rm_1", "f_undated_rm_0", 1, today_svc=UD)
+ok("f_undated_removal_note_once", [q["kind"] for q in n0["q"]] == ["note"] and not n1["q"] and "P0004" in n1["census"]
+   and key(rerun("f_undated_rm_0", 0)) == key(n0) and [q["kind"] for q in out("f_undated_rm_0_rerun")["q"]] == ["note"], (n0["q"], n1["q"]))
+# the question quotes every new line (up to a length); only the lines quoted are remembered, the rest are asked next run
+two = "Mike Member blood culture expired? redraw\nMike Member readmitted, please add back\n"
+ok("f_two_new_lines_both_quoted", email_days("f_two", [two, "Mike Member readmitted, please add back\n"]) == [1, 0]
+   and "please add back" in out("f_two_0")["q"][0]["detail"] and "redraw" in out("f_two_0")["q"][0]["detail"], out("f_two_0")["q"])
+# numbers are kept in the key (only real dates are dropped); a date-only change is the same text
+ok("f_numbers_change_asks", email_days("f_num", ["Mike Member temp 38.5 in ER\n", "Mike Member temp 39.2 in ER\n"]) == [1, 1])
+ok("f_date_change_asks_again", email_days("f_dt", ["Mike Member readmitted %s\n" % dm(0), "Mike Member readmitted %s\n" % dm(1)]) == [1, 1])
+# the line key folds case, spacing and punctuation only: any other change (a date, a score, a count) is a new text
+DIFF = [("1/2 BCx grew GPC", "2/2 BCx grew GPC"), ("2/12 old infant back in ER", "3/12 old infant back in ER"),
+        ("power 4/5 readmitted", "power 2/5 readmitted"), ("pip-tazo day 2/7, readmitted", "pip-tazo day 7/7, readmitted"),
+        ("pain 3/10", "pain 8/10"), ("GCS 9/12", "GCS 8/12"), ("3/4 doses", "4/4 doses"), ("BP 12/8", "BP 11/7"),
+        ("CRP dec 3 days", "CRP dec 4 days"), ("febrile 38", "febrile 40"), ("Mike Member febrile 39 overnight", "Mike Member septic 39 overnight"),
+        ("augmentin 7 days", "augmentin 14 days"), ("2 may be readmitted", "3 may be readmitted"), ("temp 38.5", "temp 39.2"),
+        ("readmitted 12/9", "readmitted 14/9"), ("seen 9 dec", "seen 10 dec")]
+DIFF += [("CRP \u2191 readmitted", "CRP \u2193 readmitted"), ("BE \u22125", "BE 5"), ("MIC \u22640.5", "MIC \u22650.5"),
+         ("BE \u00b15", "BE 5"), ("~5 days", "5 days"), ("BCx \u2713", "BCx \u2717"), ("> 10 WBC", "10 WBC")]
+DIFF += [("BC +ve", "BC -ve"), ("CRP <5", "CRP >5"), ("MRSA +", "MRSA -"), ("covid +", "covid"), ("38.5", "385"),
+         ("2/12", "212"), ("no fever", "fever")]
+DIFF += [("no, fever", "no fever"), ("readmitted (not)", "readmitted not"), ("*not* readmitted", "not readmitted"),
+         ("Mike Member: back in ER", "Mike Member (back in ER)")]
+SAME = [("Mike Member readmitted, please add back", "mike member  READMITTED, please add back."),
+        ("  Mike Member back  ", "Mike Member back..."), ('Mike Member "back"', "Mike Member back"),
+        ("> Mike Member back in ER", "Mike Member back in ER"), (">> Mike Member back in ER", "Mike Member back in ER"),
+        ("> > Mike Member back in ER", "Mike Member back in ER"), ("* Mike Member back", "\u2022 Mike Member back"),
+        ("- Mike Member back", "Mike Member back")]
+ok("f_line_key_case_space_punct_only", all(match.line_hash(a) != match.line_hash(b) for a, b in DIFF) and all(match.line_hash(a) == match.line_hash(b) for a, b in SAME),
+   ([p for p in DIFF if match.line_hash(p[0]) == match.line_hash(p[1])], [p for p in SAME if match.line_hash(p[0]) != match.line_hash(p[1])]))
+mid = "Mike Member " + "word " * 25 + "readmitted, please add back\n"
+ok("f_line_past_100_chars_quoted_whole", email_days("f_mid", [mid, mid]) == [1, 0] and "please add back" in out("f_mid_0")["q"][0]["detail"], out("f_mid_0")["q"])
+# every new line is quoted in full (cut only past 2000 characters, marked [cut]); every quoted line is remembered
+huge = "Mike Member " + "word " * 140 + "readmitted, please add back\n"
+ok("f_long_line_quoted_whole_once", email_days("f_huge", [huge, huge]) == [1, 0] and "please add back" in out("f_huge_0")["q"][0]["detail"], out("f_huge_0")["q"])
+three = "Mike Member aaa %s\nMike Member bbb %s\nMike Member zz readmitted\n" % ("x " * 350, "y " * 350)
+t3 = run_match("f_three_lines", RM2(), 0, email=three)
+ok("f_three_lines_all_quoted", len(t3["q"]) == 1 and all(w in t3["q"][0]["detail"] for w in ("aaa", "bbb", "zz readmitted")), t3["q"])
+giant = "Mike Member " + "word " * 600 + "end\n"
+g0 = run_match("f_giant", RM2(), 0, email=giant)
+ok("f_line_cut_past_2000_marked", "[cut]" in g0["q"][0]["detail"] and len(g0["q"][0]["detail"]) < 2100, len(g0["q"][0]["detail"]))
+# a state from the version with saved places (asked_email_part) loads; the field is dropped and never used
+OLDP = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0),
+                                      asked_email_seen={match.line_hash(huge): iso(-1)}, asked_email_part={"abc": [300, "sig", iso(0)]}))
+op = run_match("f_old_part_state", OLDP(), 1, email=huge)
+ok("f_old_asked_email_part_ignored", not op["q"] and "asked_email_part" not in op["state"]["patients"]["P0004"], (op["q"], op["state"]["patients"]["P0004"]))
+# the 30-day window is applied when read: the same text asks again after 30 days, not before
+w0 = run_match("f_win_0", RM2(), 0, email="Mike Member readmitted\n")
+w20 = run_match("f_win_20", "f_win_0", 20, email="Mike Member readmitted\n")
+w40 = run_match("f_win_40", "f_win_0", 40, email="Mike Member readmitted\n")
+ok("f_window_30_days_on_read", [len(o["q"]) for o in (w0, w20, w40)] == [1, 0, 1], [o["q"] for o in (w0, w20, w40)])
+# static evidence over 40 days: asked once per 30-day window (day 0 and day 30)
+st40, prev = [], RM2()
+for n in range(41):
+    o = run_match("f_static_%d" % n, prev, n, email="Mike Member back in the ER, please add back\n")
+    st40.append(len(o["q"])); prev = "f_static_%d" % n
+ok("f_static_40_days_once_per_window", [n for n, c in enumerate(st40) if c] == [0, 30], st40)
+# at most 4000 characters of lines in one question (the first line always); the rest are asked on the next runs
+many = "".join("Mike Member note %d\n" % i for i in range(5 * 100))
+m0 = run_match("f_many_0", RM2(), 0, email=many)
+ok("f_many_lines_capped", len(m0["q"]) == 1 and len(m0["q"][0]["detail"]) < 4200 and "more line(s) not shown, asked next run" in m0["q"][0]["detail"], len(m0["q"][0]["detail"]))
+prev, n_runs = "f_many_0", 1
+while n_runs < 60:
+    o = run_match("f_many_%d" % n_runs, prev, n_runs, email=many)
+    prev = "f_many_%d" % n_runs; n_runs += 1
+    if not o["q"]:
+        break
+seen500 = len(J(os.path.join(W, prev, "o", "state_matched.json"))["patients"]["P0004"].get("asked_email_seen") or {})
+ok("f_many_lines_all_asked_then_quiet", n_runs < 60 and seen500 == 500, (n_runs, seen500))
+# no dose and no long dash reaches recon.txt: a question quoting every dose form and a note naming a dose pass recon.py
+# and checks_R text, the post stage's own check
+DOSES = dz("Mike Member %s readmitted, vanco %d q12h started\nMike Member then %d daily \u2014 pen %d MU q4h (%d given), loading dose of %d\n",
+           "word " * 25, 1000, 500, 2, 1000, 25).replace("%s", "")
+dq = run_match("f_doses", RM2(), 0, email=DOSES, today_svc=svc(0, removed=[{"name": dz("Vanco %d q12h Mike", 1000)}]))
+items = os.path.join(W, "f_doses_items.txt")
+open(items, "w").write("\n".join(runmod.membership_item(q) for q in dq["q"]) + "\n")
+rr_ = subprocess.run([PY, os.path.join(I, "recon.py"), "--date", iso(0), "--out", os.path.join(W, "f_doses_recon.txt"), "--items", items], capture_output=True, text=True)
+cr_ = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", os.path.join(W, "f_doses_recon.txt")], capture_output=True, text=True)
+rt_ = open(os.path.join(W, "f_doses_recon.txt")).read() if os.path.exists(os.path.join(W, "f_doses_recon.txt")) else ""
+ok("f_doses_masked_recon_and_checks_R_pass", rr_.returncode == 0 and cr_.returncode == 0 and "CHECKS R OK" in cr_.stdout
+   and "[dose removed]" in rt_ and "readmitted" in rt_ and [q["kind"] for q in dq["q"]] == ["readd", "note"], (rr_.stdout[-300:], cr_.stdout[-600:], dq["q"]))
+
+# one dose pattern for checks_R and the masking (doses.CHECKS_DOSE); a corpus of dose forms leaves nothing to find
+import common  # noqa: E402
+import doses  # noqa: E402
+CORPUS = [dz(f, *n) for f, n in [
+    ("vanco %d q12h", [1000]), ("then %d daily", [500]), ("pen %d MU q4h", [2]), ("(%d given", [1000]), ("loading dose of %d", [25]),
+    ("loading dose of %d q12h", [1000]), ("of %d then", [1000]), ("loading dose of%d q8h", [1000]), ("loading dose of %d mg/kg", [25]),
+    ("then %d then %d", [1000, 500]), ("%d g", [1]), ("%dg", [2]), ("%d mg", [500]), ("%d.%d g", [1, 5]), ("%d,%d g", [2, 5]),
+    ("%d mg/kg", [15]), ("%d.%d g q6h", [4, 5]), ("%d mcg", [750]), ("%d IU", [40]), ("%d units", [10]), ("%d BID", [1000]),
+    ("%d TID", [500]), ("%d OD", [1200]), ("%d once", [800]), ("%d x1", [250]), ("%d proph", [1000]), ("%d from", [1000]),
+    ("%d load", [500]), ("%d daily", [2000]), ("then %d", [250]), ("then %d", [75]), ("(%d", [500]), ("( %d mg", [750]),
+    ("cefepime %d g q8h", [2]), ("mero %d g q8h, then %d g", [1, 2]), ("dapto %d mg/kg", [8]), ("genta %d mg/kg OD", [5]),
+    ("colistin %d MU load", [9]), ("pip tazo %d.%d g", [4, 5]), ("%d.%d g", [0, 5]), ("%d,%03d mg", [1, 0]), ("%d mL/kg", [12]),
+    ("%d \u00b5g", [2]), ("%d ug", [100]), ("%d MU then %d daily", [3, 1000]),
+    ("CRP high, plan: continue loading dose of %d.%d g", [2, 5]), ("CRP high, plan: continue loading dose of %d,%d g", [1, 5])]]
+CR_SRC = open(os.path.join(I, "checks_R.py"), encoding="utf-8").read()
+CR_LINE = [l for l in CR_SRC.splitlines() if l.startswith("DOSE = re.compile(")]
+DS_LINE = [l for l in open(os.path.join(I, "doses.py"), encoding="utf-8").read().splitlines() if l.startswith("CHECKS_DOSE = re.compile(")]
+ok("f_dose_pattern_verbatim_copy_of_checks_R", len(CR_LINE) == 1 and len(DS_LINE) == 1 and CR_LINE[0][len("DOSE = "):] == DS_LINE[0][len("CHECKS_DOSE = "):]
+   and "from doses" not in CR_SRC and "import doses" not in CR_SRC, (CR_LINE, DS_LINE))
+REPRO = [dz("CRP high, plan: continue loading dose of %d.%d g", 2, 5), dz("CRP high, plan: continue loading dose of %d,%d g", 1, 5)]
+for n, t in enumerate(REPRO):
+    rf = os.path.join(W, "f_repro_%d.txt" % n)
+    open(rf, "w").write(t + "\n"); raw_ = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", rf], capture_output=True, text=True)
+    open(rf, "w").write(match.mask_doses(t) + "\n"); msk_ = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", rf], capture_output=True, text=True)
+    ok("f_loading_dose_repro_%d" % n, raw_.returncode == 1 and msk_.returncode == 0, (raw_.stdout[-200:], msk_.stdout[-200:], match.mask_doses(t)))
+res = [(c, match.mask_doses("Mike Member %s readmitted" % c)) for c in CORPUS]
+ok("f_mask_corpus_no_residue", len(CORPUS) >= 40 and all(not doses.CHECKS_DOSE.search(m) and not common.DOSE_RE.search(m) for c, m in res)
+   and all(match.mask_doses(m) == m for c, m in res), [r for r in res if doses.CHECKS_DOSE.search(r[1]) or common.DOSE_RE.search(r[1])])
+cf = os.path.join(W, "f_corpus.txt")
+open(cf, "w").write("\n".join(m for c, m in res) + "\n")
+r1 = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", cf], capture_output=True, text=True)
+open(cf + ".raw", "w").write("\n".join(CORPUS) + "\n")
+r2 = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", cf + ".raw"], capture_output=True, text=True)
+ok("f_checks_R_cli_on_masked_and_raw", r1.returncode == 0 and r2.returncode == 1, (r1.stdout[-400:], r2.stdout[-200:]))
+# no dose in flags, questions, notes or run items of a run with doses in an email, a handoff row and the AS list
+DW = FILL + [ward("Mike Member", "712", dz("Cs ID / (%s) febrile, vanco %d q12h, then %d daily", dm(0), 1000, 500))]
+dr = run_match("f_dose_everywhere", RM2(), 0, wards=DW, email=dz("Mike Member back, then %d then %d, loading dose of %d q12h\n", 1000, 500, 1000),
+               asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)], today_svc=svc(0, removed=[{"name": dz("Vanco %d q12h", 1000)}]))
+blob = "\n".join([f for f in dr["flags"] if f.startswith(("asked:", "not re-entered:"))] + [runmod.membership_item(q) for q in dr["q"]]
+                 + [str(q.get(f) or "") for q in dr["q"] for f in ("detail", "text")] + [x for q in dr["q"] for x in q.get("also") or []])
+ok("f_no_dose_in_flags_questions_items", not doses.CHECKS_DOSE.search(blob) and dr["q"], [m.group(0) for m in doses.CHECKS_DOSE.finditer(blob)][:5])
+# a backlog of 40 long lines ends within 12 runs (never-asked lines first, in email order; 4 lines per question)
+L40 = "".join("Mike Member line %02d %s\n" % (i, "word " * 400) for i in range(40))
+prev, runs40 = RM2(), 0
+for n in range(15):
+    o = run_match("f_l40_%d" % n, prev, n, email=L40)
+    prev = "f_l40_%d" % n
+    if not o["q"]:
+        break
+    runs40 += 1
+s40 = J(os.path.join(W, prev, "o", "state_matched.json"))["patients"]["P0004"].get("asked_email_seen") or {}
+ok("f_backlog_40_long_lines_within_12_runs", runs40 <= 12 and len(s40) == 40, (runs40, len(s40)))
+# the email lines that only go into 'also' (a handoff question took the run) stay unseen and are asked the next run
+E5 = "".join("Mike Member email line %d\n" % i for i in range(5))
+a0 = run_match("f_also_0", RM2(), 0, email=E5, wards=HW(0))
+a1 = run_match("f_also_1", "f_also_0", 1, email=E5, wards=HW(1))
+ok("f_also_lines_stay_unseen", [q["evidence"] for q in a0["q"]] == ["handoff"] and [q["evidence"] for q in a1["q"]] == ["email"]
+   and all("email line %d" % i in a1["q"][0]["detail"] for i in range(5)), (a0["q"], a1["q"]))
+
+# a removal entry whose name carries a dose: the notes are shown masked, the state keeps only hashes (no text), the note
+# comes once per entry across days and again on a same-day re-run; checks_R text passes on state_matched and state_new
+DN = svc(0, removed=[{"name": dz("Vanco %d q12h Mike", 1000)}])
+dn0 = run_match("f_dose_note_0", P0(), 0, today_svc=DN)
+dn1 = run_match("f_dose_note_1", "f_dose_note_0", 1, today_svc=DN)
+dnr = rerun("f_dose_note_0", 0)
+ok("f_dose_note_once_masked", [q["kind"] for q in dn0["q"]] == ["note"] and "[dose removed]" in dn0["q"][0]["text"] and not dn1["q"]
+   and [q["kind"] for q in dnr["q"]] == ["note"] and all(len(k) == 16 for k in dn0["state"].get("app_notes", {})), (dn0["q"], dn1["q"], dn0["state"].get("app_notes")))
+import state_io  # noqa: E402
+fin = os.path.join(W, "f_dose_note_synth.py")
+open(fin, "w").write("E = {'pendings': [], 'issues': [], 'abx_other': []}\nSYNTH = {p: dict(E) for p in ('P0001', 'P0004', 'P0005')}\nSIGNED_OFF = {}\n")
+state_io.finalize(os.path.join(W, "f_dose_note_0", "o", "state_matched.json"), fin, os.path.join(W, "f_dose_note_0", "o", "census.json"),
+                  "MISSING", iso(0), os.path.join(W, "f_dose_note_state_new.json"))
+crs = [subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", f], capture_output=True, text=True)
+       for f in (os.path.join(W, "f_dose_note_0", "o", "state_matched.json"), os.path.join(W, "f_dose_note_state_new.json"))]
+ok("f_dose_note_state_passes_checks_R", all(r.returncode == 0 for r in crs), [r.stdout[-300:] for r in crs])
+# two entries whose masked notes would read the same are still two notes (the key hashes the raw text)
+DN2 = svc(0, removed=[{"name": dz("Vanco %d q12h Mike", 1000)}, {"name": dz("Vanco %d q12h Mike", 2000)}])
+dn2 = run_match("f_dose_note_two", P0(), 0, today_svc=DN2)
+ok("f_dose_note_two_entries_two_keys", len(dn2["state"].get("app_notes", {})) == 4, dn2["state"].get("app_notes"))
+
+# after 60 days the pruned line memo stays in the new format: an email dated before the old evidence date with a new line
+# still asks (the old-format reading applies only to a memo that never had line keys)
+g0 = run_match("f_prune_0", P0(), 0, today_svc=svc(0, removed=[{"pid": "P0004", "removed_at": at(0, 7)}]))
+EM1 = "=== %sT07:00:00Z\nMike Member back with fever\n" % iso(1)
+g1 = run_match("f_prune_1", "f_prune_0", 1, email=EM1)
+g62 = run_match("f_prune_62", "f_prune_1", 62)
+g65 = run_match("f_prune_65", "f_prune_62", 65, email=EM1 + "Mike Member new MRSA in blood culture\n")
+ok("f_pruned_memo_not_old_format", len(g1["q"]) == 1 and g62["state"]["patients"]["P0004"].get("asked_email_seen") == {}
+   and len(g65["q"]) == 1 and "new MRSA" in g65["q"][0]["detail"], (g1["q"], g62["state"]["patients"]["P0004"], g65["q"]))
+# entry text in a note: on one line, no route tag, at most 400 characters with [cut]
+NL = svc(0, removed=[{"name": "Zed\nZork"}, {"name": "[gemini] Odd Entry"}, {"name": "Long " + "x" * 3000}])
+nl = run_match("f_note_one_line", P0(), 0, today_svc=NL)
+nt = [q["text"] for q in nl["q"] if q["kind"] == "note"]
+items_nl = [runmod.membership_item(q) for q in nl["q"]]
+ok("f_note_one_line_no_tag_bounded", nt and "\n" not in nt[0] and "Zed Zork" in nt[0] and "[gemini]" not in nt[0] and "[cut]" in nt[0]
+   and all("\n" not in i for i in items_nl) and max(len(x) for x in nt[0].split("; ")) <= 450, nt[0][:300] if nt else nl["q"])
+# an old or corrupt app_notes (a list) loads without a crash
+cs = dict(J(os.path.join(W, "f_note_one_line", "o", "state_matched.json")), app_notes=["junk"])
+os.makedirs(os.path.join(W, "f_corrupt_src", "o"))
+J(os.path.join(W, "f_corrupt_src", "o", "state_matched.json"), cs)
+cr = run_match("f_corrupt_app_notes", "f_corrupt_src", 1, today_svc=NL)
+ok("f_corrupt_app_notes_loads", isinstance(cr["state"].get("app_notes"), dict), cr["state"].get("app_notes"))
+
+# a memo from before the per-line keys: the lines of that date or earlier count as asked
+LEG = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0)))
+l1 = run_match("f_legacy_same", LEG(), 1, email="=== %sT07:00:00Z\nMike Member readmitted\n" % iso(0))
+l2 = run_match("f_legacy_new", LEG(), 1, email="=== %sT07:00:00Z\nMike Member back in the ER\n" % iso(1))
+ok("f_legacy_memo_no_reask", not l1["q"] and [q["evidence"] for q in l2["q"]] == ["email"], (l1["q"], l2["q"]))
+
+# notes keyed by every identifier: two undated MRN-only entries are two notes; a new one the next day is shown; every new
+# note is shown (no cap)
+NM = lambda mrns: svc(0, removed=[{"mrn": m} for m in mrns])
+k0 = run_match("f_notes_0", P0(), 0, today_svc=NM(["800004"]))
+k1 = run_match("f_notes_1", "f_notes_0", 1, today_svc=NM(["800004", "800005"]))
+txt = lambda o: " ".join(q["text"] for q in o["q"] if q["kind"] == "note")
+ok("f_notes_by_identifiers", "MRN 800004" in txt(k0) and "MRN 800005" in txt(k1) and "MRN 800004" not in txt(k1), (txt(k0), txt(k1)))
+k2 = run_match("f_notes_many", P0(), 0, today_svc=NM([str(810000 + i) for i in range(9)]))
+ok("f_notes_all_shown", all("MRN %d" % (810000 + i) in txt(k2) for i in range(9)) and "more" not in txt(k2), txt(k2))
+
+# a roster file with no line that parses: a patient removed in the app and still on the AS list stays off
+o = run_match("f_roster_unparsed", RM2(), 0, roster="Good morning,\nsee attached\n",
+              asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)], yday={"list_date": iso(-1), "patients": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)]})
+ok("f_unparsed_roster_removal_holds", "P0004" not in o["census"], o["flags"])
+o = run_match("f_no_roster_file", RM2(), 0, roster="", asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)],
+              yday={"list_date": iso(-1), "patients": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)]})
+ok("f_empty_roster_removal_holds", "P0004" not in o["census"], o["flags"])
+
 if FAILED:
     print("%d check(s) failed: %s" % (len(FAILED), ", ".join(FAILED)))
     sys.exit(1)
