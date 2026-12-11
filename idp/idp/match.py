@@ -560,32 +560,17 @@ def names_line(line, name, mrn=None):
     return has(toks[-1]) and any(has(t) for t in toks[:-1])
 
 
-# month names: whole words only (the full name or its standard 3-letter form), and only next to a day number ('12 dec',
-# 'dec 12', '12 december 2026'); 'may' only before a day or with a year ('may 12', '12 may 2026'), never '2 may be'
-_MON = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
-_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
-LINE_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b" + _DAY + r"\.(?:0?[1-9]|1[0-2])\.\d{2,4}\b|"
-                       r"\b" + _DAY + r"\s+" + _MON + r"\b\.?(?:\s+\d{4})?|\b" + _DAY + r"\s+may\s+\d{4}\b|"
-                       r"\b(?:" + _MON + r"|may)\b\.?\s+" + _DAY + r"\b(?:,?\s+\d{4})?", re.I)
-# dd/mm[/yy[yy]]: a day and a month, not a fraction ('BCx 1/2 positive', '2/2 bottles')
-LINE_SLASH = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b(?!\s*(?:positive|negative|growth|grew|bottles?|sets?|cultures?|pos\b|neg\b))")
-_FRACTION_BEFORE = re.compile(r"(?:bcx|bc|cultures?|sets?|bottles?)\s*$", re.I)
+EMAIL_SEEN_DAYS = 30   # a line asked for a removal is asked again on the 30th day after, not before
 
 
-def _strip_dates(t):
-    t = LINE_DATE.sub(" ", t)
-    def slash(m):
-        d, mo = int(m.group(1)), int(m.group(2))
-        if not (1 <= d <= 31 and 1 <= mo <= 12) or _FRACTION_BEFORE.search(t[:m.start()]):
-            return m.group(0)
-        return " "
-    return LINE_SLASH.sub(slash, t)
-EMAIL_SEEN_DAYS = 30   # a line asked for a removal is not asked again for this many days
+def _text_sig(t):
+    return hashlib.sha1((t or "").encode("utf-8")).hexdigest()[:8]
 
 
 def line_hash(ln):
-    """The key of an email line for the once-per-text rule: its words, lower case, without dates, spacing or punctuation."""
-    t = _strip_dates((ln or "").lower())   # real dates only: decimals, times, fractions and other numbers are kept
+    """The key of an email line for the once-per-text rule: its words and numbers, lower case, spacing and punctuation
+    folded; nothing else removed (a different date, score or count in the same words is a new text, asked again)."""
+    t = (ln or "").lower()
     return hashlib.sha1(" ".join(re.findall(r"[^\W_]+", t)).encode("utf-8")).hexdigest()[:10]
 
 
@@ -913,7 +898,7 @@ def email_seen(sn, rem, today):
     seen = sn.get("asked_email_seen")
     if not isinstance(seen, dict):
         return {"_legacy": sn.get("asked_email_ev") or ""} if sn.get("asked_email_ev") else {}
-    return {h: d for h, d in seen.items() if isinstance(d, str) and d >= _days_before(today, EMAIL_SEEN_DAYS)}
+    return {h: d for h, d in seen.items() if isinstance(d, str) and d > _days_before(today, EMAIL_SEEN_DAYS)}
 
 
 def _newer(key, memo):
@@ -1428,7 +1413,9 @@ def main():
             for e in sorted(cand_x, key=lambda e: (e.get("date") or ""), reverse=True):
                 new.setdefault(e["h"], e)
             for h, e in new.items():
-                off = part0.get(h) if isinstance(part0.get(h), int) and 0 < part0.get(h) < len(e["text"]) else 0
+                pp = part0.get(h)   # [offset, signature of the exact text]: never applied to another text with the same key
+                off = pp[0] if isinstance(pp, list) and len(pp) == 2 and pp[1] == _text_sig(e["text"]) and isinstance(pp[0], int) \
+                    and 0 < pp[0] < len(e["text"]) else 0
                 rest = e["text"][off:]
                 lead = '%s%s: "%s' % (e["src"], " (continued)" if off else "", "..." if off else "")
                 if len(rest) <= budget:
@@ -1437,7 +1424,7 @@ def main():
                     chunk = rest[:budget]
                     if " " in chunk[budget // 2:]:
                         chunk = chunk[:chunk.rindex(" ")]
-                    quoted.append('%s%s..."' % (lead, chunk)); parts[h] = off + len(chunk)
+                    quoted.append('%s%s..."' % (lead, chunk)); parts[h] = [off + len(chunk), _text_sig(e["text"])]
                     break
                 else:
                     break
@@ -1496,7 +1483,7 @@ def main():
             reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
     for pid, r in reg.p.items():   # the 30-day window, on every run: older lines are forgotten
         if isinstance(r.get("asked_email_seen"), dict):
-            keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d >= _days_before(today, EMAIL_SEEN_DAYS)}
+            keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d > _days_before(today, EMAIL_SEEN_DAYS)}
             if keep != r["asked_email_seen"]:
                 if keep:
                     r["asked_email_seen"] = keep
