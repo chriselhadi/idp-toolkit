@@ -995,6 +995,8 @@ def removal_date(rec):
 # different-MRN question replaces
 # round 17: a name check stays (the swapped-name row may be another patient), with or without a re-entry
 MEMOS = ("asked_reentry", "asked_roster", "asked_transfer", "asked_byname", "asked_mrn")   # once-per-removal memos
+MEMO_OF_KIND = {"roster": "asked_roster", "doa_transfer": "asked_transfer", "reentry": "asked_reentry", "reentry_name": "asked_byname",
+                "reentry_mrn": "asked_mrn"}   # round 19: the question kind each memo stands for
 KEPT_OFF_KINDS = ("roster", "email", "as_nodate", "reentry", "reentry_name", "doa_transfer", "reentry_mrn")
 SUPERSEDED_BY_REENTRY = ("roster", "email", "as_nodate")
 NAME_CHECK_FLAG = "does not carry the record's name words"
@@ -1544,11 +1546,10 @@ def main():
             else:
                 # round 5: removed by us and back on the roster (the app's list) with no event: kept off, one question per
                 # removal; an event later in this run (an AS order, a handoff row) can still bring them back
-                if memo_open(pid, "asked_roster", rem0) and ask_q(
-                        {"kind": "roster", "pid": pid, "name": rec["name"], "removed_on": rem0,
-                         "room": room or (rec.get("synth") or {}).get("_room") or "?",
-                         "old_room": (rec.get("synth") or {}).get("_room") or "?", "mrn": rec.get("mrn") or "?"}):
-                    memo_set(pid, "asked_roster", rem0)
+                if memo_open(pid, "asked_roster", rem0):   # round 19: its memo is set at the end of the run, if still asked
+                    ask_q({"kind": "roster", "pid": pid, "name": rec["name"], "removed_on": rem0,
+                           "room": room or (rec.get("synth") or {}).get("_room") or "?",
+                           "old_room": (rec.get("synth") or {}).get("_room") or "?", "mrn": rec.get("mrn") or "?"})
                 flags.append("not re-entered: %s (%s) on the roster but removed %s with no event since: kept off" % (rec["name"], pid, ddmm(rem0)))
                 roster_kept[pid] = (pid, name, mrn, room, grp, prov, fellow, list(tags))   # round 17: room and fellow if re-entered later
                 continue
@@ -1699,9 +1700,12 @@ def main():
         if len(nm) < 5 or re.search(r"patient x|template", nm, re.I):
             continue
         rr = parse_bed(row["room"])[0] if row.get("room") and row["room"] != "?" else None
+        # round 19: a record added today from a roster line that only resembles a removed record (a name check) takes a
+        # handoff row only when the row carries its own name words: 'Mike Member' never attaches to the new 'Member Mike'
+        nq_new = lambda c: (reg.p.get(c["pid"]) or {}).get("name_q_on") == today and not same_words(nm, reg.p[c["pid"]])
         hit = next((c for c in census.values()
-                    if ward_lookup([row], c["name"], age=patient_age(c) or patient_age(reg.p.get(c["pid"])))), None)
-        same = [c for c in census.values() if len(name_tokens(nm)) >= 2 and name_sim(nm, c["name"]) >= 0.5]
+                    if not nq_new(c) and ward_lookup([row], c["name"], age=patient_age(c) or patient_age(reg.p.get(c["pid"])))), None)
+        same = [c for c in census.values() if not nq_new(c) and len(name_tokens(nm)) >= 2 and name_sim(nm, c["name"]) >= 0.5]
         if hit:
             if rr and hit.get("room") not in (None, "?", rr):  # the room is reported, never used to identify
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, hit.get("room"), hit["pid"]))
@@ -1802,9 +1806,11 @@ def main():
             sup = [q for q in member_q if q.get("pid") == pid and q.get("kind") in SUPERSEDED_BY_REENTRY]
             if sup and not any(q.get("pid") == pid and q.get("kind") not in SUPERSEDED_BY_REENTRY + ("dropped", "paused", "note") for q in member_q):
                 member_q[:] = [q for q in member_q if q not in sup]
+                ro = [q for q in sup if q.get("kind") == "roster"]
+                if ro:   # round 19: the question names the roster line too (its own memo stays unset: asked again later)
+                    item["roster_room"] = ro[0].get("room") or "?"
                 flags[:] = [f for f in flags if not _flag_of(f, pid, "kept")]
         if gate and ask_q(item):
-            memo_set(pid, memo, rem)
             flags.append({
                 "reentry_mrn": "not re-entered: %s %s %s row%s carries a different MRN %s (the record has MRN %s): asked"
                                % (pid, row.get("doc"), tag, (" " + ev + " after the removal") if ev else "", row.get("mrn"), r9.get("mrn")),
@@ -2001,6 +2007,11 @@ def main():
             state["absent_slots"] = nb
     else:
         state.pop("absent_runs", None); state.pop("absent_slots", None)
+    # round 19: every once-per-removal memo is set here, in one place, from the questions in the final list: a question
+    # dropped or replaced later in the run never leaves a memo behind (and its question is asked again on a later run)
+    for q in member_q:
+        if q.get("kind") in MEMO_OF_KIND and q.get("pid") in reg.p and q.get("removed_on"):
+            memo_set(q["pid"], MEMO_OF_KIND[q["kind"]], q["removed_on"])
     mq = os.path.join(a.out, "membership_q.json")
     if member_q:
         jdump(member_q, mq)

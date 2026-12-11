@@ -1236,6 +1236,17 @@ def oracle15(opts, ctx=None):
     if kind == "reentry_mrn" and pre:
         return "kept", "reentry_mrn", True
     return "kept", pre or nc or kind, True
+MEMO_KIND = {"roster": "asked_roster", "doa_transfer": "asked_transfer", "reentry": "asked_reentry", "reentry_name": "asked_byname",
+             "reentry_mrn": "asked_mrn"}
+def memo_inv(d, day):
+    """Round 19: for every record, a memo is set on this day exactly when a question of its kind is in the final list,
+    with the removal date that question names."""
+    o = os.path.join(d, "o"); qp = os.path.join(o, "membership_q.json")
+    q = J(qp) if os.path.exists(qp) else []
+    want = {(x["pid"], MEMO_KIND[x["kind"]], x.get("removed_on")) for x in q if x.get("kind") in MEMO_KIND}
+    got = {(pid, m, r.get(m)) for pid, r in J(os.path.join(o, "state_matched.json"))["patients"].items() for m in MEMO_KIND.values()
+           if r.get(m + "_on") == iso(day)}
+    return want == got
 def key15(d):
     o = os.path.join(d, "o")
     cen = J(os.path.join(o, "census.json")); qp = os.path.join(o, "membership_q.json")
@@ -1272,6 +1283,8 @@ for opts, ctx in CASES15:
         qk = [x["kind"] for x in q15 if x.get("pid") == "P0004"]
         got = ("reenter" if "P0004" in c15 else "kept", qk[0] if len(qk) == 1 else (None if not qk else qk),
                [x["pid"] for x in cen15["cs_id_offlist"]] == ["P0004"])
+        if not memo_inv(os.path.join(X6, "r12_" + tag), 0):
+            bad15.append((opts, ctx, [opts[k] for k in perm], "memo invariant"))
         kept_fl = [l for l in f15.splitlines() if l.startswith("not re-entered") and "P0004" in l and "name words" not in l]
         asked_fl = [l for l in f15.splitlines() if "P0004" in l and l.endswith(": asked")]
         if got != want or ("P0004" in c15 and kept_fl) or len(asked_fl) != (1 if want[1] in ("reentry_mrn", "reentry_name", "doa_transfer", "name_check", "email") else 0):
@@ -1293,6 +1306,9 @@ for want, tag in sorted(seen15.items()):
     rc1, o1, n1 = rerun15(tag, suffix="_next", day=1)
     rc2, o2, n2 = rerun15(tag, src=tag + "_rerun", suffix="_next", day=1)
     ok("r15_next_day_after_rerun_%s" % want, rc1 == 0 and rc2 == 0 and key15(n1) == key15(n2), (o1[-400:], o2[-400:]) if rc1 or rc2 else (key15(n1), key15(n2)))
+    rc3, o3, n3 = rerun15(tag, src=tag + "_next", suffix="_d2", day=2)   # round 19: the memo invariant over 3 days
+    ok("r19_memo_invariant_3_days_%s" % want, rc3 == 0 and memo_inv(os.path.join(X6, tag), 0) and memo_inv(n1, 1) and memo_inv(n3, 2),
+       o3[-400:] if rc3 else [memo_inv(os.path.join(X6, tag), 0), memo_inv(n1, 1), memo_inv(n3, 2)])
 q15 = J(os.path.join(X6, seen15["kept_reentry_mrn|plain"], "o", "membership_q.json"))
 ok("r15_reentry_mrn_wording", "carries a different MRN (8009" in runmod.membership_item(q15[0])
    and "back on the list today by that row" in runmod.membership_item(q15[0]), q15)
@@ -1407,6 +1423,63 @@ def nq18(d):
             [l for l in open(os.path.join(d, "o", "flags.txt")).read().splitlines() if "Member Mike" in l])
 ok("r18_d3_roster_name_check_on_rerun", [x["kind"] for x in q18] == ["name_check"] and rc == 0 and nq18(d18) == nq18(os.path.join(X6, t18)),
    (nq18(os.path.join(X6, t18)), nq18(d18)))
+
+# round 19 D1: on the roster and a handoff row under another MRN: only the different-MRN question goes out (it names the
+# roster line); the roster memo stays unset, so the next day (roster only) asks the roster question
+def xday(tag, src, day, roster, wards, email=E0, asl=None, yday=None, svc=None):
+    """A later day: match.py on these inputs from the state_matched.json of run `src`, on day `day`."""
+    d = os.path.join(X6, tag); os.makedirs(d)
+    J(os.path.join(d, "state.json"), J(os.path.join(X6, src, "o", "state_matched.json")))
+    J(os.path.join(d, "as_yday.json"), yday or {"list_date": iso(day - 1), "patients": [asA11]})
+    J(os.path.join(d, "as.json"), {"list_date": iso(day), "patients": asl or [asA11]})
+    J(os.path.join(d, "wards.json"), wards); J(os.path.join(d, "ams.json"), [])
+    write(os.path.join(d, "roster.txt"), roster); write(os.path.join(d, "email.txt"), email)
+    J(os.path.join(d, "svc.json"), svc or {"last_edit_at": iso(day - 1) + "T16:00:00+00:00", "removed": [], "patients": []})
+    rc, o = run(os.path.join(I, "match.py"), *(os.path.join(d, f) for f in ("state.json", "as.json", "wards.json", "ams.json")),
+                os.path.join(d, "o"), "--date", arg(day), "--roster", os.path.join(d, "roster.txt"), "--as-yday", os.path.join(d, "as_yday.json"),
+                "--allow-orphans", "--update-text", os.path.join(d, "email.txt"), os.path.join(d, "svc.json"))
+    ok("r6_runs_" + tag, rc == 0, o)
+    qp = os.path.join(d, "o", "membership_q.json")
+    return ({p["pid"] for p in J(os.path.join(d, "o", "census.json"))["patients"]}, open(os.path.join(d, "o", "flags.txt")).read(),
+            J(qp) if os.path.exists(qp) else [], J(os.path.join(d, "o", "state_matched.json")))
+AK19 = [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False)]
+c19, f19, q19 = xrun("r19_d1", E0, {"P0001": A11(), "P0004": MM12()}, RO15, wards=AK19 + [diff17])
+s19 = J(os.path.join(X6, "r19_d1", "o", "state_matched.json"))["patients"]["P0004"]
+ok("r19_d1_day0_mrn_question_names_roster", [x["kind"] for x in q19] == ["reentry_mrn"] and "Today's ID list also names them (room 704)" in runmod.membership_item(q19[0])
+   and s19.get("asked_mrn_on") == iso(0) and "asked_roster" not in s19 and memo_inv(os.path.join(X6, "r19_d1"), 0), (q19, s19))
+c19, f19, q19, st19 = xday("r19_d1_day1", "r19_d1", 1, RO15, AK19)
+ok("r19_d1_day1_roster_question_asked", "P0004" not in c19 and [x["kind"] for x in q19 if x.get("pid") == "P0004"] == ["roster"]
+   and st19["patients"]["P0004"].get("asked_roster_on") == iso(1), (f19, q19))
+# round 19 item 2: a swapped-name roster line adds a new record; a handoff row with the removed record's own name words and
+# another MRN does not attach to that new record: the removed record gets its different-MRN question
+c19, f19, q19 = xrun("r19_swap_roster_diff_row", E0, {"P0001": A11(), "P0004": MM12()}, R12 + "709 Member Mike CH\n", wards=AK19 + [diff17])
+nk19 = {x["kind"]: x["pid"] for x in q19}
+ok("r19_swap_roster_line_does_not_take_row", nk19.get("reentry_mrn") == "P0004" and nk19.get("name_check") not in (None, "P0004"), (f19, q19))
+# app removals across days: removed[] names the record on day 0 and again on day 1 (same entry): off, no second removal
+svc19 = {"last_edit_at": iso(0) + "T08:00:00+00:00", "patients": [],
+         "removed": [{"pid": "P0004", "name": "Mike Member", "mrn": "800004", "removed_at": iso(0) + "T07:00:00+00:00"}]}
+c19, f19, q19 = xrun("r19_app_rm_d0", E0, {"P0001": A11(), "P0004": rec("Mike Member", "800004", room="704")}, RO15, svc=svc19, wards=AK19)
+ok("r19_app_removal_day0", "P0004" not in c19 and "removed: Mike Member (P0004)" in f19, f19)
+c19, f19, q19, st19 = xday("r19_app_rm_d1", "r19_app_rm_d0", 1, R12, AK19, svc=dict(svc19, last_edit_at=iso(1) + "T08:00:00+00:00"))
+ok("r19_app_removal_day1_stays_off", "P0004" not in c19 and "removed: Mike Member" not in f19 and not [x for x in q19 if x.get("pid") == "P0004"], (f19, q19))
+# re-entry markers over 12 days: today's marker only, dropped the next day; the record does not grow
+CL19 = AK19 + [ward("Mike Member", "712", "Cs ID %s new fever" % dm(-1))]
+c19, f19, q19 = xrun("r19_grow_d0", E0, {"P0001": A11(), "P0004": MM12()}, R12, wards=CL19)
+sizes, marks, prev = [], [], "r19_grow_d0"
+for n in range(1, 13):
+    c19, f19, q19, st19 = xday("r19_grow_d%d" % n, prev, n, R12, CL19 if n < 3 else AK19)
+    r19 = st19["patients"].get("P0004") or {}
+    sizes.append(len(json.dumps(r19))); marks.append(sorted(k for k in r19 if k.startswith(("reentered", "memo_prev", "name_q"))))
+    prev = "r19_grow_d%d" % n
+s0_19 = J(os.path.join(X6, "r19_grow_d0", "o", "state_matched.json"))["patients"]["P0004"]
+ok("r19_reentry_markers_12_days", s0_19.get("reentered_on") == iso(0) and all(not m for m in marks) and max(sizes) - min(sizes) < 400, (sizes, marks))
+# id_list: (new) on the day of the re-entry, not the next day
+write(os.path.join(W, "ro19.txt"), "*701* Alpha Keeper CH\n*712* Mike Member (new) CH\n")
+for n, want in ((0, True), (1, False)):
+    d19 = os.path.join(X6, "r19_grow_d%d" % n)
+    rc, o = run(os.path.join(I, "id_list.py"), os.path.join(W, "ro19.txt"), "--state", os.path.join(d19, "state.json"), "--date", iso(n),
+                "--census", os.path.join(d19, "o", "census.json"))
+    ok("r19_id_list_new_day%d" % n, rc == 0 and ("Mike Member (new)" in o) == want, o)
 
 # round 16: two name-check rows with the record's words swapped, in two docs: the question names the same row in either order
 nc16 = [dict(ward("Member Mike", "712", "(%s) ok" % dm(0), doa=dm(-1)), doc="icu"), dict(ward("Member Mike", "714", "(%s) ok" % dm(0), doa=dm(-1)), doc="floors")]
@@ -1550,6 +1623,13 @@ ok("b_roster_loop_one_question", qn == 1 and runmod.membership_item({"kind": "ro
 c3, s3, f3, _ = bmatch("b3", "state.json", 0, stats="stats_bad.json")
 ok("b_incomplete_first_run_no_state_key", "absent_runs" not in s3 and "possibly gone: P0002" in f3, s3.get("absent_runs"))
 
+# round 19: across days with --ward-stats: counted on day 0, a truncated doc on day 1 pauses the count (no drop), a complete
+# run on day 2 drops
+c19a, s19a, f19a, _ = bmatch("b19_d1", "s1.json", 1, stats="stats_trunc.json")
+J(os.path.join(B, "s19a.json"), s19a)
+c19b, s19b, f19b, q19b = bmatch("b19_d2", "s19a.json", 2)
+ok("b19_ward_stats_pause_then_drop", "P0002" in c19a and s19a["absent_runs"]["P0002"][0] == 1 and "absence count paused" in f19a
+   and "P0002" not in c19b and [q["kind"] for q in q19b] == ["dropped"], (f19a, f19b, s19a.get("absent_runs")))
 # ======================================================================= run.py prep wiring on the e2e stage
 STAGE = sys.argv[5] if len(sys.argv) > 5 else ""
 if STAGE and os.path.isdir(STAGE):

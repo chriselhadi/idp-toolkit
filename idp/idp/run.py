@@ -369,10 +369,11 @@ def membership_item(x):
     """A [membership] run item from match.py's out/membership_q.json (Chris 10.12.2026)."""
     if x.get("kind") == "reentry_mrn":   # rounds 12, 15: a row under a different MRN than the removed record
         ev = (" %s after the removal %s" % (x.get("event"), _dm(x.get("removed_on")))) if x.get("event") else ""
+        ro = (" Today's ID list also names them (room %s): is that line this patient?" % x["roster_room"]) if x.get("roster_room") else ""
         return ("[membership] %s %s: %s handoff %s row%s carries a different MRN (%s; that record: MRN %s): kept off the list; "
-                "back on the list today by that row (same patient, re-add) or a new patient with the same name?"
+                "back on the list today by that row (same patient, re-add) or a new patient with the same name?%s"
                 % (x.get("room") or "?", x.get("name") or "?", x.get("doc") or "?", x.get("tag") or "Cs ID", ev,
-                   x.get("row_mrn") or "?", x.get("mrn") or "?"))
+                   x.get("row_mrn") or "?", x.get("mrn") or "?", ro))
     if x.get("kind") == "reentry_name":   # round 11: a re-entry by name alone, withheld
         return ("[membership] %s %s: %s handoff %s row %s after the removal %s names them by name only (that record: MRN %s): "
                 "kept off the list; same patient (re-add) or a new patient with the same name?"
