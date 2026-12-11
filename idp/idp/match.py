@@ -23,7 +23,7 @@ keeps as_missing_days for the next delta.
 """
 import sys, os, re, json, argparse, hashlib, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
-from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump)
+from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump, DOSE_RE)
 import phonetic  # noqa: E402  phonetic name keys (Chris 08.12.2026): flag only, never a link
 
 
@@ -564,16 +564,17 @@ EMAIL_SEEN_DAYS = 30   # a line asked for a removal is asked again on the 30th d
 
 
 def line_hash(ln):
-    """The key of an email line for the once-per-text rule: the line in lower case with only decorative characters folded
-    (spacing, quotes, brackets, commas, colons, semicolons, underscores, bullets, trailing dots, reply markers); every
-    other symbol stays (signs, arrows, the real minus, comparison and math symbols).
+    """The key of an email line for the once-per-text rule: the line in lower case with only whitespace runs, quote
+    marks, a bullet at the line start, trailing dots and reply markers folded; every other character stays (commas,
+    brackets, asterisks, signs, arrows, the real minus, comparison and math symbols).
     Nothing else is removed: a different date, score or count in the same words is a new text, asked again (a digest
     line carrying today's date or a clock time asks every day: the safe direction, never a hidden change)."""
     t = (ln or "").lower()
     if not re.match(r"\s*>\s+\d", t) or re.match(r"\s*>+\s*>", t):   # '> 10 WBC' alone is content, not a reply marker
         t = re.sub(r"^\s*>+(?:\s+>+)*\s+", "", t)                     # reply markers: leading '>' runs followed by a space
-    t = re.sub(r"\.+(?=\s|$)", " ", t)                                   # trailing dots
-    t = re.sub(r"[\s\"'\u2018\u2019\u201c\u201d`()\[\]{},:;_*\u2022]+", " ", t)   # spacing, quotes, brackets, commas, colons, bullets
+    t = re.sub(r"^\s*[*\u2022\-]\s+", "", t)                              # a bullet at the line start
+    t = re.sub(r"\.+\s*$", "", t)                                        # trailing dots
+    t = re.sub(r"[\"'\u2018\u2019\u201c\u201d`]", "", t)                  # quote marks
     return hashlib.sha1(" ".join(t.split()).encode("utf-8")).hexdigest()[:10]
 
 
@@ -856,6 +857,13 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
     return out
 
 
+def mask_doses(t):
+    """Text for a run item: every dose the run's dose pattern catches (common.DOSE_RE, which covers every pattern of
+    checks_R.DOSE, with no lab-name exception) replaced with '[dose removed]'; en and em dashes with a comma."""
+    t = re.sub(r"\s*[\u2013\u2014\u2015]\s*", ", ", t or "")
+    return DOSE_RE.sub("[dose removed]", t)
+
+
 def _quote(ln, cut=100):
     """An email line for a question: short (`cut` characters; None: whole), no dose, no dash."""
     t = re.sub(r"\b\d+(?:\.\d+)?\s*(?:mg|g|gm|mcg|ug|iu|units?|ml|mmol)\b(?:\s*(?:q\d+h|bid|tid|qid|od|bd|iv|po|im|sc))*", " ", ln or "", flags=re.I)
@@ -886,6 +894,7 @@ def row_doa_iso(row, today):
 
 
 EMAIL_LINE_MAX = 2000   # a quoted email line is cut past this many characters (a safety limit, marked "[cut]")
+EMAIL_QUESTION_MAX = 4000   # characters of email lines quoted in one question (the first line always)
 
 
 def _days_before(day, n):
@@ -1414,9 +1423,16 @@ def main():
             new = {}
             for e in sorted(cand_x, key=lambda e: (e.get("date") or ""), reverse=True):
                 new.setdefault(e["h"], e)
-            quoted = ['%s: "%s"' % (e["src"], e["text"] if len(e["text"]) <= EMAIL_LINE_MAX else e["text"][:EMAIL_LINE_MAX] + " [cut]")
-                      for e in new.values()]
-            shown = list(new)
+            # up to EMAIL_QUESTION_MAX characters in all, newest first, the first line always (so every run marks at
+            # least one more line asked); the lines not shown stay unseen and are asked on the next run
+            quoted, size = [], 0
+            for h, e in new.items():
+                q1 = '%s: "%s"' % (e["src"], e["text"] if len(e["text"]) <= EMAIL_LINE_MAX else e["text"][:EMAIL_LINE_MAX] + " [cut]")
+                if quoted and size + len(q1) > EMAIL_QUESTION_MAX:
+                    break
+                quoted.append(q1); shown.append(h); size += len(q1) + 2   # with the "; " between lines
+            if len(shown) < len(new):
+                quoted.append("[%d more line(s) not shown, asked next run]" % (len(new) - len(shown)))
             x = dict(x, detail="; ".join(quoted))
         member_q.append({"kind": "readd", "evidence": open_k[0], "ev_date": newest[open_k[0]], "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "",
                          "room": x.get("room") or (rec.get("synth") or {}).get("_room") or "?", "removed_on": rem,
@@ -1473,6 +1489,12 @@ def main():
                     r["asked_email_seen"] = keep
                 else:
                     r.pop("asked_email_seen")
+    for q in member_q:   # no dose and no long dash ever reaches a question (recon.txt is checked by checks_R text)
+        for f in ("detail", "text"):
+            if isinstance(q.get(f), str):
+                q[f] = mask_doses(q[f])
+        if q.get("also"):
+            q["also"] = [mask_doses(x) for x in q["also"]]
     mqp = os.path.join(a.out, "membership_q.json")
     if member_q:
         jdump(member_q, mqp)

@@ -458,10 +458,13 @@ DIFF += [("CRP \u2191 readmitted", "CRP \u2193 readmitted"), ("BE \u22125", "BE 
          ("BE \u00b15", "BE 5"), ("~5 days", "5 days"), ("BCx \u2713", "BCx \u2717"), ("> 10 WBC", "10 WBC")]
 DIFF += [("BC +ve", "BC -ve"), ("CRP <5", "CRP >5"), ("MRSA +", "MRSA -"), ("covid +", "covid"), ("38.5", "385"),
          ("2/12", "212"), ("no fever", "fever")]
-SAME = [("Mike Member readmitted, please add back", "mike member  READMITTED please add back."),
-        ("Mike Member: back in ER", "Mike Member (back in ER)"), ("  Mike Member back  ", "Mike Member back..."),
+DIFF += [("no, fever", "no fever"), ("readmitted (not)", "readmitted not"), ("*not* readmitted", "not readmitted"),
+         ("Mike Member: back in ER", "Mike Member (back in ER)")]
+SAME = [("Mike Member readmitted, please add back", "mike member  READMITTED, please add back."),
+        ("  Mike Member back  ", "Mike Member back..."), ('Mike Member "back"', "Mike Member back"),
         ("> Mike Member back in ER", "Mike Member back in ER"), (">> Mike Member back in ER", "Mike Member back in ER"),
-        ("> > Mike Member back in ER", "Mike Member back in ER"), ("* Mike Member back", "\u2022 Mike Member back")]
+        ("> > Mike Member back in ER", "Mike Member back in ER"), ("* Mike Member back", "\u2022 Mike Member back"),
+        ("- Mike Member back", "Mike Member back")]
 ok("f_line_key_case_space_punct_only", all(match.line_hash(a) != match.line_hash(b) for a, b in DIFF) and all(match.line_hash(a) == match.line_hash(b) for a, b in SAME),
    ([p for p in DIFF if match.line_hash(p[0]) == match.line_hash(p[1])], [p for p in SAME if match.line_hash(p[0]) != match.line_hash(p[1])]))
 mid = "Mike Member " + "word " * 25 + "readmitted, please add back\n"
@@ -491,6 +494,30 @@ for n in range(41):
     o = run_match("f_static_%d" % n, prev, n, email="Mike Member back in the ER, please add back\n")
     st40.append(len(o["q"])); prev = "f_static_%d" % n
 ok("f_static_40_days_once_per_window", [n for n, c in enumerate(st40) if c] == [0, 30], st40)
+# at most 4000 characters of lines in one question (the first line always); the rest are asked on the next runs
+many = "".join("Mike Member note %d\n" % i for i in range(500))
+m0 = run_match("f_many_0", RM2(), 0, email=many)
+ok("f_many_lines_capped", len(m0["q"]) == 1 and len(m0["q"][0]["detail"]) < 4200 and "more line(s) not shown, asked next run" in m0["q"][0]["detail"], len(m0["q"][0]["detail"]))
+prev, n_runs = "f_many_0", 1
+while n_runs < 60:
+    o = run_match("f_many_%d" % n_runs, prev, n_runs, email=many)
+    prev = "f_many_%d" % n_runs; n_runs += 1
+    if not o["q"]:
+        break
+seen500 = len(J(os.path.join(W, prev, "o", "state_matched.json"))["patients"]["P0004"].get("asked_email_seen") or {})
+ok("f_many_lines_all_asked_then_quiet", n_runs < 60 and seen500 == 500, (n_runs, seen500))
+# no dose and no long dash reaches recon.txt: a question quoting every dose form and a note naming a dose pass recon.py
+# and checks_R text, the post stage's own check
+DOSES = "Mike Member %s readmitted, vanco 1000 q12h started\nMike Member then 500 daily \u2014 pen 2 MU q4h (1000 given), loading dose of 25\n" % ("word " * 25)
+dq = run_match("f_doses", RM2(), 0, email=DOSES, today_svc=svc(0, removed=[{"name": "Vanco 1000 q12h Mike"}]))
+items = os.path.join(W, "f_doses_items.txt")
+open(items, "w").write("\n".join(runmod.membership_item(q) for q in dq["q"]) + "\n")
+rr_ = subprocess.run([PY, os.path.join(I, "recon.py"), "--date", iso(0), "--out", os.path.join(W, "f_doses_recon.txt"), "--items", items], capture_output=True, text=True)
+cr_ = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", os.path.join(W, "f_doses_recon.txt")], capture_output=True, text=True)
+rt_ = open(os.path.join(W, "f_doses_recon.txt")).read() if os.path.exists(os.path.join(W, "f_doses_recon.txt")) else ""
+ok("f_doses_masked_recon_and_checks_R_pass", rr_.returncode == 0 and cr_.returncode == 0 and "CHECKS R OK" in cr_.stdout
+   and "[dose removed]" in rt_ and "readmitted" in rt_ and [q["kind"] for q in dq["q"]] == ["readd", "note"], (rr_.stdout[-300:], cr_.stdout[-600:], dq["q"]))
+
 # a memo from before the per-line keys: the lines of that date or earlier count as asked
 LEG = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0)))
 l1 = run_match("f_legacy_same", LEG(), 1, email="=== %sT07:00:00Z\nMike Member readmitted\n" % iso(0))
