@@ -440,6 +440,29 @@ n0 = run_match("f_undated_rm_0", P0(), 0, today_svc=UD)
 n1 = run_match("f_undated_rm_1", "f_undated_rm_0", 1, today_svc=UD)
 ok("f_undated_removal_note_once", [q["kind"] for q in n0["q"]] == ["note"] and not n1["q"] and "P0004" in n1["census"]
    and key(rerun("f_undated_rm_0", 0)) == key(n0) and [q["kind"] for q in out("f_undated_rm_0_rerun")["q"]] == ["note"], (n0["q"], n1["q"]))
+# the question quotes every new line (up to a length); only the lines quoted are remembered, the rest are asked next run
+two = "Mike Member blood culture expired? redraw\nMike Member readmitted, please add back\n"
+ok("f_two_new_lines_both_quoted", email_days("f_two", [two, "Mike Member readmitted, please add back\n"]) == [1, 0]
+   and "please add back" in out("f_two_0")["q"][0]["detail"] and "redraw" in out("f_two_0")["q"][0]["detail"], out("f_two_0")["q"])
+longl = "".join("Mike Member note %d: %s\n" % (i, "word " * 22) for i in range(5))
+ok("f_long_lines_rest_asked_next_run", email_days("f_long", [longl] * 4) == [1, 1, 1, 0]   # two lines per question, five lines
+   and all(len(out("f_long_%d" % n)["q"][0]["detail"]) <= match.EMAIL_QUOTE_MAX + 200 for n in range(3)), email_days("f_long2", [longl] * 4))
+# numbers are kept in the key (only real dates are dropped); a date-only change is the same text
+ok("f_numbers_change_asks", email_days("f_num", ["Mike Member temp 38.5 in ER\n", "Mike Member temp 39.2 in ER\n"]) == [1, 1])
+ok("f_date_only_change_same_text", email_days("f_dt", ["Mike Member readmitted %s\n" % dm(0), "Mike Member readmitted %s\n" % dm(1)]) == [1, 0])
+ok("f_line_hash_dates_only", match.line_hash("readmitted 10/09") == match.line_hash("readmitted 12 Sep 2026") == match.line_hash("readmitted 2026-09-12")
+   and match.line_hash("temp 38.5") != match.line_hash("temp 39.2") and match.line_hash("at 10:30") != match.line_hash("at 11:30"))
+# the 30-day window is applied when read: the same text asks again after 30 days, not before
+w0 = run_match("f_win_0", RM2(), 0, email="Mike Member readmitted\n")
+w20 = run_match("f_win_20", "f_win_0", 20, email="Mike Member readmitted\n")
+w40 = run_match("f_win_40", "f_win_0", 40, email="Mike Member readmitted\n")
+ok("f_window_30_days_on_read", [len(o["q"]) for o in (w0, w20, w40)] == [1, 0, 1], [o["q"] for o in (w0, w20, w40)])
+# a memo from before the per-line keys: the lines of that date or earlier count as asked
+LEG = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0)))
+l1 = run_match("f_legacy_same", LEG(), 1, email="=== %sT07:00:00Z\nMike Member readmitted\n" % iso(0))
+l2 = run_match("f_legacy_new", LEG(), 1, email="=== %sT07:00:00Z\nMike Member back in the ER\n" % iso(1))
+ok("f_legacy_memo_no_reask", not l1["q"] and [q["evidence"] for q in l2["q"]] == ["email"], (l1["q"], l2["q"]))
+
 # notes keyed by every identifier: two undated MRN-only entries are two notes; a new one the next day is shown; every new
 # note is shown (no cap)
 NM = lambda mrns: svc(0, removed=[{"mrn": m} for m in mrns])

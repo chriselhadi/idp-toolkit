@@ -560,9 +560,15 @@ def names_line(line, name, mrn=None):
     return has(toks[-1]) and any(has(t) for t in toks[:-1])
 
 
+_MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
+LINE_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b|"
+                       r"\b\d{1,2}\s+" + _MON + r"(?:\s+\d{4})?(?![a-z])|\b" + _MON + r"\s+\d{1,2}\b(?:,?\s+\d{4})?", re.I)
+EMAIL_SEEN_DAYS = 30   # a line asked for a removal is not asked again for this many days
+
+
 def line_hash(ln):
     """The key of an email line for the once-per-text rule: its words, lower case, without dates, spacing or punctuation."""
-    t = re.sub(r"\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|\d{1,2}:\d{2}", " ", (ln or "").lower())
+    t = LINE_DATE.sub(" ", (ln or "").lower())   # real dates only: decimals, times and other numbers are kept
     return hashlib.sha1(" ".join(re.findall(r"[^\W_]+", t)).encode("utf-8")).hexdigest()[:10]
 
 
@@ -872,6 +878,25 @@ def row_doa_iso(row, today):
     if not m.group(3) and x > t0 + dt.timedelta(days=2):
         x = x.replace(year=x.year - 1)
     return x.isoformat() if x <= t0 + dt.timedelta(days=2) else ""
+
+
+EMAIL_QUOTE_MAX = 300   # characters of email lines quoted in one question
+
+
+def _days_before(day, n):
+    return (dt.date.fromisoformat(day) - dt.timedelta(days=n)).isoformat()
+
+
+def email_seen(sn, rem, today):
+    """The email lines already asked for this removal and still inside the window: {key: day asked}. A memo written
+    before the per-line keys (asked_email and its evidence date, no asked_email_seen) counts every line of that date or
+    earlier as asked (`_legacy`)."""
+    if sn.get("asked_email") != rem:
+        return {}
+    seen = sn.get("asked_email_seen")
+    if not isinstance(seen, dict):
+        return {"_legacy": sn.get("asked_email_ev") or ""} if sn.get("asked_email_ev") else {}
+    return {h: d for h, d in seen.items() if isinstance(d, str) and d >= _days_before(today, EMAIL_SEEN_DAYS)}
 
 
 def _newer(key, memo):
@@ -1363,21 +1388,33 @@ def main():
         evs = sorted(evidence[pid], key=_ev_key)
         kinds = sorted({x["kind"] for x in evs}, key=EVIDENCE_ORDER.index)
         newest = {k: max(e.get("date") or "" for e in evs if e["kind"] == k) for k in kinds}
-        seen_h = sn.get("asked_email_seen") if sn.get("asked_email") == rem and isinstance(sn.get("asked_email_seen"), dict) else {}
+        seen_h = email_seen(sn, rem, today)
+        unseen = lambda e: e["h"] not in seen_h and not (seen_h.get("_legacy") and (e.get("date") or "") <= seen_h["_legacy"])
         def is_open(k):   # email: a line whose text was not asked yet for this removal; the others: a newer date
             if k == "email":
-                return any(e["h"] not in seen_h for e in evs if e["kind"] == "email")
+                return any(unseen(e) for e in evs if e["kind"] == "email")
             return sn.get("asked_" + k) != rem or _newer(newest[k], sn.get("asked_" + k + "_ev") or "")
         open_k = [k for k in kinds if is_open(k)]
         if not open_k:
             continue
-        cand_x = [e for e in evs if e["kind"] == open_k[0] and (open_k[0] != "email" or e["h"] not in seen_h)]
+        cand_x = [e for e in evs if e["kind"] == open_k[0] and (open_k[0] != "email" or unseen(e))]
         x = max(cand_x, key=lambda e: e.get("date") or "")   # the newest; ties by _ev_key
+        shown = []
+        if open_k[0] == "email":
+            # every new line, newest first, up to a length; a line left out stays unseen and is asked on the next run
+            new, quoted, size = {}, [], 0
+            for e in sorted(cand_x, key=lambda e: (e.get("date") or ""), reverse=True):
+                new.setdefault(e["h"], e)
+            for h, e in new.items():
+                if quoted and size + len(e["detail"]) > EMAIL_QUOTE_MAX:
+                    break
+                quoted.append(e["detail"]); shown.append(h); size += len(e["detail"])
+            x = dict(x, detail="; ".join(quoted))
         member_q.append({"kind": "readd", "evidence": open_k[0], "ev_date": newest[open_k[0]], "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "",
                          "room": x.get("room") or (rec.get("synth") or {}).get("_room") or "?", "removed_on": rem,
                          "how": rec.get("archived_reason") or "", "detail": x["detail"],
                          "also": [e["detail"] for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3],
-                         "lines": sorted({e["h"] for e in evs if e["kind"] == "email"}) if open_k[0] == "email" else []})
+                         "lines": sorted(shown)})
         flags.append("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), x["detail"]))
     # an app plan note that says discharged or signed off without the final-note start: one question, never a removal
     pdc = {}
@@ -1415,12 +1452,18 @@ def main():
         if q["kind"] == "readd":
             r = reg.p[q["pid"]]; k = "asked_" + q["evidence"]
             r[k] = q["removed_on"]; r[k + "_on"] = today; r[k + "_ev"] = q["ev_date"]
-            if q["evidence"] == "email":   # every line read today, kept for 30 days for this removal
-                old = (pre_run.get(q["pid"]) or {}).get("asked_email_seen") if (pre_run.get(q["pid"]) or {}).get("asked_email") == q["removed_on"] else None
-                lo = (dt.date.fromisoformat(today) - dt.timedelta(days=30)).isoformat()
-                r["asked_email_seen"] = dict({h: d for h, d in (old or {}).items() if isinstance(d, str) and d >= lo}, **{h: today for h in q["lines"]})
+            if q["evidence"] == "email":   # the lines quoted in the question, each with the day it was asked
+                r["asked_email_seen"] = dict(email_seen(pre_run.get(q["pid"]) or {}, q["removed_on"], today), **{h: today for h in q["lines"]})
         elif q["kind"] == "plan_note":
             reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
+    for pid, r in reg.p.items():   # the 30-day window, on every run: older lines are forgotten
+        if isinstance(r.get("asked_email_seen"), dict):
+            keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d >= _days_before(today, EMAIL_SEEN_DAYS)}
+            if keep != r["asked_email_seen"]:
+                if keep:
+                    r["asked_email_seen"] = keep
+                else:
+                    r.pop("asked_email_seen")
     mqp = os.path.join(a.out, "membership_q.json")
     if member_q:
         jdump(member_q, mqp)
