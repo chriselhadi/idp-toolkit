@@ -857,6 +857,22 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
     return out
 
 
+NOTE_MAX = 400   # characters of one [note] line taken from service list entries
+
+
+def one_line(t):
+    """Text on one line: every whitespace run (newlines, tabs) folded to a single space."""
+    return " ".join(str(t or "").split())
+
+
+def note_text(t):
+    """A [note] built from service list entry text: on one line, no route tag ('[gemini]') that entry text could carry,
+    masked, at most NOTE_MAX characters ('[cut]')."""
+    t = mask_doses(re.sub(r"\[[A-Za-z_][\w-]*\]", "", one_line(t)))
+    t = one_line(t)
+    return t if len(t) <= NOTE_MAX else t[:NOTE_MAX].rstrip() + " [cut]"
+
+
 def mask_doses(t):
     """Text for a run item: every dose the run's dose pattern catches (common.DOSE_RE, which covers every pattern of
     checks_R's pattern, doses.CHECKS_DOSE, plus a whole-number loading-dose pass; no lab-name exception) replaced with '[dose removed]'; en and em
@@ -1166,7 +1182,7 @@ def main():
             # removed in the app on an earlier day and on today's roster: kept off, one question (below)
             evidence.setdefault(pid, []).append({"kind": "roster", "room": room or "?", "date": removal_date(rec),
                                                  "detail": "on today's roster (room %s)" % (room or "?")})
-            flags.append("not re-entered: %s (%s) on today's roster, removed in the app %s: kept off" % (rec["name"], pid, ddmm(removal_date(rec))))
+            flags.append(one_line("not re-entered: %s (%s) on today's roster, removed in the app %s: kept off" % (rec["name"], pid, ddmm(removal_date(rec)))))
             continue
         known = (rec.get("first_seen") or today) < today
         cause, at = removal_cause(rec, pid, svc, emails, blk_mail, extra) if known else (None, None)
@@ -1447,7 +1463,7 @@ def main():
                          "how": rec.get("archived_reason") or "", "detail": mask_doses(x["detail"]),
                          "also": [mask_doses(e["detail"]) for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3],
                          "lines": sorted(shown)})
-        flags.append("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), member_q[-1]["detail"]))
+        flags.append(one_line("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), member_q[-1]["detail"])))
     # an app plan note that says discharged or signed off without the final-note start: one question, never a removal
     pdc = {}
     for n in extra.get("plan_dc") or []:
@@ -1460,7 +1476,7 @@ def main():
         member_q.append({"kind": "plan_note", "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "", "at": n["at"],
                          "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
                          "detail": mask_doses("app plan note of %s: \"%s\"" % (_dmon(_local_date(n["at"])), _quote(n["text"])))})
-        flags.append("asked: %s (%s) app plan note says discharged or signed off, not the final note: remove?" % (rec["name"], pid))
+        flags.append(one_line("asked: %s (%s) app plan note says discharged or signed off, not the final note: remove?" % (rec["name"], pid)))
     notes = set(extra.get("bad") or [])
     for pid in sorted(extra.get("amb_by") or {}):
         notes.add("a service list removal fits more than one record (%s): nobody removed" % pid)
@@ -1480,7 +1496,7 @@ def main():
         state["app_notes"] = seen
     else:
         state.pop("app_notes", None)
-    notes = sorted(mask_doses(keyed[k]) for k in keyed if seen[k] == today)
+    notes = sorted(note_text(keyed[k]) for k in keyed if seen[k] == today)
     if notes:
         member_q.append({"kind": "note", "text": "App removals read as absent: " + "; ".join(notes)})   # every new one shown
     for q in member_q:   # one place: a memo stands for a question that is in the final list
@@ -1499,10 +1515,7 @@ def main():
         if isinstance(r.get("asked_email_seen"), dict):
             keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)}
             if keep != r["asked_email_seen"]:
-                if keep:
-                    r["asked_email_seen"] = keep
-                else:
-                    r.pop("asked_email_seen")
+                r["asked_email_seen"] = keep   # kept even when empty: a pruned memo is never read as one of the old format
     for q in member_q:   # no dose and no long dash ever reaches a question (recon.txt is checked by checks_R text)
         for f in ("detail", "text"):
             if isinstance(q.get(f), str):

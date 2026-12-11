@@ -604,6 +604,29 @@ DN2 = svc(0, removed=[{"name": dz("Vanco %d q12h Mike", 1000)}, {"name": dz("Van
 dn2 = run_match("f_dose_note_two", P0(), 0, today_svc=DN2)
 ok("f_dose_note_two_entries_two_keys", len(dn2["state"].get("app_notes", {})) == 4, dn2["state"].get("app_notes"))
 
+# after 60 days the pruned line memo stays in the new format: an email dated before the old evidence date with a new line
+# still asks (the old-format reading applies only to a memo that never had line keys)
+g0 = run_match("f_prune_0", P0(), 0, today_svc=svc(0, removed=[{"pid": "P0004", "removed_at": at(0, 7)}]))
+EM1 = "=== %sT07:00:00Z\nMike Member back with fever\n" % iso(1)
+g1 = run_match("f_prune_1", "f_prune_0", 1, email=EM1)
+g62 = run_match("f_prune_62", "f_prune_1", 62)
+g65 = run_match("f_prune_65", "f_prune_62", 65, email=EM1 + "Mike Member new MRSA in blood culture\n")
+ok("f_pruned_memo_not_old_format", len(g1["q"]) == 1 and g62["state"]["patients"]["P0004"].get("asked_email_seen") == {}
+   and len(g65["q"]) == 1 and "new MRSA" in g65["q"][0]["detail"], (g1["q"], g62["state"]["patients"]["P0004"], g65["q"]))
+# entry text in a note: on one line, no route tag, at most 400 characters with [cut]
+NL = svc(0, removed=[{"name": "Zed\nZork"}, {"name": "[gemini] Odd Entry"}, {"name": "Long " + "x" * 3000}])
+nl = run_match("f_note_one_line", P0(), 0, today_svc=NL)
+nt = [q["text"] for q in nl["q"] if q["kind"] == "note"]
+items_nl = [runmod.membership_item(q) for q in nl["q"]]
+ok("f_note_one_line_no_tag_bounded", nt and "\n" not in nt[0] and "Zed Zork" in nt[0] and "[gemini]" not in nt[0] and "[cut]" in nt[0]
+   and all("\n" not in i for i in items_nl) and max(len(x) for x in nt[0].split("; ")) <= 450, nt[0][:300] if nt else nl["q"])
+# an old or corrupt app_notes (a list) loads without a crash
+cs = dict(J(os.path.join(W, "f_note_one_line", "o", "state_matched.json")), app_notes=["junk"])
+os.makedirs(os.path.join(W, "f_corrupt_src", "o"))
+J(os.path.join(W, "f_corrupt_src", "o", "state_matched.json"), cs)
+cr = run_match("f_corrupt_app_notes", "f_corrupt_src", 1, today_svc=NL)
+ok("f_corrupt_app_notes_loads", isinstance(cr["state"].get("app_notes"), dict), cr["state"].get("app_notes"))
+
 # a memo from before the per-line keys: the lines of that date or earlier count as asked
 LEG = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0)))
 l1 = run_match("f_legacy_same", LEG(), 1, email="=== %sT07:00:00Z\nMike Member readmitted\n" % iso(0))

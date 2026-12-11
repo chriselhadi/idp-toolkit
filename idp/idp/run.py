@@ -361,8 +361,12 @@ def _dm(iso):
 
 
 def membership_item(x):
-    """A run item from match.py's out/membership_q.json (Chris 10.12.2026): an app-removed patient named again today
-    (kept off, re-add?) or a [note] for removal entries read as absent."""
+    """A run item from match.py's out/membership_q.json (Chris 10.12.2026), on one line (every whitespace run folded)."""
+    return " ".join(_membership_item(x).split())
+
+
+def _membership_item(x):
+    """An app-removed patient named again today (kept off, re-add?) or a [note] for removal entries read as absent."""
     if x.get("kind") == "note":
         return "[note] " + str(x.get("text") or "")
     if x.get("kind") == "plan_note":
