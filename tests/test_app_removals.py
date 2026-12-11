@@ -444,9 +444,6 @@ ok("f_undated_removal_note_once", [q["kind"] for q in n0["q"]] == ["note"] and n
 two = "Mike Member blood culture expired? redraw\nMike Member readmitted, please add back\n"
 ok("f_two_new_lines_both_quoted", email_days("f_two", [two, "Mike Member readmitted, please add back\n"]) == [1, 0]
    and "please add back" in out("f_two_0")["q"][0]["detail"] and "redraw" in out("f_two_0")["q"][0]["detail"], out("f_two_0")["q"])
-longl = "".join("Mike Member note %d: %s\n" % (i, "word " * 22) for i in range(5))
-ok("f_long_lines_rest_asked_next_run", email_days("f_long", [longl] * 4) == [1, 1, 1, 0]   # two lines per question, five lines
-   and all(len(out("f_long_%d" % n)["q"][0]["detail"]) <= match.EMAIL_QUOTE_MAX + 200 for n in range(3)), email_days("f_long2", [longl] * 4))
 # numbers are kept in the key (only real dates are dropped); a date-only change is the same text
 ok("f_numbers_change_asks", email_days("f_num", ["Mike Member temp 38.5 in ER\n", "Mike Member temp 39.2 in ER\n"]) == [1, 1])
 ok("f_date_change_asks_again", email_days("f_dt", ["Mike Member readmitted %s\n" % dm(0), "Mike Member readmitted %s\n" % dm(1)]) == [1, 1])
@@ -457,20 +454,32 @@ DIFF = [("1/2 BCx grew GPC", "2/2 BCx grew GPC"), ("2/12 old infant back in ER",
         ("CRP dec 3 days", "CRP dec 4 days"), ("febrile 38", "febrile 40"), ("Mike Member febrile 39 overnight", "Mike Member septic 39 overnight"),
         ("augmentin 7 days", "augmentin 14 days"), ("2 may be readmitted", "3 may be readmitted"), ("temp 38.5", "temp 39.2"),
         ("readmitted 12/9", "readmitted 14/9"), ("seen 9 dec", "seen 10 dec")]
+DIFF += [("CRP \u2191 readmitted", "CRP \u2193 readmitted"), ("BE \u22125", "BE 5"), ("MIC \u22640.5", "MIC \u22650.5"),
+         ("BE \u00b15", "BE 5"), ("~5 days", "5 days"), ("BCx \u2713", "BCx \u2717"), ("> 10 WBC", "10 WBC")]
 DIFF += [("BC +ve", "BC -ve"), ("CRP <5", "CRP >5"), ("MRSA +", "MRSA -"), ("covid +", "covid"), ("38.5", "385"),
          ("2/12", "212"), ("no fever", "fever")]
 SAME = [("Mike Member readmitted, please add back", "mike member  READMITTED please add back."),
         ("Mike Member: back in ER", "Mike Member (back in ER)"), ("  Mike Member back  ", "Mike Member back..."),
-        ("> Mike Member back in ER", "Mike Member back in ER"), (">> Mike Member back in ER", "Mike Member back in ER")]
+        ("> Mike Member back in ER", "Mike Member back in ER"), (">> Mike Member back in ER", "Mike Member back in ER"),
+        ("> > Mike Member back in ER", "Mike Member back in ER"), ("* Mike Member back", "\u2022 Mike Member back")]
 ok("f_line_key_case_space_punct_only", all(match.line_hash(a) != match.line_hash(b) for a, b in DIFF) and all(match.line_hash(a) == match.line_hash(b) for a, b in SAME),
    ([p for p in DIFF if match.line_hash(p[0]) == match.line_hash(p[1])], [p for p in SAME if match.line_hash(p[0]) != match.line_hash(p[1])]))
-# a line is quoted whole up to the question's length; a longer one in chunks, one per run, remembered once fully shown
 mid = "Mike Member " + "word " * 25 + "readmitted, please add back\n"
 ok("f_line_past_100_chars_quoted_whole", email_days("f_mid", [mid, mid]) == [1, 0] and "please add back" in out("f_mid_0")["q"][0]["detail"], out("f_mid_0")["q"])
+# every new line is quoted in full (cut only past 2000 characters, marked [cut]); every quoted line is remembered
 huge = "Mike Member " + "word " * 140 + "readmitted, please add back\n"
-gh = email_days("f_huge", [huge] * 5)
-qd = " ".join(q["detail"] for n in range(5) for q in out("f_huge_%d" % n)["q"])
-ok("f_line_longer_than_cap_in_chunks", gh == [1, 1, 1, 0, 0] and "please add back" in qd and "(continued)" in qd, (gh, qd[-300:]))
+ok("f_long_line_quoted_whole_once", email_days("f_huge", [huge, huge]) == [1, 0] and "please add back" in out("f_huge_0")["q"][0]["detail"], out("f_huge_0")["q"])
+three = "Mike Member aaa %s\nMike Member bbb %s\nMike Member zz readmitted\n" % ("x " * 350, "y " * 350)
+t3 = run_match("f_three_lines", RM2(), 0, email=three)
+ok("f_three_lines_all_quoted", len(t3["q"]) == 1 and all(w in t3["q"][0]["detail"] for w in ("aaa", "bbb", "zz readmitted")), t3["q"])
+giant = "Mike Member " + "word " * 600 + "end\n"
+g0 = run_match("f_giant", RM2(), 0, email=giant)
+ok("f_line_cut_past_2000_marked", "[cut]" in g0["q"][0]["detail"] and len(g0["q"][0]["detail"]) < 2100, len(g0["q"][0]["detail"]))
+# a state from the version with saved places (asked_email_part) loads; the field is dropped and never used
+OLDP = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0),
+                                      asked_email_seen={match.line_hash(huge): iso(-1)}, asked_email_part={"abc": [300, "sig", iso(0)]}))
+op = run_match("f_old_part_state", OLDP(), 1, email=huge)
+ok("f_old_asked_email_part_ignored", not op["q"] and "asked_email_part" not in op["state"]["patients"]["P0004"], (op["q"], op["state"]["patients"]["P0004"]))
 # the 30-day window is applied when read: the same text asks again after 30 days, not before
 w0 = run_match("f_win_0", RM2(), 0, email="Mike Member readmitted\n")
 w20 = run_match("f_win_20", "f_win_0", 20, email="Mike Member readmitted\n")
@@ -482,33 +491,6 @@ for n in range(41):
     o = run_match("f_static_%d" % n, prev, n, email="Mike Member back in the ER, please add back\n")
     st40.append(len(o["q"])); prev = "f_static_%d" % n
 ok("f_static_40_days_once_per_window", [n for n, c in enumerate(st40) if c] == [0, 30], st40)
-# a half-shown long line: its saved place is tied to its exact text, never applied to another text with the same key
-huge2 = "MIKE MEMBER " + "WORD " * 140 + "READMITTED, PLEASE ADD BACK\n"
-c0 = run_match("f_part_tie_0", RM2(), 0, email=huge)
-c1 = run_match("f_part_tie_1", "f_part_tie_0", 1, email=huge2)
-ok("f_chunk_offset_tied_to_text", match.line_hash(huge) == match.line_hash(huge2) and c1["q"] and "(continued)" not in c1["q"][0]["detail"]
-   and c1["q"][0]["detail"].startswith('update email: "MIKE MEMBER WORD'), (c1["q"]))
-
-# a line longer than the cap progresses every run, first in the question, while new short lines keep being quoted
-prev, shown_long, short_ok = RM2(), False, True
-LONG = "Mike Member " + "word " * 140 + "readmitted, please add back"
-for n in range(6):
-    o = run_match("f_carry_%d" % n, prev, n, email="%s\nMike Member short note number %d\n" % (LONG, n))
-    d = " ".join(q["detail"] for q in o["q"])
-    shown_long = shown_long or "please add back" in d
-    short_ok = short_ok and "short note number %d" % n in d
-    prev = "f_carry_%d" % n
-sm_ = J(os.path.join(W, "f_carry_5", "o", "state_matched.json"))["patients"]["P0004"]
-ok("f_long_line_progresses_with_new_short_lines", shown_long and short_ok and match.line_hash(LONG) in sm_.get("asked_email_seen", {}), (shown_long, short_ok))
-# a saved place older than 30 days is dropped: the line starts again from its beginning; a continuation shows the
-# start of the line for context
-p0 = run_match("f_part_old_0", RM2(), 0, email=huge)
-p1 = run_match("f_part_old_1", "f_part_old_0", 1, email=huge)
-p40 = run_match("f_part_old_40", "f_part_old_0", 40, email=huge)
-ok("f_continuation_has_context", '(continued): "Mike Member word' in p1["q"][0]["detail"], p1["q"])
-ok("f_saved_place_pruned_after_30_days", "(continued)" not in p40["q"][0]["detail"]
-   and not any(isinstance(v, list) and len(v) >= 3 and v[2] == iso(0) for v in (p40["state"]["patients"]["P0004"].get("asked_email_part") or {}).values()), p40["q"])
-
 # a memo from before the per-line keys: the lines of that date or earlier count as asked
 LEG = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0)))
 l1 = run_match("f_legacy_same", LEG(), 1, email="=== %sT07:00:00Z\nMike Member readmitted\n" % iso(0))
