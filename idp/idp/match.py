@@ -994,6 +994,7 @@ def removal_date(rec):
 # round 16: the questions that say 'kept off the list' (dropped once a later step re-enters the record), and those the
 # different-MRN question replaces
 # round 17: a name check stays (the swapped-name row may be another patient), with or without a re-entry
+MEMOS = ("asked_reentry", "asked_roster", "asked_transfer", "asked_byname", "asked_mrn")   # once-per-removal memos
 KEPT_OFF_KINDS = ("roster", "email", "as_nodate", "reentry", "reentry_name", "doa_transfer", "reentry_mrn")
 SUPERSEDED_BY_REENTRY = ("roster", "email", "as_nodate")
 NAME_CHECK_FLAG = "does not carry the record's name words"
@@ -1367,9 +1368,26 @@ def main():
             _r0["archived_reason"] = None
         if not isinstance(_r0.get("synth"), dict):
             _r0["synth"] = {}
-        for _k in ("asked_reentry", "asked_on", "asked_roster", "asked_transfer", "asked_byname", "asked_mrn"):
+        for _k in ("asked_on",) + MEMOS + tuple(m + "_on" for m in MEMOS):
             if _k in _r0 and not isinstance(_r0[_k], str):
                 _r0.pop(_k)
+        # round 18: one asked-on date per memo; an older state's shared asked_on applies to every memo that is set
+        if "asked_on" in _r0:
+            _on = _r0.pop("asked_on")
+            for _m in MEMOS:
+                if _r0.get(_m) and not _r0.get(_m + "_on"):
+                    _r0[_m + "_on"] = _on
+        # round 18: a same-day re-run from the run's own state starts from the memos as they stood before that run
+        _mp = _r0.pop("memo_prev", None)
+        if isinstance(_mp, dict) and _mp.get("_date") == today:
+            for _m in MEMOS:
+                for _k in (_m, _m + "_on"):
+                    if isinstance(_mp.get(_k), str):
+                        _r0[_k] = _mp[_k]
+                    else:
+                        _r0.pop(_k, None)
+        if _r0.get("name_q_on") != today:   # round 18: a roster name check of a record added today (same-day re-run)
+            _r0.pop("name_q", None); _r0.pop("name_q_on", None)
         if not isinstance(_r0.get("name"), str):
             _r0["name"] = ""
             reg_bad = "state record %s has no name: read as ''" % _pid0
@@ -1390,6 +1408,20 @@ def main():
         for _k in ("reentered_on", "reentered_by", "reentered_prev"):
             _r0.pop(_k, None)
     pre_run = {k: {x: v.get(x) for x in _RE_KEYS} for k, v in (state.get("patients") or {}).items() if isinstance(v, dict)}
+    # round 18: the memos as they stood at the start of the run; every gate reads this snapshot, never a memo this run set
+    memo_snap = {k: {x: v.get(x) for m in MEMOS for x in (m, m + "_on")} for k, v in (state.get("patients") or {}).items() if isinstance(v, dict)}
+
+    def memo_open(pid, memo, rem):
+        """Once per removal: open unless this memo held this removal date at the start of the run (an older state's memo
+        dated today, from a same-day run of earlier code, is open: asked again)."""
+        sn = memo_snap.get(pid) or {}
+        return sn.get(memo) != rem or sn.get(memo + "_on") == today
+
+    def memo_set(pid, memo, rem):
+        r = reg.p[pid]
+        if "memo_prev" not in r:   # restored first by a same-day re-run (see the load)
+            r["memo_prev"] = dict(memo_snap.get(pid) or {}, _date=today)
+        r[memo] = rem; r[memo + "_on"] = today
     reg = Registry(state)
     flags = list(reg.flags) + list(state.pop("_bad_records", []))
     if cold:
@@ -1453,7 +1485,12 @@ def main():
             if not pid:
                 pid = reg.add(r["name"], None, today)
             pids[i] = pid; claimed.add(pid)
+        for nq in name_qs:   # round 18: kept on the new record, so a same-day re-run asks it again
+            reg.p[nq["pid"]]["name_q"] = {k: v for k, v in nq.items() if k != "pid"}; reg.p[nq["pid"]]["name_q_on"] = today
         for i, r in enumerate(roster):
+            q0 = reg.p[pids[i]].get("name_q")
+            if reg.p[pids[i]].get("name_q_on") == today and q0 and not any(n["pid"] == pids[i] for n in name_qs):
+                name_qs.append(dict(q0, pid=pids[i]))
             cand.append((pids[i], r["name"], None, r["room"], r["group"], "roster", r["fellow"], r["tags"]))
         state["roster_last"] = {"date": today, "lines": [r["raw"] for r in roster]}
     on_roster = {c[0] for c in cand}
@@ -1507,11 +1544,11 @@ def main():
             else:
                 # round 5: removed by us and back on the roster (the app's list) with no event: kept off, one question per
                 # removal; an event later in this run (an AS order, a handoff row) can still bring them back
-                if (rec.get("asked_roster") != rem0 or rec.get("asked_on") == today) and ask_q(
+                if memo_open(pid, "asked_roster", rem0) and ask_q(
                         {"kind": "roster", "pid": pid, "name": rec["name"], "removed_on": rem0,
                          "room": room or (rec.get("synth") or {}).get("_room") or "?",
                          "old_room": (rec.get("synth") or {}).get("_room") or "?", "mrn": rec.get("mrn") or "?"}):
-                    rec["asked_roster"] = rem0; rec["asked_on"] = today
+                    memo_set(pid, "asked_roster", rem0)
                 flags.append("not re-entered: %s (%s) on the roster but removed %s with no event since: kept off" % (rec["name"], pid, ddmm(rem0)))
                 roster_kept[pid] = (pid, name, mrn, room, grp, prov, fellow, list(tags))   # round 17: room and fellow if re-entered later
                 continue
@@ -1757,8 +1794,8 @@ def main():
             item.update(event=ev, mrn=r9.get("mrn"), row_mrn=row.get("mrn"))
         if kind == "doa_transfer":
             item["doa"] = e["doa"].isoformat()
-        # once per removal; a same-day re-run asks again (the memo and asked_on are in the state)
-        gate = r9.get(memo) != rem or r9.get("asked_on") == today
+        # once per removal, by the memo as it stood at the start of the run (round 18)
+        gate = memo_open(pid, memo, rem)
         if gate and kind == "reentry_mrn":
             # rounds 16, 17: the different-MRN question replaces an earlier roster, email or AS-date question, only when
             # it is asked (its memo lets it): otherwise the earlier question and its flag stay
@@ -1767,7 +1804,7 @@ def main():
                 member_q[:] = [q for q in member_q if q not in sup]
                 flags[:] = [f for f in flags if not _flag_of(f, pid, "kept")]
         if gate and ask_q(item):
-            r9[memo] = rem; r9["asked_on"] = today
+            memo_set(pid, memo, rem)
             flags.append({
                 "reentry_mrn": "not re-entered: %s %s %s row%s carries a different MRN %s (the record has MRN %s): asked"
                                % (pid, row.get("doc"), tag, (" " + ev + " after the removal") if ev else "", row.get("mrn"), r9.get("mrn")),
