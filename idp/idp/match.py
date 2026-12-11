@@ -24,7 +24,7 @@ keeps as_missing_days for the next delta.
 import sys, os, re, json, argparse, hashlib, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump, DOSE_RE)
-from doses import CHECKS_DOSE  # noqa: E402  checks_R's dose pattern, one definition
+from doses import CHECKS_DOSE, LOADING  # noqa: E402  checks_R's dose pattern (a verbatim copy) and the loading-dose pass
 import phonetic  # noqa: E402  phonetic name keys (Chris 08.12.2026): flag only, never a link
 
 
@@ -571,8 +571,7 @@ def line_hash(ln):
     Nothing else is removed: a different date, score or count in the same words is a new text, asked again (a digest
     line carrying today's date or a clock time asks every day: the safe direction, never a hidden change)."""
     t = (ln or "").lower()
-    if not re.match(r"\s*>\s+\d", t) or re.match(r"\s*>+\s*>", t):   # '> 10 WBC' alone is content, not a reply marker
-        t = re.sub(r"^\s*>+(?:\s+>+)*\s+", "", t)                     # reply markers: leading '>' runs followed by a space
+    t = re.sub(r"^\s*>+(?:\s+>+)*\s+(?=[^\d+\-<>=\u2212.])", "", t)   # reply markers, unless a number or sign follows ('> 10 WBC')
     t = re.sub(r"^\s*[*\u2022\-]\s+", "", t)                              # a bullet at the line start
     t = re.sub(r"\.+\s*$", "", t)                                        # trailing dots
     t = re.sub(r"[\"'\u2018\u2019\u201c\u201d`]", "", t)                  # quote marks
@@ -860,19 +859,19 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
 
 def mask_doses(t):
     """Text for a run item: every dose the run's dose pattern catches (common.DOSE_RE, which covers every pattern of
-    checks_R's pattern, doses.CHECKS_DOSE, with no lab-name exception) replaced with '[dose removed]'; en and em
+    checks_R's pattern, doses.CHECKS_DOSE, plus a whole-number loading-dose pass; no lab-name exception) replaced with '[dose removed]'; en and em
     dashes with a comma."""
     t = re.sub(r"\s*[\u2013\u2014\u2015]\s*", ", ", t or "")
-    for _ in range(3):   # idempotent: the marker holds no digit; at most 3 passes until neither pattern finds a dose
-        if not (DOSE_RE.search(t) or CHECKS_DOSE.search(t)):
+    for _ in range(3):   # idempotent: the marker holds no digit; at most 3 passes until no pattern finds a dose
+        if not (DOSE_RE.search(t) or CHECKS_DOSE.search(t) or LOADING.search(t)):
             break
-        t = DOSE_RE.sub("[dose removed]", CHECKS_DOSE.sub("[dose removed]", t))   # checks_R's first: its longer hits
+        t = DOSE_RE.sub("[dose removed]", CHECKS_DOSE.sub("[dose removed]", LOADING.sub("[dose removed]", t)))
     return t
 
 
 def _quote(ln, cut=100):
     """An email line for a question: short (`cut` characters; None: whole), no dose, no dash."""
-    t = re.sub(r"\b\d+(?:\.\d+)?\s*(?:mg|g|gm|mcg|ug|iu|units?|ml|mmol)\b(?:\s*(?:q\d+h|bid|tid|qid|od|bd|iv|po|im|sc))*", " ", ln or "", flags=re.I)
+    t = re.sub(r"\b\d+(?:\.\d+)?\s*(?:mg|g|gm|mcg|ug|iu|units?|ml|mmol)\b(?:\s*(?:q\d+h|bid|tid|qid|od|bd|iv|po|im|sc))*", " [dose removed] ", ln or "", flags=re.I)
     t = re.sub(r"\s+", " ", re.sub(r"[\u2013\u2014\u2015]+", " ", t)).strip()   # en and em dashes; a hyphen or minus stays
     return t if cut is None else t[:cut] + ("..." if len(t) > cut else "")
 

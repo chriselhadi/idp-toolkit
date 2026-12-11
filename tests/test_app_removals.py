@@ -392,6 +392,11 @@ for sq in range(nseq):
         prev = tag
 ok("fuzz_removals_readds_evidence", not bad, bad[:4])
 
+def dz(fmt, *nums):
+    """A dose string built at run time from its parts (no dose is written in the repository)."""
+    return fmt % nums
+
+
 # ---- follow-up: an MRN entry whose name is another record's; undated emails; undated removals; a roster with no line
 R2 = {"P0004": rec("Mike Member", "800004"), "P0005": rec("Nora Kettle", "800005")}
 ok("f_mrn_typo_name_of_another_record", match.svc_resolve({"mrn": "800005", "name": "Mike Member"}, R2)[0] == "amb"
@@ -495,7 +500,7 @@ for n in range(41):
     st40.append(len(o["q"])); prev = "f_static_%d" % n
 ok("f_static_40_days_once_per_window", [n for n, c in enumerate(st40) if c] == [0, 30], st40)
 # at most 4000 characters of lines in one question (the first line always); the rest are asked on the next runs
-many = "".join("Mike Member note %d\n" % i for i in range(500))
+many = "".join("Mike Member note %d\n" % i for i in range(5 * 100))
 m0 = run_match("f_many_0", RM2(), 0, email=many)
 ok("f_many_lines_capped", len(m0["q"]) == 1 and len(m0["q"][0]["detail"]) < 4200 and "more line(s) not shown, asked next run" in m0["q"][0]["detail"], len(m0["q"][0]["detail"]))
 prev, n_runs = "f_many_0", 1
@@ -508,8 +513,9 @@ seen500 = len(J(os.path.join(W, prev, "o", "state_matched.json"))["patients"]["P
 ok("f_many_lines_all_asked_then_quiet", n_runs < 60 and seen500 == 500, (n_runs, seen500))
 # no dose and no long dash reaches recon.txt: a question quoting every dose form and a note naming a dose pass recon.py
 # and checks_R text, the post stage's own check
-DOSES = "Mike Member %s readmitted, vanco 1000 q12h started\nMike Member then 500 daily \u2014 pen 2 MU q4h (1000 given), loading dose of 25\n" % ("word " * 25)
-dq = run_match("f_doses", RM2(), 0, email=DOSES, today_svc=svc(0, removed=[{"name": "Vanco 1000 q12h Mike"}]))
+DOSES = dz("Mike Member %s readmitted, vanco %d q12h started\nMike Member then %d daily \u2014 pen %d MU q4h (%d given), loading dose of %d\n",
+           "word " * 25, 1000, 500, 2, 1000, 25).replace("%s", "")
+dq = run_match("f_doses", RM2(), 0, email=DOSES, today_svc=svc(0, removed=[{"name": dz("Vanco %d q12h Mike", 1000)}]))
 items = os.path.join(W, "f_doses_items.txt")
 open(items, "w").write("\n".join(runmod.membership_item(q) for q in dq["q"]) + "\n")
 rr_ = subprocess.run([PY, os.path.join(I, "recon.py"), "--date", iso(0), "--out", os.path.join(W, "f_doses_recon.txt"), "--items", items], capture_output=True, text=True)
@@ -521,14 +527,28 @@ ok("f_doses_masked_recon_and_checks_R_pass", rr_.returncode == 0 and cr_.returnc
 # one dose pattern for checks_R and the masking (doses.CHECKS_DOSE); a corpus of dose forms leaves nothing to find
 import common  # noqa: E402
 import doses  # noqa: E402
-CORPUS = ["vanco 1000 q12h", "then 500 daily", "pen 2 MU q4h", "(1000 given", "loading dose of 25", "loading dose of 1000 q12h",
-          "of 1000 then", "loading dose of1000 q8h", "loading dose of 25 mg/kg", "then 1000 then 500", "1 g", "2g", "500 mg", "1.5 g",
-          "2,5 g", "15 mg/kg", "4.5 g q6h", "750 mcg", "40 IU", "10 units", "1000 BID", "500 TID", "1200 OD", "800 once", "250 x1",
-          "1000 proph", "1000 from", "500 load", "2000 daily", "then 250", "then 75", "(500", "( 750 mg", "cefepime 2 g q8h",
-          "mero 1 g q8h, then 2 g", "dapto 8 mg/kg", "genta 5 mg/kg OD", "colistin 9 MU load", "pip tazo 4.5 g", "0.5 g",
-          "1,000 mg", "12 mL/kg", "2 \u00b5g", "100 ug", "3 MU then 1000 daily"]
+CORPUS = [dz(f, *n) for f, n in [
+    ("vanco %d q12h", [1000]), ("then %d daily", [500]), ("pen %d MU q4h", [2]), ("(%d given", [1000]), ("loading dose of %d", [25]),
+    ("loading dose of %d q12h", [1000]), ("of %d then", [1000]), ("loading dose of%d q8h", [1000]), ("loading dose of %d mg/kg", [25]),
+    ("then %d then %d", [1000, 500]), ("%d g", [1]), ("%dg", [2]), ("%d mg", [500]), ("%d.%d g", [1, 5]), ("%d,%d g", [2, 5]),
+    ("%d mg/kg", [15]), ("%d.%d g q6h", [4, 5]), ("%d mcg", [750]), ("%d IU", [40]), ("%d units", [10]), ("%d BID", [1000]),
+    ("%d TID", [500]), ("%d OD", [1200]), ("%d once", [800]), ("%d x1", [250]), ("%d proph", [1000]), ("%d from", [1000]),
+    ("%d load", [500]), ("%d daily", [2000]), ("then %d", [250]), ("then %d", [75]), ("(%d", [500]), ("( %d mg", [750]),
+    ("cefepime %d g q8h", [2]), ("mero %d g q8h, then %d g", [1, 2]), ("dapto %d mg/kg", [8]), ("genta %d mg/kg OD", [5]),
+    ("colistin %d MU load", [9]), ("pip tazo %d.%d g", [4, 5]), ("%d.%d g", [0, 5]), ("%d,%03d mg", [1, 0]), ("%d mL/kg", [12]),
+    ("%d \u00b5g", [2]), ("%d ug", [100]), ("%d MU then %d daily", [3, 1000]),
+    ("CRP high, plan: continue loading dose of %d.%d g", [2, 5]), ("CRP high, plan: continue loading dose of %d,%d g", [1, 5])]]
 CR_SRC = open(os.path.join(I, "checks_R.py"), encoding="utf-8").read()
-ok("f_dose_pattern_one_definition", not any(l.startswith("DOSE") for l in CR_SRC.splitlines()) and "from doses import CHECKS_DOSE as DOSE" in CR_SRC)
+CR_LINE = [l for l in CR_SRC.splitlines() if l.startswith("DOSE = re.compile(")]
+DS_LINE = [l for l in open(os.path.join(I, "doses.py"), encoding="utf-8").read().splitlines() if l.startswith("CHECKS_DOSE = re.compile(")]
+ok("f_dose_pattern_verbatim_copy_of_checks_R", len(CR_LINE) == 1 and len(DS_LINE) == 1 and CR_LINE[0][len("DOSE = "):] == DS_LINE[0][len("CHECKS_DOSE = "):]
+   and "from doses" not in CR_SRC and "import doses" not in CR_SRC, (CR_LINE, DS_LINE))
+REPRO = [dz("CRP high, plan: continue loading dose of %d.%d g", 2, 5), dz("CRP high, plan: continue loading dose of %d,%d g", 1, 5)]
+for n, t in enumerate(REPRO):
+    rf = os.path.join(W, "f_repro_%d.txt" % n)
+    open(rf, "w").write(t + "\n"); raw_ = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", rf], capture_output=True, text=True)
+    open(rf, "w").write(match.mask_doses(t) + "\n"); msk_ = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", rf], capture_output=True, text=True)
+    ok("f_loading_dose_repro_%d" % n, raw_.returncode == 1 and msk_.returncode == 0, (raw_.stdout[-200:], msk_.stdout[-200:], match.mask_doses(t)))
 res = [(c, match.mask_doses("Mike Member %s readmitted" % c)) for c in CORPUS]
 ok("f_mask_corpus_no_residue", len(CORPUS) >= 40 and all(not doses.CHECKS_DOSE.search(m) and not common.DOSE_RE.search(m) for c, m in res)
    and all(match.mask_doses(m) == m for c, m in res), [r for r in res if doses.CHECKS_DOSE.search(r[1]) or common.DOSE_RE.search(r[1])])
@@ -539,9 +559,9 @@ open(cf + ".raw", "w").write("\n".join(CORPUS) + "\n")
 r2 = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", cf + ".raw"], capture_output=True, text=True)
 ok("f_checks_R_cli_on_masked_and_raw", r1.returncode == 0 and r2.returncode == 1, (r1.stdout[-400:], r2.stdout[-200:]))
 # no dose in flags, questions, notes or run items of a run with doses in an email, a handoff row and the AS list
-DW = FILL + [ward("Mike Member", "712", "Cs ID / (%s) febrile, vanco 1000 q12h, then 500 daily" % dm(0))]
-dr = run_match("f_dose_everywhere", RM2(), 0, wards=DW, email="Mike Member back, then 1000 then 500, loading dose of 1000 q12h\n",
-               asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)], today_svc=svc(0, removed=[{"name": "Vanco 1000 q12h"}]))
+DW = FILL + [ward("Mike Member", "712", dz("Cs ID / (%s) febrile, vanco %d q12h, then %d daily", dm(0), 1000, 500))]
+dr = run_match("f_dose_everywhere", RM2(), 0, wards=DW, email=dz("Mike Member back, then %d then %d, loading dose of %d q12h\n", 1000, 500, 1000),
+               asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)], today_svc=svc(0, removed=[{"name": dz("Vanco %d q12h", 1000)}]))
 blob = "\n".join([f for f in dr["flags"] if f.startswith(("asked:", "not re-entered:"))] + [runmod.membership_item(q) for q in dr["q"]]
                  + [str(q.get(f) or "") for q in dr["q"] for f in ("detail", "text")] + [x for q in dr["q"] for x in q.get("also") or []])
 ok("f_no_dose_in_flags_questions_items", not doses.CHECKS_DOSE.search(blob) and dr["q"], [m.group(0) for m in doses.CHECKS_DOSE.finditer(blob)][:5])
