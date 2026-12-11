@@ -76,6 +76,7 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
         rec.pop("removed_at", None)   # 10.12.2026: back on the list: the next removal gets its own questions
         for _e in ("handoff", "as", "email", "roster"):
             rec.pop("asked_" + _e, None); rec.pop("asked_" + _e + "_on", None); rec.pop("asked_" + _e + "_ev", None)
+        rec.pop("asked_email_seen", None)
         keep = {k: e[k] for k in e}
         keep.update({"_room": c["room"], "_group": c["group"], "_fellow": c.get("fellow", ""), "_tags": c.get("tags", []), "_date": today})
         import idp9; keep.update(idp9.pooled_fields(e, rec.get("synth"), today))  # OVERLAY_9 AD2

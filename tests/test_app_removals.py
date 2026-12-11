@@ -410,15 +410,46 @@ u3 = run_match("f_undated_3", "f_undated_2", 3, email="Mike Member readmitted, p
 ok("f_undated_email_once_per_text", [len(o["q"]) for o in (u0, u1, u2, u3)] == [1, 0, 0, 1] and all(memo_inv(o, n) for n, o in enumerate((u0, u1, u2, u3))),
    [o["q"] for o in (u0, u1, u2, u3)])
 ok("f_undated_email_rerun_same", key(rerun("f_undated_1", 1)) == key(u1), key(u1))
-for n, line in enumerate(("Mike Member removed from ID list", "Mike Member discharged home", "Mike Member d/c home today")):
-    o = run_match("f_departure_%d" % n, RM2(), 0, email="=== %sT07:00:00Z\n%s\n" % (iso(0), line))
-    ok("f_departure_line_no_question_%d" % n, not o["q"] and "P0004" not in o["census"], o["q"])
+# every line naming them asks (a departure word may sit next to a readmission), each text once
+LINES = ["Mike Member discharged home yesterday, readmitted today, ID reconsulted",
+         "Alpha Keeper discharged home; Mike Member readmitted with febrile neutropenia",
+         "Mike Member dc home -> readmitted", "MRN 800004 discharged home 2 days ago, readmitted, reconsult",
+         "Mike Member: discharge postponed, new fever", "Mike Member blood culture expired? redraw",
+         "Mike Member was removed from the ID list by mistake, please add back", "Mike Member removed from ID list"]
+for n, line in enumerate(LINES):
+    o = run_match("f_line_%d" % n, RM2(), 0, email="=== %sT07:00:00Z\n%s\n" % (iso(0), line))
+    ok("f_line_asks_%d" % n, [q["evidence"] for q in o["q"]] == ["email"] and "P0004" not in o["census"], (line, o["q"]))
+def email_days(tag, texts):
+    prev, got = RM2(), []
+    for n, t in enumerate(texts):
+        o = run_match("%s_%d" % (tag, n), prev, n, email=t)
+        got.append(len(o["q"])); prev = "%s_%d" % (tag, n)
+        if not memo_inv(o, n):
+            got.append("memo")
+    return got
+TA, TB = "Mike Member back with fever, ID consulted again\n", "Mike Member readmitted to the ER\n"
+SW1 = "Mike Member back with fever\nMike Member ID consulted again\n"
+SW2 = "Mike Member ID consulted again\nMike Member back with fever\n"
+ok("f_swapped_lines_once", email_days("f_sw", [SW1, SW2, SW1, SW2]) == [1, 0, 0, 0], email_days("f_sw2", [SW1, SW2, SW1, SW2]))
+ok("f_alternating_texts_once_each", email_days("f_alt", [TA, TB, TA, TB]) == [1, 1, 0, 0], email_days("f_alt2", [TA, TB, TA, TB]))
+ok("f_dated_then_undated_same_text_once", email_days("f_du", ["=== %sT07:00:00Z\n%s" % (iso(0), TA), TA, TA]) == [1, 0, 0],
+   email_days("f_du2", ["=== %sT07:00:00Z\n%s" % (iso(0), TA), TA, TA]))
 # an undated removed[] entry: one note, the first day it is read (again on a same-day re-run), not every day
 UD = svc(0, removed=[{"pid": "P0004"}])
 n0 = run_match("f_undated_rm_0", P0(), 0, today_svc=UD)
 n1 = run_match("f_undated_rm_1", "f_undated_rm_0", 1, today_svc=UD)
 ok("f_undated_removal_note_once", [q["kind"] for q in n0["q"]] == ["note"] and not n1["q"] and "P0004" in n1["census"]
    and key(rerun("f_undated_rm_0", 0)) == key(n0) and [q["kind"] for q in out("f_undated_rm_0_rerun")["q"]] == ["note"], (n0["q"], n1["q"]))
+# notes keyed by every identifier: two undated MRN-only entries are two notes; a new one the next day is shown; every new
+# note is shown (no cap)
+NM = lambda mrns: svc(0, removed=[{"mrn": m} for m in mrns])
+k0 = run_match("f_notes_0", P0(), 0, today_svc=NM(["800004"]))
+k1 = run_match("f_notes_1", "f_notes_0", 1, today_svc=NM(["800004", "800005"]))
+txt = lambda o: " ".join(q["text"] for q in o["q"] if q["kind"] == "note")
+ok("f_notes_by_identifiers", "MRN 800004" in txt(k0) and "MRN 800005" in txt(k1) and "MRN 800004" not in txt(k1), (txt(k0), txt(k1)))
+k2 = run_match("f_notes_many", P0(), 0, today_svc=NM([str(810000 + i) for i in range(9)]))
+ok("f_notes_all_shown", all("MRN %d" % (810000 + i) in txt(k2) for i in range(9)) and "more" not in txt(k2), txt(k2))
+
 # a roster file with no line that parses: a patient removed in the app and still on the AS list stays off
 o = run_match("f_roster_unparsed", RM2(), 0, roster="Good morning,\nsee attached\n",
               asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)], yday={"list_date": iso(-1), "patients": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)]})

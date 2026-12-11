@@ -560,8 +560,10 @@ def names_line(line, name, mrn=None):
     return has(toks[-1]) and any(has(t) for t in toks[:-1])
 
 
-DEPART_LINE = re.compile(r"\b(?:discharg\w*|d/?c(?:'?e?d)?\s+home|went\s+home|going\s+home|removed\s+from\s+(?:the\s+|our\s+)?(?:ID\s+)?list|"
-                         r"off\s+(?:the\s+|our\s+)?(?:ID\s+)?list|passed\s+away|expired|left\s+(?:the\s+)?hospital)\b", re.I)
+def line_hash(ln):
+    """The key of an email line for the once-per-text rule: its words, lower case, without dates, spacing or punctuation."""
+    t = re.sub(r"\d{1,4}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|\d{1,2}:\d{2}", " ", (ln or "").lower())
+    return hashlib.sha1(" ".join(re.findall(r"[^\W_]+", t)).encode("utf-8")).hexdigest()[:10]
 
 
 def named_for_id(text, name, mrn=None):
@@ -852,7 +854,7 @@ def _quote(ln):
 
 APP_REMOVAL = ("removed by a fellow in the service list", "removed by a fellow in the app")
 # the membership fields a same-day re-run restores (run_prev), the once-per-removal question memos among them
-RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan", "asked_plan_on") + tuple(
+RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan", "asked_plan_on", "asked_email_seen") + tuple(
     k for e in ("handoff", "as", "email", "roster") for k in ("asked_" + e, "asked_" + e + "_on", "asked_" + e + "_ev"))
 
 
@@ -873,9 +875,8 @@ def row_doa_iso(row, today):
 
 
 def _newer(key, memo):
-    """An evidence key not asked yet: a later date; a text key ('<removal date>#<hash>', an email with no time line)
-    that differs from the one asked."""
-    return key != memo and ("#" in key or key > memo)
+    """An evidence date not asked yet for this removal: a later one."""
+    return key > memo
 
 
 def _dmon(day):
@@ -1163,16 +1164,14 @@ def main():
             if em["ts"][:10] <= rec["archived"]:
                 continue
             if app_removed(rec):
-                # evidence for a re-add: a line naming them that is neither a sign-off nor a departure ('X removed from
-                # the ID list', 'X discharged home'); an email with no time line is keyed by its text, so the same
-                # email read again does not ask again
-                ln = next((l for l in em["text"].splitlines() if l.strip() and not SIGNOFF.search(l) and not DEPART_LINE.search(l)
-                           and names_line(l, rec.get("name") or "", rec.get("mrn"))), None)
-                if ln:
-                    key = (removal_date(rec) + "#" + hashlib.sha1(_quote(ln).encode("utf-8")).hexdigest()[:8]) if em.get("undated") else em["ts"][:10]
-                    evidence.setdefault(pid, []).append({"kind": "email", "date": key, "detail": 'update email%s: "%s"' % (
-                        "" if em.get("undated") else " of " + _dmon(em["ts"]), _quote(ln))})
-                continue   # every email read: the newest evidence decides
+                # evidence for a re-add: every line naming them that is not a sign-off line, asked as before (a line that
+                # also says discharged or removed is shown as it is: it may tell of a readmission). Each line is keyed by
+                # its text alone, so the same text never asks twice, whatever its date or its place in the email
+                for l in em["text"].splitlines():
+                    if l.strip() and not SIGNOFF.search(l) and names_line(l, rec.get("name") or "", rec.get("mrn")):
+                        evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"][:10], "h": line_hash(l),
+                                                             "detail": 'update email%s: "%s"' % ("" if em.get("undated") else " of " + _dmon(em["ts"]), _quote(l))})
+                continue
             hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"))
             if hit:
                 prev = rec.get("synth", {})
@@ -1364,14 +1363,21 @@ def main():
         evs = sorted(evidence[pid], key=_ev_key)
         kinds = sorted({x["kind"] for x in evs}, key=EVIDENCE_ORDER.index)
         newest = {k: max(e.get("date") or "" for e in evs if e["kind"] == k) for k in kinds}
-        open_k = [k for k in kinds if sn.get("asked_" + k) != rem or _newer(newest[k], sn.get("asked_" + k + "_ev") or "")]
+        seen_h = sn.get("asked_email_seen") if sn.get("asked_email") == rem and isinstance(sn.get("asked_email_seen"), dict) else {}
+        def is_open(k):   # email: a line whose text was not asked yet for this removal; the others: a newer date
+            if k == "email":
+                return any(e["h"] not in seen_h for e in evs if e["kind"] == "email")
+            return sn.get("asked_" + k) != rem or _newer(newest[k], sn.get("asked_" + k + "_ev") or "")
+        open_k = [k for k in kinds if is_open(k)]
         if not open_k:
             continue
-        x = max((e for e in evs if e["kind"] == open_k[0]), key=lambda e: e.get("date") or "")   # the newest; ties by _ev_key
+        cand_x = [e for e in evs if e["kind"] == open_k[0] and (open_k[0] != "email" or e["h"] not in seen_h)]
+        x = max(cand_x, key=lambda e: e.get("date") or "")   # the newest; ties by _ev_key
         member_q.append({"kind": "readd", "evidence": open_k[0], "ev_date": newest[open_k[0]], "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "",
                          "room": x.get("room") or (rec.get("synth") or {}).get("_room") or "?", "removed_on": rem,
                          "how": rec.get("archived_reason") or "", "detail": x["detail"],
-                         "also": [e["detail"] for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3]})
+                         "also": [e["detail"] for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3],
+                         "lines": sorted({e["h"] for e in evs if e["kind"] == "email"}) if open_k[0] == "email" else []})
         flags.append("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), x["detail"]))
     # an app plan note that says discharged or signed off without the final-note start: one question, never a removal
     pdc = {}
@@ -1390,7 +1396,9 @@ def main():
     for pid in sorted(extra.get("amb_by") or {}):
         notes.add("a service list removal fits more than one record (%s): nobody removed" % pid)
     for q in extra.get("undated_q") or []:
-        notes.add("a service list removal with no usable time (%s): not applied" % (_pid(q.get("pid")) or q.get("name") or "?"))
+        ids = ", ".join("%s %s" % (k, v) for k, v in (("pid", _pid(q.get("pid"))), ("MRN", mrn_norm(q.get("mrn"))), ("name", (q.get("name") or "").strip()
+                                                                                                                       if isinstance(q.get("name"), str) else "")) if v)
+        notes.add("a service list removal with no usable time (%s): not applied" % (ids or "no pid, MRN or name"))
     for pid in extra.get("undated") or []:
         notes.add("an app final note with no usable time (%s): not applied" % pid)
     # each note once: the run that first reads it (a same-day re-run repeats it); it stays in the state while it lasts
@@ -1402,11 +1410,15 @@ def main():
         state.pop("app_notes", None)
     notes = sorted(n for n in notes if seen[n] == today)
     if notes:
-        member_q.append({"kind": "note", "text": "App removals read as absent: " + "; ".join(notes[:6]) + ("; %d more" % (len(notes) - 6) if len(notes) > 6 else "")})
+        member_q.append({"kind": "note", "text": "App removals read as absent: " + "; ".join(notes)})   # every new one shown
     for q in member_q:   # one place: a memo stands for a question that is in the final list
         if q["kind"] == "readd":
             r = reg.p[q["pid"]]; k = "asked_" + q["evidence"]
             r[k] = q["removed_on"]; r[k + "_on"] = today; r[k + "_ev"] = q["ev_date"]
+            if q["evidence"] == "email":   # every line read today, kept for 30 days for this removal
+                old = (pre_run.get(q["pid"]) or {}).get("asked_email_seen") if (pre_run.get(q["pid"]) or {}).get("asked_email") == q["removed_on"] else None
+                lo = (dt.date.fromisoformat(today) - dt.timedelta(days=30)).isoformat()
+                r["asked_email_seen"] = dict({h: d for h, d in (old or {}).items() if isinstance(d, str) and d >= lo}, **{h: today for h in q["lines"]})
         elif q["kind"] == "plan_note":
             reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
     mqp = os.path.join(a.out, "membership_q.json")
