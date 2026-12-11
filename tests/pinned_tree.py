@@ -79,3 +79,26 @@ def without_culture_alerts(outputs):
             v = b"\n".join(l for l in v.split(b"\n") if not CULTURE_CARD_LINE.match(l))
         res[k] = v
     return res
+
+
+APP_REMOVAL_KEYS = ("removed_at", "run_prev")   # and every asked_* question memo
+
+
+def without_app_removal_keys(outputs):
+    """{relpath: bytes} with the record fields the app removals change (10.12.2026) adds taken out of the state files
+    (removed_at, run_prev, the asked_* question memos), for a differential against a commit before it: membership
+    itself must stay byte-identical."""
+    import json
+    res = {}
+    for k, v in outputs.items():
+        if os.path.basename(k) in ("state_matched.json", "state_new.json"):
+            try:
+                o = json.loads(v)
+                for r in (o.get("patients") or {}).values():
+                    for f in [f for f in r if f in APP_REMOVAL_KEYS or f.startswith("asked_")]:
+                        r.pop(f)
+                v = json.dumps(o, sort_keys=True).encode()
+            except Exception:
+                pass
+        res[k] = v
+    return res
