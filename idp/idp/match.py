@@ -21,7 +21,7 @@ Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on
 --ward-stats (parse_wards --stats) says that doc is missing or failed today, or was on the last run. --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
 keeps as_missing_days for the next delta.
 """
-import sys, os, re, json, argparse, datetime as dt
+import sys, os, re, json, argparse, hashlib, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump)
 import phonetic  # noqa: E402  phonetic name keys (Chris 08.12.2026): flag only, never a link
@@ -500,7 +500,7 @@ def load_updates(paths, today):
             except Exception:
                 pass
             continue
-        cur = {"ts": today + "T00:00:00", "text": []}
+        cur = {"ts": today + "T00:00:00", "text": [], "undated": True}   # no '=== <time>' line: read as received today
         for ln in raw.splitlines():
             m = EMAIL_SEP.match(ln.strip())
             if m:
@@ -558,6 +558,10 @@ def names_line(line, name, mrn=None):
     def has(t):
         return any(w == t or (len(t) >= 4 and len(w) >= 4 and SequenceMatcher(None, w, t).ratio() >= 0.8) for w in words)
     return has(toks[-1]) and any(has(t) for t in toks[:-1])
+
+
+DEPART_LINE = re.compile(r"\b(?:discharg\w*|d/?c(?:'?e?d)?\s+home|went\s+home|going\s+home|removed\s+from\s+(?:the\s+|our\s+)?(?:ID\s+)?list|"
+                         r"off\s+(?:the\s+|our\s+)?(?:ID\s+)?list|passed\s+away|expired|left\s+(?:the\s+)?hospital)\b", re.I)
 
 
 def named_for_id(text, name, mrn=None):
@@ -665,6 +669,10 @@ def svc_resolve(q, recs):
         return "one", qp
     if qm:
         hits = [k for k, x in recs.items() if mrn_norm(x.get("mrn")) == qm]
+        if hits and qn and not any(name_is(recs[k]) for k in hits):
+            other = [k for k, x in recs.items() if k not in hits and name_is(x)]
+            if other:   # the name is exactly another record's: an MRN typo or a wrong name; nobody, a [note]
+                return "amb", (hits + other)[:4]
         if hits or not qn:
             return pick(hits, "MRN %s is no record" % qm)
         # no record carries the MRN: the name, among records with no MRN (a record added from the roster has none)
@@ -693,6 +701,9 @@ def resolve_removals(extra, recs):
         kind, v = svc_resolve(q, recs)
         if kind == "one":
             extra["listed_by"].setdefault(v, []).append(q)
+        elif kind == "amb":   # a re-add that fits more than one record re-adds nobody
+            extra.setdefault("bad", []).append("a service list patient entry (%s) fits more than one record (%s): nobody re-added"
+                                               % (_pid(q.get("pid")) or q.get("name") or "?", ", ".join(v)))
     for n in extra.get("notes") or []:
         if n["pid"] not in recs:
             extra.setdefault("bad", []).append("an app final note for %s, which is no record" % n["pid"])
@@ -859,6 +870,12 @@ def row_doa_iso(row, today):
     if not m.group(3) and x > t0 + dt.timedelta(days=2):
         x = x.replace(year=x.year - 1)
     return x.isoformat() if x <= t0 + dt.timedelta(days=2) else ""
+
+
+def _newer(key, memo):
+    """An evidence key not asked yet: a later date; a text key ('<removal date>#<hash>', an email with no time line)
+    that differs from the one asked."""
+    return key != memo and ("#" in key or key > memo)
 
 
 def _dmon(day):
@@ -1145,10 +1162,18 @@ def main():
         for em in emails:
             if em["ts"][:10] <= rec["archived"]:
                 continue
+            if app_removed(rec):
+                # evidence for a re-add: a line naming them that is neither a sign-off nor a departure ('X removed from
+                # the ID list', 'X discharged home'); an email with no time line is keyed by its text, so the same
+                # email read again does not ask again
+                ln = next((l for l in em["text"].splitlines() if l.strip() and not SIGNOFF.search(l) and not DEPART_LINE.search(l)
+                           and names_line(l, rec.get("name") or "", rec.get("mrn"))), None)
+                if ln:
+                    key = (removal_date(rec) + "#" + hashlib.sha1(_quote(ln).encode("utf-8")).hexdigest()[:8]) if em.get("undated") else em["ts"][:10]
+                    evidence.setdefault(pid, []).append({"kind": "email", "date": key, "detail": 'update email%s: "%s"' % (
+                        "" if em.get("undated") else " of " + _dmon(em["ts"]), _quote(ln))})
+                continue   # every email read: the newest evidence decides
             hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"))
-            if hit and app_removed(rec):
-                evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"][:10], "detail": 'update email of %s: "%s"' % (_dmon(em["ts"]), _quote(hit))})
-                break
             if hit:
                 prev = rec.get("synth", {})
                 pr = parse_line_room(hit) or (prev.get("_room"), prev.get("_group"))
@@ -1221,6 +1246,8 @@ def main():
                     pid = reg.add(p["name"], p["mrn"], today)
                 else:
                     continue
+            elif app_removed(reg.p[pid]) and pid not in census:
+                continue   # removed in the app: the AS list never puts them back, whatever the roster holds (10.12.2026)
             elif not reg.p[pid].get("active") and roster and (not newly or p.get("once_only")):  # OVERLAY_10 once-only never re-enters
                 continue  # came off Chris's list today: the AS list does not put them back
             if mrn_differs((census.get(pid) or {}).get("mrn") or reg.p[pid].get("mrn"), p.get("mrn")):
@@ -1337,7 +1364,7 @@ def main():
         evs = sorted(evidence[pid], key=_ev_key)
         kinds = sorted({x["kind"] for x in evs}, key=EVIDENCE_ORDER.index)
         newest = {k: max(e.get("date") or "" for e in evs if e["kind"] == k) for k in kinds}
-        open_k = [k for k in kinds if sn.get("asked_" + k) != rem or newest[k] > (sn.get("asked_" + k + "_ev") or "")]
+        open_k = [k for k in kinds if sn.get("asked_" + k) != rem or _newer(newest[k], sn.get("asked_" + k + "_ev") or "")]
         if not open_k:
             continue
         x = max((e for e in evs if e["kind"] == open_k[0]), key=lambda e: e.get("date") or "")   # the newest; ties by _ev_key
@@ -1359,11 +1386,21 @@ def main():
                          "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
                          "detail": "app plan note of %s: \"%s\"" % (_dmon(_local_date(n["at"])), _quote(n["text"]))})
         flags.append("asked: %s (%s) app plan note says discharged or signed off, not the final note: remove?" % (rec["name"], pid))
-    notes = sorted(set(extra.get("bad") or []))
+    notes = set(extra.get("bad") or [])
     for pid in sorted(extra.get("amb_by") or {}):
-        notes.append("a service list removal fits more than one record (%s): nobody removed" % pid)
-    if extra.get("undated_q") or extra.get("undated"):
-        notes.append("%d removal(s) with no usable time: not applied" % (len(extra.get("undated_q") or []) + len(extra.get("undated") or [])))
+        notes.add("a service list removal fits more than one record (%s): nobody removed" % pid)
+    for q in extra.get("undated_q") or []:
+        notes.add("a service list removal with no usable time (%s): not applied" % (_pid(q.get("pid")) or q.get("name") or "?"))
+    for pid in extra.get("undated") or []:
+        notes.add("an app final note with no usable time (%s): not applied" % pid)
+    # each note once: the run that first reads it (a same-day re-run repeats it); it stays in the state while it lasts
+    seen0 = state.get("app_notes") if isinstance(state.get("app_notes"), dict) else {}
+    seen = {n: seen0[n] if isinstance(seen0.get(n), str) else today for n in notes}
+    if seen:
+        state["app_notes"] = seen
+    else:
+        state.pop("app_notes", None)
+    notes = sorted(n for n in notes if seen[n] == today)
     if notes:
         member_q.append({"kind": "note", "text": "App removals read as absent: " + "; ".join(notes[:6]) + ("; %d more" % (len(notes) - 6) if len(notes) > 6 else "")})
     for q in member_q:   # one place: a memo stands for a question that is in the final list

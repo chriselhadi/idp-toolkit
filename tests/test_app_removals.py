@@ -392,6 +392,41 @@ for sq in range(nseq):
         prev = tag
 ok("fuzz_removals_readds_evidence", not bad, bad[:4])
 
+# ---- follow-up: an MRN entry whose name is another record's; undated emails; undated removals; a roster with no line
+R2 = {"P0004": rec("Mike Member", "800004"), "P0005": rec("Nora Kettle", "800005")}
+ok("f_mrn_typo_name_of_another_record", match.svc_resolve({"mrn": "800005", "name": "Mike Member"}, R2)[0] == "amb"
+   and match.svc_resolve({"mrn": "800005", "name": "Someone Else"}, R2) == ("one", "P0005"), match.svc_resolve({"mrn": "800005", "name": "Mike Member"}, R2))
+o = run_match("f_mrn_typo_removal", P0(), 0, today_svc=svc(0, removed=[{"mrn": "800005", "name": "Mike Member", "removed_at": at(0, 7)}]))
+ok("f_mrn_typo_removes_nobody", {"P0004", "P0005"} <= set(o["census"]) and [q["kind"] for q in o["q"]] == ["note"], (o["census"], o["q"]))
+o = run_match("f_mrn_typo_readd", RM2(), 0, svcs=[svc(0, patients=[{"mrn": "800005", "name": "Mike Member", "updated_at": at(0, 6)}])])
+ok("f_mrn_typo_readds_nobody", "P0004" not in o["census"] and [q["kind"] for q in o["q"]] == ["note"] and "nobody re-added" in o["q"][0]["text"], (o["census"], o["q"]))
+# an update email with no time line: the same text read every day asks once; a new text asks again; a departure line
+# ('removed from the ID list', 'discharged home') is no evidence for a re-add
+UE = "Mike Member back with fever, ID consulted again\n"
+u0 = run_match("f_undated_0", RM2(), 0, email=UE)
+u1 = run_match("f_undated_1", "f_undated_0", 1, email=UE)
+u2 = run_match("f_undated_2", "f_undated_1", 2, email=UE)
+u3 = run_match("f_undated_3", "f_undated_2", 3, email="Mike Member readmitted, please see\n")
+ok("f_undated_email_once_per_text", [len(o["q"]) for o in (u0, u1, u2, u3)] == [1, 0, 0, 1] and all(memo_inv(o, n) for n, o in enumerate((u0, u1, u2, u3))),
+   [o["q"] for o in (u0, u1, u2, u3)])
+ok("f_undated_email_rerun_same", key(rerun("f_undated_1", 1)) == key(u1), key(u1))
+for n, line in enumerate(("Mike Member removed from ID list", "Mike Member discharged home", "Mike Member d/c home today")):
+    o = run_match("f_departure_%d" % n, RM2(), 0, email="=== %sT07:00:00Z\n%s\n" % (iso(0), line))
+    ok("f_departure_line_no_question_%d" % n, not o["q"] and "P0004" not in o["census"], o["q"])
+# an undated removed[] entry: one note, the first day it is read (again on a same-day re-run), not every day
+UD = svc(0, removed=[{"pid": "P0004"}])
+n0 = run_match("f_undated_rm_0", P0(), 0, today_svc=UD)
+n1 = run_match("f_undated_rm_1", "f_undated_rm_0", 1, today_svc=UD)
+ok("f_undated_removal_note_once", [q["kind"] for q in n0["q"]] == ["note"] and not n1["q"] and "P0004" in n1["census"]
+   and key(rerun("f_undated_rm_0", 0)) == key(n0) and [q["kind"] for q in out("f_undated_rm_0_rerun")["q"]] == ["note"], (n0["q"], n1["q"]))
+# a roster file with no line that parses: a patient removed in the app and still on the AS list stays off
+o = run_match("f_roster_unparsed", RM2(), 0, roster="Good morning,\nsee attached\n",
+              asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)], yday={"list_date": iso(-1), "patients": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)]})
+ok("f_unparsed_roster_removal_holds", "P0004" not in o["census"], o["flags"])
+o = run_match("f_no_roster_file", RM2(), 0, roster="", asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)],
+              yday={"list_date": iso(-1), "patients": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -20)]})
+ok("f_empty_roster_removal_holds", "P0004" not in o["census"], o["flags"])
+
 if FAILED:
     print("%d check(s) failed: %s" % (len(FAILED), ", ".join(FAILED)))
     sys.exit(1)
