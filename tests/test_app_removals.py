@@ -450,8 +450,21 @@ ok("f_long_lines_rest_asked_next_run", email_days("f_long", [longl] * 4) == [1, 
 # numbers are kept in the key (only real dates are dropped); a date-only change is the same text
 ok("f_numbers_change_asks", email_days("f_num", ["Mike Member temp 38.5 in ER\n", "Mike Member temp 39.2 in ER\n"]) == [1, 1])
 ok("f_date_only_change_same_text", email_days("f_dt", ["Mike Member readmitted %s\n" % dm(0), "Mike Member readmitted %s\n" % dm(1)]) == [1, 0])
-ok("f_line_hash_dates_only", match.line_hash("readmitted 10/09") == match.line_hash("readmitted 12 Sep 2026") == match.line_hash("readmitted 2026-09-12")
-   and match.line_hash("temp 38.5") != match.line_hash("temp 39.2") and match.line_hash("at 10:30") != match.line_hash("at 11:30"))
+DIFF = [("Mike Member febrile 39 overnight", "Mike Member septic 39 overnight"), ("febrile 38", "febrile 40"),
+        ("vanco decreased 15 mg/kg", "vanco decreased 20 mg/kg"), ("augmentin 7 days", "augmentin 14 days"),
+        ("2 may be readmitted", "3 may be readmitted"), ("BCx 1/2 positive", "BCx 2/2 positive"), ("2/2 bottles", "1/2 bottles"),
+        ("temp 38.5", "temp 39.2"), ("at 10:30", "at 11:30")]
+SAME = [("readmitted 12/9", "readmitted 14/9"), ("9 dec", "10 dec"), ("readmitted 10/09", "readmitted 12 Sep 2026"),
+        ("readmitted 2026-09-12", "readmitted dec 12"), ("seen 12 december", "seen 14 dec"), ("seen may 12", "seen may 14")]
+ok("f_line_hash_dates_only", all(match.line_hash(a) != match.line_hash(b) for a, b in DIFF) and all(match.line_hash(a) == match.line_hash(b) for a, b in SAME),
+   ([p for p in DIFF if match.line_hash(p[0]) == match.line_hash(p[1])], [p for p in SAME if match.line_hash(p[0]) != match.line_hash(p[1])]))
+# a line is quoted whole up to the question's length; a longer one in chunks, one per run, remembered once fully shown
+mid = "Mike Member " + "word " * 25 + "readmitted, please add back\n"
+ok("f_line_past_100_chars_quoted_whole", email_days("f_mid", [mid, mid]) == [1, 0] and "please add back" in out("f_mid_0")["q"][0]["detail"], out("f_mid_0")["q"])
+huge = "Mike Member " + "word " * 140 + "readmitted, please add back\n"
+gh = email_days("f_huge", [huge] * 5)
+qd = " ".join(q["detail"] for n in range(5) for q in out("f_huge_%d" % n)["q"])
+ok("f_line_longer_than_cap_in_chunks", gh == [1, 1, 1, 0, 0] and "please add back" in qd and "(continued)" in qd, (gh, qd[-300:]))
 # the 30-day window is applied when read: the same text asks again after 30 days, not before
 w0 = run_match("f_win_0", RM2(), 0, email="Mike Member readmitted\n")
 w20 = run_match("f_win_20", "f_win_0", 20, email="Mike Member readmitted\n")

@@ -560,15 +560,32 @@ def names_line(line, name, mrn=None):
     return has(toks[-1]) and any(has(t) for t in toks[:-1])
 
 
-_MON = r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?"
-LINE_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}/\d{1,2}(?:/\d{2,4})?\b|\b\d{1,2}\.\d{1,2}\.\d{2,4}\b|"
-                       r"\b\d{1,2}\s+" + _MON + r"(?:\s+\d{4})?(?![a-z])|\b" + _MON + r"\s+\d{1,2}\b(?:,?\s+\d{4})?", re.I)
+# month names: whole words only (the full name or its standard 3-letter form), and only next to a day number ('12 dec',
+# 'dec 12', '12 december 2026'); 'may' only before a day or with a year ('may 12', '12 may 2026'), never '2 may be'
+_MON = r"(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+_DAY = r"(?:0?[1-9]|[12]\d|3[01])"
+LINE_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b" + _DAY + r"\.(?:0?[1-9]|1[0-2])\.\d{2,4}\b|"
+                       r"\b" + _DAY + r"\s+" + _MON + r"\b\.?(?:\s+\d{4})?|\b" + _DAY + r"\s+may\s+\d{4}\b|"
+                       r"\b(?:" + _MON + r"|may)\b\.?\s+" + _DAY + r"\b(?:,?\s+\d{4})?", re.I)
+# dd/mm[/yy[yy]]: a day and a month, not a fraction ('BCx 1/2 positive', '2/2 bottles')
+LINE_SLASH = re.compile(r"\b(\d{1,2})/(\d{1,2})(?:/\d{2,4})?\b(?!\s*(?:positive|negative|growth|grew|bottles?|sets?|cultures?|pos\b|neg\b))")
+_FRACTION_BEFORE = re.compile(r"(?:bcx|bc|cultures?|sets?|bottles?)\s*$", re.I)
+
+
+def _strip_dates(t):
+    t = LINE_DATE.sub(" ", t)
+    def slash(m):
+        d, mo = int(m.group(1)), int(m.group(2))
+        if not (1 <= d <= 31 and 1 <= mo <= 12) or _FRACTION_BEFORE.search(t[:m.start()]):
+            return m.group(0)
+        return " "
+    return LINE_SLASH.sub(slash, t)
 EMAIL_SEEN_DAYS = 30   # a line asked for a removal is not asked again for this many days
 
 
 def line_hash(ln):
     """The key of an email line for the once-per-text rule: its words, lower case, without dates, spacing or punctuation."""
-    t = LINE_DATE.sub(" ", (ln or "").lower())   # real dates only: decimals, times and other numbers are kept
+    t = _strip_dates((ln or "").lower())   # real dates only: decimals, times, fractions and other numbers are kept
     return hashlib.sha1(" ".join(re.findall(r"[^\W_]+", t)).encode("utf-8")).hexdigest()[:10]
 
 
@@ -851,16 +868,16 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
     return out
 
 
-def _quote(ln):
-    """An email line for a question: short, no dose, no dash."""
+def _quote(ln, cut=100):
+    """An email line for a question: short (`cut` characters; None: whole), no dose, no dash."""
     t = re.sub(r"\b\d+(?:\.\d+)?\s*(?:mg|g|gm|mcg|ug|iu|units?|ml|mmol)\b(?:\s*(?:q\d+h|bid|tid|qid|od|bd|iv|po|im|sc))*", " ", ln or "", flags=re.I)
     t = re.sub(r"\s+", " ", re.sub(r"[\u2010-\u2015-]+", " ", t)).strip()
-    return t[:100] + ("..." if len(t) > 100 else "")
+    return t if cut is None else t[:cut] + ("..." if len(t) > cut else "")
 
 
 APP_REMOVAL = ("removed by a fellow in the service list", "removed by a fellow in the app")
 # the membership fields a same-day re-run restores (run_prev), the once-per-removal question memos among them
-RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan", "asked_plan_on", "asked_email_seen") + tuple(
+RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan", "asked_plan_on", "asked_email_seen", "asked_email_part") + tuple(
     k for e in ("handoff", "as", "email", "roster") for k in ("asked_" + e, "asked_" + e + "_on", "asked_" + e + "_ev"))
 
 
@@ -1195,6 +1212,8 @@ def main():
                 for l in em["text"].splitlines():
                     if l.strip() and not SIGNOFF.search(l) and names_line(l, rec.get("name") or "", rec.get("mrn")):
                         evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"][:10], "h": line_hash(l),
+                                                             "src": "update email%s" % ("" if em.get("undated") else " of " + _dmon(em["ts"])),
+                                                             "text": _quote(l, None),
                                                              "detail": 'update email%s: "%s"' % ("" if em.get("undated") else " of " + _dmon(em["ts"]), _quote(l))})
                 continue
             hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"))
@@ -1399,22 +1418,35 @@ def main():
             continue
         cand_x = [e for e in evs if e["kind"] == open_k[0] and (open_k[0] != "email" or unseen(e))]
         x = max(cand_x, key=lambda e: e.get("date") or "")   # the newest; ties by _ev_key
-        shown = []
+        shown, parts = [], {}
         if open_k[0] == "email":
             # every new line, newest first, up to a length; a line left out stays unseen and is asked on the next run
-            new, quoted, size = {}, [], 0
+            # (whole lines; a line longer than what is left is shown in chunks cut at a word, one chunk per run, from where
+            # the last run stopped: it is remembered as asked once its last chunk is shown)
+            new, quoted, budget = {}, [], EMAIL_QUOTE_MAX
+            part0 = sn.get("asked_email_part") if sn.get("asked_email") == rem and isinstance(sn.get("asked_email_part"), dict) else {}
             for e in sorted(cand_x, key=lambda e: (e.get("date") or ""), reverse=True):
                 new.setdefault(e["h"], e)
             for h, e in new.items():
-                if quoted and size + len(e["detail"]) > EMAIL_QUOTE_MAX:
+                off = part0.get(h) if isinstance(part0.get(h), int) and 0 < part0.get(h) < len(e["text"]) else 0
+                rest = e["text"][off:]
+                lead = '%s%s: "%s' % (e["src"], " (continued)" if off else "", "..." if off else "")
+                if len(rest) <= budget:
+                    quoted.append('%s%s"' % (lead, rest)); shown.append(h); budget -= len(rest)
+                elif not quoted:
+                    chunk = rest[:budget]
+                    if " " in chunk[budget // 2:]:
+                        chunk = chunk[:chunk.rindex(" ")]
+                    quoted.append('%s%s..."' % (lead, chunk)); parts[h] = off + len(chunk)
                     break
-                quoted.append(e["detail"]); shown.append(h); size += len(e["detail"])
+                else:
+                    break
             x = dict(x, detail="; ".join(quoted))
         member_q.append({"kind": "readd", "evidence": open_k[0], "ev_date": newest[open_k[0]], "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "",
                          "room": x.get("room") or (rec.get("synth") or {}).get("_room") or "?", "removed_on": rem,
                          "how": rec.get("archived_reason") or "", "detail": x["detail"],
                          "also": [e["detail"] for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3],
-                         "lines": sorted(shown)})
+                         "lines": sorted(shown), "parts": parts})
         flags.append("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), x["detail"]))
     # an app plan note that says discharged or signed off without the final-note start: one question, never a removal
     pdc = {}
@@ -1454,6 +1486,12 @@ def main():
             r[k] = q["removed_on"]; r[k + "_on"] = today; r[k + "_ev"] = q["ev_date"]
             if q["evidence"] == "email":   # the lines quoted in the question, each with the day it was asked
                 r["asked_email_seen"] = dict(email_seen(pre_run.get(q["pid"]) or {}, q["removed_on"], today), **{h: today for h in q["lines"]})
+                p0 = (pre_run.get(q["pid"]) or {}).get("asked_email_part")
+                p1 = dict({h: o for h, o in (p0 if isinstance(p0, dict) else {}).items() if h not in q["lines"]}, **q["parts"])
+                if p1:
+                    r["asked_email_part"] = p1
+                else:
+                    r.pop("asked_email_part", None)
         elif q["kind"] == "plan_note":
             reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
     for pid, r in reg.p.items():   # the 30-day window, on every run: older lines are forgotten
