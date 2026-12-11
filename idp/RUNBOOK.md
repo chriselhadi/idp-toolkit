@@ -196,6 +196,20 @@ A removed patient re-enters when a source dated after the removal names them for
 new on the AS list, a handoff Cs ID / UC ID row dated after the removal, or an update email naming them
 (not a sign-off line): `re-entered: <pid> <source>`. All of these are in `out/flags.txt`.
 
+**App removals stick (Chris 10.12.2026, match.py).** Rule (1) reads `removed[]` of today's service list and
+of every other service list file since the last run (`in/service_lists/*.json`, saved by the gather step;
+`run.py prep` passes them as `--service-lists`), plus the app edits whose Plan starts "Final note on leaving
+the ID list" (`--edits in/edits.json`). A removal counts from the start of the last run's day (Beirut). An
+entry names one record: by pid, else MRN, else every name word in order; an entry that fits more than one
+record removes nobody (`[note]`). A patient removed in the app never re-enters by a handoff row, an AS
+order, an update email or the roster: each of these is evidence, and the record gets ONE
+`[membership] ... removed in the app <dd/mm>; <evidence>: kept off the list; re-add?` run item per run
+(the strongest evidence first: handoff row, AS order, update email, roster line), each kind once per
+removal (memos `asked_<kind>` / `asked_<kind>_on`, set at the end of the run from the questions sent). The
+way back is a re-add in the app: a service list `patients[]` entry updated after the removal
+(`re-entered: <pid> re-added in the app ...`). A same-day re-run from the run's own state restores the
+removal fields first (`run_prev`), so it repeats the run.
+
 **AS list deadline (rule C).** No AS list by 08:00 Beirut: `run.py prep --as-missing`. match.py takes
 rooms from `in/as_yday.json` (or the state's last list), changes no membership from it and computes no
 delta; build.py renders the one-line Delta Report `AS list dd.mm.yyyy not received by 08:00; delta follows
