@@ -83,11 +83,24 @@ python3 "$T/tests/make_fixture.py" "$D2" 2026-09-07
 cd "$D2"
 python3 "$I/email_roster.py" in/id_email.txt in/roster.txt --yday "$D1/in/roster.txt" | tee email_roster.txt
 grepcheck email_roster_consult_note "Lima Tester Ten (new)" in/roster.txt
-grepcheck email_roster_off "OFF today (named yesterday, not in today's email): 707A RANIYA Kilo JULIET" email_roster.txt
+grepcheck email_roster_raniya_listed "707A RANIYA Kilo JULIET" in/roster.txt
+# OFF detection: the same email without Raniya's line
+grep -v "RANIYA" in/id_email.txt > id_email_off.txt
+python3 "$I/email_roster.py" id_email_off.txt roster_off.txt --yday "$D1/in/roster.txt" > email_roster_off.txt
+grepcheck email_roster_off "OFF today (named yesterday, not in today's email): 707A RANIYA Kilo JULIET" email_roster_off.txt
 python3 "$I/parse_as.py" in/as.eml in/as_today.json | tee as_parse.txt
 grepcheck as_source_d2 "source=attachment:AS list 07.09.2026.XLSX" as_parse.txt
 pycheck as_rows_today 2026-09-07 100011 100010
-python3 "$I/match.py" "$D1/out/state_new.json" in/as_today.json in/wards.json in/ams.json out --date 07.09.2026 --roster in/roster.txt --update-text in/id_email.txt
+python3 "$I/match.py" "$D1/out/state_new.json" in/as_today.json in/wards.json in/ams.json out --date 07.09.2026 --roster in/roster.txt --update-text in/id_email.txt in/service_list.json
+# the old day-2 shape (10.12.2026): Raniya absent from the email and the roster, no removal anywhere: kept, one question
+python3 "$I/match.py" "$D1/out/state_new.json" in/as_today.json in/wards.json in/ams.json out_off --date 07.09.2026 --roster roster_off.txt --update-text id_email_off.txt > match_off.txt
+grepcheck email_omits_raniya_kept "kept: RANIYA Kilo JULIET (P0010)" out_off/flags.txt
+python3 - out_off/membership_q.json <<'PY' || fail email_omits_raniya_one_question
+import json, sys
+q = [x for x in json.load(open(sys.argv[1])) if x.get("pid") == "P0010"]
+assert len(q) == 1 and q[0]["kind"] == "discharge" and "roster block" in q[0]["why"], q
+print("CHECK email_omits_raniya_one_question OK")
+PY
 pycheck roster_lines
 pycheck blank_bed_keeps_roster_room
 pycheck spelling_variant_no_new_pid "$D1/out/state_new.json"
@@ -386,5 +399,8 @@ python3 "$T/tests/test_recipient_headers.py" "$I" "$W/recipient_headers" || fail
 
 # ---------------- run.py sendcheck enforces the recipient rule on the sent-message readback (07.12.2026) ----------------
 python3 "$T/tests/test_sendcheck_recipient.py" "$I" "$W/sendcheck_recipient" || fail sendcheck_recipient "tests/test_sendcheck_recipient.py failed"
+
+# ---------------- Leaving the ID list for good (Chris 10.12.2026): removals stick, re-entry on a dated event, 2-run drop ----------------
+python3 "$T/tests/test_membership.py" "$I" "$W/membership" "$D1" "$D2" "$W/stages/stage" || fail membership "tests/test_membership.py failed"
 
 echo "E2E OK: $W"

@@ -455,7 +455,7 @@ ok("u14_error_object_zero_rows", rce == 0 and json.load(open(sp))["peds"] == {"s
 # ======================================================================= M1/M2 match.py on the e2e day-2 fixture
 def run_match(d, extra=()):
     return run(os.path.join(I, "match.py"), os.path.join(d, "state.json"), "in/as_today.json", "in/wards.json", "in/ams.json", "out",
-               "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt", *extra, cwd=d)
+               "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt", "in/service_list.json", *extra, cwd=d)
 
 
 def peds_row(name, mrn, cs_id=True, room="NICU7"):
@@ -645,7 +645,7 @@ if MAIN:
                 json.dump(st1, open(os.path.join(d, "state.json"), "w", encoding="utf-8"))
                 json.dump(base, open(os.path.join(d, "in", "wards.json"), "w", encoding="utf-8"))
                 subprocess.run([PY, os.path.join(tk, "match.py"), "state.json", "in/as_today.json", "in/wards.json", "in/ams.json", "out",
-                                "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt"], cwd=d, capture_output=True)
+                                "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt", "in/service_list.json"], cwd=d, capture_output=True)
                 shutil.copy(os.path.join(d, "out", "state_matched.json"), os.path.join(d, "state.json"))
                 shutil.rmtree(os.path.join(d, "out"))
                 if name == "mother_orphan":
@@ -654,7 +654,7 @@ if MAIN:
                 json.dump(stx, open(os.path.join(d, "state.json"), "w", encoding="utf-8"))
             json.dump(wx, open(os.path.join(d, "in", "wards.json"), "w", encoding="utf-8"))
             r = subprocess.run([PY, os.path.join(tk, "match.py"), "state.json", "in/as_today.json", "in/wards.json", "in/ams.json", "out",
-                                "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt"],
+                                "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt", "in/service_list.json"],
                                cwd=d, capture_output=True, text=True)
             res.append((r.returncode, r.stdout, outputs(os.path.join(d, "out"))))
         if res[0] == res[1]:

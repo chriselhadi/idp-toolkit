@@ -19,6 +19,7 @@ BEFORE_PHONETIC = "ee97b5b"                                    # before phonetic
 BEFORE_FREQUENCY = "ccad0f9"                                   # before the frequency module (stage 1, Chris 07.12.2026)
 BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the culture alerts change (Chris 07.12.2026)
 BEFORE_YEAR_BOUNDARY = "ee97b5b"                                # before the year boundary fix for course segments (08.12.2026)
+BEFORE_MEMBERSHIP = "0a2eb08"                                   # before leaving the ID list for good (Chris 10.12.2026)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
@@ -79,3 +80,60 @@ def without_culture_alerts(outputs):
             v = b"\n".join(l for l in v.split(b"\n") if not CULTURE_CARD_LINE.match(l))
         res[k] = v
     return res
+
+
+LISTED_SINCE_KEYS = ("listed_since", "as_unread", "as_rows")   # census keys PR 57 adds
+
+
+def carries_listed_since(b, keys=LISTED_SINCE_KEYS):
+    """True when a file's bytes hold one of the keys PR 57 adds, as a JSON key."""
+    return any(('"%s"' % k).encode() in b for k in keys)
+
+
+def drop_listed_since(b, keys=LISTED_SINCE_KEYS):
+    """A JSON file's bytes with the keys PR 57 adds dropped at any depth, re-dumped compact (sorted keys); bytes that
+    do not carry them, or are not JSON, come back unchanged."""
+    import json
+    if not carries_listed_since(b, keys):
+        return b
+
+    def drop(o):
+        if isinstance(o, dict):
+            return {k: drop(v) for k, v in o.items() if k not in keys}
+        if isinstance(o, list):
+            return [drop(v) for v in o]
+        return o
+    try:
+        return json.dumps(drop(json.loads(b.decode("utf-8"))), ensure_ascii=False, sort_keys=True,
+                          separators=(",", ":")).encode("utf-8")
+    except ValueError:
+        return b
+
+
+def without_listed_since(outputs, keys=LISTED_SINCE_KEYS):
+    """{relpath: bytes} with PR 57's census keys (listed_since, as_unread, as_rows) dropped from the JSON files that carry
+    them (drop_listed_since), re-dumped as common.jdump writes (sorted keys, compact separators, UTF-8); every other file
+    unchanged, byte for byte. Takes PR 57's one-argument call as it is (PR 58 and PR 57 define it alike; keep this
+    one, which covers every key, when the second of the two merges)."""
+    return {k: (drop_listed_since(v, keys) if k.endswith(".json") else v) for k, v in outputs.items()}
+
+
+def same_but_listed_since(a, b, keys=LISTED_SINCE_KEYS):
+    """Two output trees {relpath: bytes} are the same: byte for byte for every file that carries none of PR 57's keys
+    on either side; for a JSON file that carries them on one side or both, the same content once they are dropped."""
+    import json
+    if set(a) != set(b):
+        return False
+    for k in a:
+        x, y = a[k], b[k]
+        if x == y:
+            continue
+        if not (k.endswith(".json") and (carries_listed_since(x, keys) or carries_listed_since(y, keys))):
+            return False
+        try:
+            if json.loads(drop_listed_since(x, keys) if carries_listed_since(x, keys) else x) != \
+                    json.loads(drop_listed_since(y, keys) if carries_listed_since(y, keys) else y):
+                return False
+        except ValueError:
+            return False
+    return True

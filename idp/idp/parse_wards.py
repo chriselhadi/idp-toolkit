@@ -85,6 +85,17 @@ def uc_is_id(uc, head):
     return bool(re.search(r"under (?:the )?care of (?:Dr\.?\s*)?(?:ID\b|" + ATTENDINGS + ")", head, re.I))
 
 
+# A tag glued to the word before it by the doc export ('Cs IDCs Plastic', 'UC Dr QuillonCs Nephro', 10.12.2026): a space
+# goes before a 'Cs' (capital C, small s: never CSF, ICS) that follows a letter or a closing bracket and is followed by a
+# space, '.', ':' or 'ID'. Membership must not depend on how the export separates the tags.
+GLUED_CS = re.compile(r"(?<=[A-Za-z)\]])(?=Cs(?:[\s.:]|ID(?![a-z])))")
+
+
+def unglue_tags(head):
+    """The cell 0 text with glued Cs tags separated (for uc, consults, id_consulted and uc_is_id only)."""
+    return GLUED_CS.sub(" ", head)
+
+
 def id_consulted(head, consults):
     """Cs ID / CS ID / Cs Dr <attending> / ID consulted."""
     if re.search(r"\bC[sS]\.?\s*(?:ID\b|infectious|(?:Dr\.?\s*)?" + ATTENDINGS + ")", head, re.I):
@@ -195,8 +206,9 @@ def parse_rows(text, doc):
         rest = unescape(raw[0], keep_bold=True).replace("**", " ").replace(name, " ", 1)
         rest = re.sub(r"(DOA?:?\s*)?\d{1,2}[./-]\s?\d{1,2}[./-]?\s?\d{2,4}", " ", rest)
         room, grp = room_from(rest, sec_group)
-        uc = re.search(r"\bUC\s*(?:of\s*)?(?:Dr\.?\s*)?([A-Za-z' .-]{2,40}?)(?=\s+(?:Cs|CS|DOA|NKFDA|Weight|\d)|\n|$)", head)
-        consults = [c.strip() for c in re.findall(r"\bC[sS]\s+([A-Za-z][A-Za-z .'-]{1,30}?)(?=\s+C[sS]\b|\n|$|\s{2,})", head)]
+        tags = unglue_tags(head)   # 10.12.2026: tags only; name, DOA and room read the head as written
+        uc = re.search(r"\bUC\s*(?:of\s*)?(?:Dr\.?\s*)?([A-Za-z' .-]{2,40}?)(?=\s+(?:Cs|CS|DOA|NKFDA|Weight|\d)|\n|$)", tags)
+        consults = [c.strip() for c in re.findall(r"\bC[sS]\s+([A-Za-z][A-Za-z .'-]{1,30}?)(?=\s+C[sS]\b|\n|$|\s{2,})", tags)]
         meds = cells[3]
         abx = ""
         ma = re.search(r"Anti-?microb\w*\s*:?\s*(.*?)(?=\n?\s*(?:Neb|Steroids|Diuretics|Anti-?coag|Other|Home|Anti-?HTN)\w*\s*:|\Z)", meds, re.S | re.I)
@@ -212,7 +224,7 @@ def parse_rows(text, doc):
         mm = MRN_RE.search(head)
         rows.append({"doc": doc, "section": cur_sec, "room": room, "group": grp, "name": name, "doa": doa,
                      "mrn": mm.group(1) if mm else None,
-                     "uc": uc.group(1).strip() if uc else "", "consults": consults[:6], "id_consult": id_consulted(head, consults), "uc_id": uc_is_id(uc.group(1) if uc else "", head),
+                     "uc": uc.group(1).strip() if uc else "", "consults": consults[:6], "id_consult": id_consulted(tags, consults), "uc_id": uc_is_id(uc.group(1) if uc else "", tags),
                      "cells": c, "text": text_all[:8000], "dated_lines": dated[-15:]})
     return rows
 

@@ -122,7 +122,7 @@ for x in wr:
 json.dump(wr, open(wp, "w", encoding="utf-8"))
 r = subprocess.run([sys.executable, os.path.join(I, "match.py"), os.path.join(D1, "out", "state_new.json"), "in/as_today.json",
                     "in/wards.json", "in/ams.json", "out", "--date", "07.09.2026", "--roster", "in/roster.txt",
-                    "--update-text", "in/id_email.txt"], cwd=M, capture_output=True, text=True)
+                    "--update-text", "in/id_email.txt", "in/service_list.json"], cwd=M, capture_output=True, text=True)
 ok("match_runs", r.returncode == 0, r.stdout[-500:] + r.stderr[-1500:])
 cen = json.load(open(os.path.join(M, "out", "census.json"), encoding="utf-8"))
 A1 = next((c for c in cen.get("patients", []) if c.get("name") == "Alpha Tester One"), {})
@@ -142,7 +142,7 @@ for p in a2["patients"]:
 json.dump(a2, open(os.path.join(M2, "in", "as_today.json"), "w", encoding="utf-8"))
 r = subprocess.run([sys.executable, os.path.join(I, "match.py"), os.path.join(D1, "out", "state_new.json"), "in/as_today.json",
                     "in/wards.json", "in/ams.json", "out", "--date", "07.09.2026", "--roster", "in/roster.txt",
-                    "--update-text", "in/id_email.txt"], cwd=M2, capture_output=True, text=True)
+                    "--update-text", "in/id_email.txt", "in/service_list.json"], cwd=M2, capture_output=True, text=True)
 fl = open(os.path.join(M2, "out", "flags.txt"), encoding="utf-8").read()
 ok("handoff_age_kept_apart_flag", r.returncode == 0 and ("age: %s Alpha Tester One: a floors handoff row with a similar name states age 70, "
                                                          "the AS list says 80: kept apart" % A1.get("pid")) in fl, fl[-800:])
@@ -223,7 +223,7 @@ ok("post_no_items", run.merge_run_items(S6) is False)
 def run_match(d, extra=()):
     return subprocess.run([sys.executable, os.path.join(I, "match.py"), os.path.join(d, "state.json"), "in/as_today.json",
                            "in/wards.json", "in/ams.json", "out", "--date", "07.09.2026", "--roster", "in/roster.txt",
-                           "--update-text", "in/id_email.txt"] + list(extra), cwd=d, capture_output=True, text=True)
+                           "--update-text", "in/id_email.txt", "in/service_list.json"] + list(extra), cwd=d, capture_output=True, text=True)
 
 
 # ---------------- 7. rule B re-entry from a Cs ID handoff row gets the AS age by MRN ----------------
@@ -263,7 +263,7 @@ for p in y.get("patients", []):
         p["age"] = "71"
 json.dump(y, open(os.path.join(AM, "in", "as_yday.json"), "w", encoding="utf-8"))
 r = subprocess.run([sys.executable, os.path.join(I, "match.py"), os.path.join(AM, "state.json"), "MISSING", "in/wards.json",
-                    "in/ams.json", "out", "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt",
+                    "in/ams.json", "out", "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt", "in/service_list.json",
                     "--as-yday", "in/as_yday.json", "--as-missing"], cwd=AM, capture_output=True, text=True)
 ok("as_missing_match_runs", r.returncode == 0, r.stdout[-500:] + r.stderr[-1500:])
 cen = json.load(open(os.path.join(AM, "out", "census.json"), encoding="utf-8"))

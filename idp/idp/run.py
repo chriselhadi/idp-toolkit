@@ -47,7 +47,13 @@ prep (after the morning gather; inputs under in/):
                  --last-delta-sent $(cat in/last_delta_sent.txt), --as-yday in/as_yday.json (if present),
                  --update-text in/email_today.txt in/service_list.json; --as-missing: yesterday's list for rooms only,
                  no delta, the state records the missed day (rule C); out/peds_cs_id.json -> one [membership] run item per fresh
-                 Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]
+                 Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]; --service-lists
+                 in/service_lists/*.json (every other service list file since the last run) and --edits in/edits.json
+                 (app 'Final note on leaving the ID list' edits): removals from the last run's day on; out/membership_q.json ->
+                 one [membership] run item per patient and run: a stale handoff tag of a removed patient (once per
+                 removal), update email free text (ask-only: never removes or re-enters), a removed patient back on
+                 the roster, a patient dropped after 2 complete runs absent from every source; [note] items for a
+                 doc that paused the count and for malformed removal sources (Chris 10.12.2026)
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt
   fellow edits   in/service_list.json + out/census.json -> out/fellow_edits.txt/.json: fellow-edited write-ups of census
                  patients (pid, else MRN), the text as written (ASCII folded), Plan block first, labelled "Service list,
@@ -355,6 +361,57 @@ def add_run_items(S, items, append=False):
 WARD_SLOTS = [("floors", "floors"), ("icu", "ICU"), ("cardio", "cardiology"), ("neuro", "neurology"), ("peds", "Pediatrics Handoff")]
 
 
+def _dm(iso):
+    return "%s/%s" % (iso[8:10], iso[5:7]) if iso and len(iso) >= 10 else "?"
+
+
+def membership_item(x):
+    """A [membership] run item from match.py's out/membership_q.json (Chris 10.12.2026)."""
+    if x.get("kind") == "reentry_mrn":   # rounds 12, 15: a row under a different MRN than the removed record
+        ev = (" %s after the removal %s" % (x.get("event"), _dm(x.get("removed_on")))) if x.get("event") else ""
+        ro = (" Today's ID list also names them (room %s): is that line this patient?" % x["roster_room"]) if x.get("roster_room") else ""
+        return ("[membership] %s %s: %s handoff %s row%s carries a different MRN (%s; that record: MRN %s): kept off the list; "
+                "back on the list today by that row (same patient, re-add) or a new patient with the same name?%s"
+                % (x.get("room") or "?", x.get("name") or "?", x.get("doc") or "?", x.get("tag") or "Cs ID", ev,
+                   x.get("row_mrn") or "?", x.get("mrn") or "?", ro))
+    if x.get("kind") == "reentry_name":   # round 11: a re-entry by name alone, withheld
+        return ("[membership] %s %s: %s handoff %s row %s after the removal %s names them by name only (that record: MRN %s): "
+                "kept off the list; same patient (re-add) or a new patient with the same name?"
+                % (x.get("room") or "?", x.get("name") or "?", x.get("doc") or "?", x.get("tag") or "Cs ID", x.get("event") or "",
+                   _dm(x.get("removed_on")), x.get("mrn") or "?"))
+    if x.get("kind") == "name_check":   # round 8: a line that only resembles a removed record
+        other = ("%s (%s)" % (x.get("other") or "?", x["other_is"])) if x.get("other_is") else "the removed %s" % (x.get("other") or "?")
+        return "[membership] %s %s: %s \"%s\" is not %s by its name words: %s" % (
+            x.get("room") or "?", x.get("name") or "?", ("%s handoff row" % x["doc"]) if x.get("doc") else "roster line",
+            x.get("line") or "?", other, "same patient?" if x.get("doc") else "added as a new patient; same patient?")
+    if x.get("kind") == "note":   # round 6: malformed inputs read as absent
+        return "[note] " + str(x.get("text") or "")
+    if x.get("kind") in ("email", "doa_transfer", "as_nodate"):
+        why = x.get("why") or {"doa_transfer": "%s handoff %s row with an admission date after the removal %s, but the row tells of a "
+                                               "transfer (same stay?): re-add?" % (x.get("doc") or "?", x.get("tag") or "Cs ID", _dm(x.get("removed_on"))),
+                               "as_nodate": "off the list since %s, on the AS list (%s) with orders that carry no start date: re-add?"
+                                            % (_dm(x.get("removed_on")), x.get("drugs") or "?")}.get(x.get("kind"), "re-add?")
+        line = (' update email %s: "%s":' % (_dm((x.get("ts") or "")[:10]), x.get("line"))) if x.get("line") else ""
+        return "[membership] %s %s:%s %s" % (x.get("room") or "?", x.get("name") or "?", line, why)
+    if x.get("kind") == "paused":   # round 4: a handoff doc short or missing paused the absence count
+        return "[note] Absence count paused today: the %s doc was %s with %s patient row(s) (last runs %s)" % (
+            x.get("slot"), x.get("status"), x.get("rows"), ", ".join(str(r) for r in x.get("hist") or []) or "none")
+    if x.get("kind") == "discharge":   # ask-only free text (Chris 10.12.2026): a line in an update email, nothing changed
+        src = ('update email %s: "%s":' % (_dm((x.get("ts") or "")[:10]), x.get("line"))) if x.get("ts") else ('"%s":' % x.get("line"))
+        return "[membership] %s %s: %s %s" % (x.get("room") or "?", x.get("name") or "?", src,
+                                              x.get("why") or "discharged or signed off? remove from the list?")
+    if x.get("kind") == "roster":   # round 5: removed by us, back on the app's list with no event since
+        return ("[membership] %s %s: on today's roster (service list) but removed %s (that record: room %s, MRN %s) with no event "
+                "since: kept off the list; back on the list, or a new patient with the same name?"
+                % (x.get("room") or "?", x.get("name") or "?", _dm(x.get("removed_on")), x.get("old_room") or "?", x.get("mrn") or "?"))
+    if x.get("kind") == "dropped":
+        return "[membership] %s %s: dropped from the ID list, %s; reply keep to restore" % (
+            x.get("room") or "?", x.get("name") or "?", x.get("reason") or "absent from every source on 2 complete runs")
+    return ("[membership] %s %s: %s handoff %s row, same stay as the removal %s (no event dated after it): kept off the "
+            "list; re-consulted?" % (x.get("room") or "?", x.get("name") or "?", x.get("doc") or "?", x.get("tag") or "Cs ID",
+                                     _dm(x.get("removed_on"))))
+
+
 def ward_read_items(stats):
     """[note] run items for the ward docs (05.12.2026): one per slot missing today, one per doc that looks like a
     failed read (0 patient rows, or over 20 table lines with fewer rows than a quarter of them)."""
@@ -517,6 +574,13 @@ def prep_steps(a, S):
         argv += ["--allow-orphans"]
     if wstats:
         argv += ["--ward-stats", wstats]
+    # 10.12.2026: every removal since the last run: the other service list files (in/service_lists/*.json) and the app
+    # edits carrying a 'Final note on leaving the ID list' (in/edits.json, collected above)
+    svcs = sorted(glob.glob(S.p("in", "service_lists", "*.json")))
+    if svcs:
+        argv += ["--service-lists"] + svcs
+    if S.has("in", "edits.json"):
+        argv += ["--edits", S.p("in", "edits.json")]
     if S.has("in", "orphans_ok.txt"):
         argv += ["--orphans-confirmed", S.p("in", "orphans_ok.txt")]
     S.n += 1
@@ -535,7 +599,11 @@ def prep_steps(a, S):
                           % (x.get("name") or "?", x.get("tag") or "Cs ID") for x in pc], append=True)
         S.note("pediatrics", "%d [membership] run item(s): fresh Pediatrics Handoff Cs ID rows not on the service" % len(pc))
     fl = open(S.p("out", "flags.txt"), encoding="utf-8").read().splitlines() if S.has("out", "flags.txt") else []
-    for k in ("removed:", "re-entered:", "possibly gone:", "kept:"):
+    mq = jload(S.p("out", "membership_q.json"), []) if S.has("out", "membership_q.json") else []
+    if mq:   # Chris 10.12.2026: one question per removal for a stale handoff tag; one line per patient dropped for absence
+        add_run_items(S, [membership_item(x) for x in mq], append=True)
+        S.note("membership", "%d [membership] run item(s) from out/membership_q.json" % len(mq))
+    for k in ("removed:", "re-entered:", "not re-entered:", "possibly gone:", "kept:"):
         c = sum(1 for f in fl if f.startswith(k))
         if c:
             S.note("membership", "%d %s line(s) in out/flags.txt" % (c, k.rstrip(":")))
@@ -670,6 +738,8 @@ def build(a, S):
     argv = [T("id_list.py"), S.p("out", "roster_out.txt"), "--date", D]
     if S.has("in", "state.json"):
         argv[2:2] = ["--state", S.p("in", "state.json")]
+    if S.has("out", "census.json"):   # 10.12.2026: a patient re-entered today keeps (new)
+        argv += ["--census", S.p("out", "census.json")]
     o = S.run("id_list", argv, tee="out/id_list_email.txt", summary="out/id_list_email.txt written")
     S.note("id_list", "%d patient line(s) under %d group header(s)" % (
         sum(1 for l in o.splitlines() if l.strip() and not l.endswith(":")), sum(1 for l in o.splitlines() if l.endswith(":"))))

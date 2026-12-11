@@ -247,6 +247,8 @@ if STAGE and os.path.isdir(STAGE):
     shutil.copytree(STAGE, S9)
     for f in ("fellow_edits.txt", "fellow_edits.json"):
         open(os.path.join(S9, "out", f), "w").write("stale")
+    if os.path.exists(os.path.join(S9, "in", "service_list.json")):   # the stage carries one since 10.12.2026
+        os.remove(os.path.join(S9, "in", "service_list.json"))
     rc, o = run(os.path.join(I, "run.py"), "prep", "--date", "2026-09-07", "--work", S9)
     ok("f9_stale_removed", rc == 0 and not os.path.exists(os.path.join(S9, "out", "fellow_edits.txt"))
        and not os.path.exists(os.path.join(S9, "out", "fellow_edits.json"))
