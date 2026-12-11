@@ -583,6 +583,27 @@ a1 = run_match("f_also_1", "f_also_0", 1, email=E5, wards=HW(1))
 ok("f_also_lines_stay_unseen", [q["evidence"] for q in a0["q"]] == ["handoff"] and [q["evidence"] for q in a1["q"]] == ["email"]
    and all("email line %d" % i in a1["q"][0]["detail"] for i in range(5)), (a0["q"], a1["q"]))
 
+# a removal entry whose name carries a dose: the notes are shown masked, the state keeps only hashes (no text), the note
+# comes once per entry across days and again on a same-day re-run; checks_R text passes on state_matched and state_new
+DN = svc(0, removed=[{"name": dz("Vanco %d q12h Mike", 1000)}])
+dn0 = run_match("f_dose_note_0", P0(), 0, today_svc=DN)
+dn1 = run_match("f_dose_note_1", "f_dose_note_0", 1, today_svc=DN)
+dnr = rerun("f_dose_note_0", 0)
+ok("f_dose_note_once_masked", [q["kind"] for q in dn0["q"]] == ["note"] and "[dose removed]" in dn0["q"][0]["text"] and not dn1["q"]
+   and [q["kind"] for q in dnr["q"]] == ["note"] and all(len(k) == 16 for k in dn0["state"].get("app_notes", {})), (dn0["q"], dn1["q"], dn0["state"].get("app_notes")))
+import state_io  # noqa: E402
+fin = os.path.join(W, "f_dose_note_synth.py")
+open(fin, "w").write("E = {'pendings': [], 'issues': [], 'abx_other': []}\nSYNTH = {p: dict(E) for p in ('P0001', 'P0004', 'P0005')}\nSIGNED_OFF = {}\n")
+state_io.finalize(os.path.join(W, "f_dose_note_0", "o", "state_matched.json"), fin, os.path.join(W, "f_dose_note_0", "o", "census.json"),
+                  "MISSING", iso(0), os.path.join(W, "f_dose_note_state_new.json"))
+crs = [subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", f], capture_output=True, text=True)
+       for f in (os.path.join(W, "f_dose_note_0", "o", "state_matched.json"), os.path.join(W, "f_dose_note_state_new.json"))]
+ok("f_dose_note_state_passes_checks_R", all(r.returncode == 0 for r in crs), [r.stdout[-300:] for r in crs])
+# two entries whose masked notes would read the same are still two notes (the key hashes the raw text)
+DN2 = svc(0, removed=[{"name": dz("Vanco %d q12h Mike", 1000)}, {"name": dz("Vanco %d q12h Mike", 2000)}])
+dn2 = run_match("f_dose_note_two", P0(), 0, today_svc=DN2)
+ok("f_dose_note_two_entries_two_keys", len(dn2["state"].get("app_notes", {})) == 4, dn2["state"].get("app_notes"))
+
 # a memo from before the per-line keys: the lines of that date or earlier count as asked
 LEG = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0)))
 l1 = run_match("f_legacy_same", LEG(), 1, email="=== %sT07:00:00Z\nMike Member readmitted\n" % iso(0))

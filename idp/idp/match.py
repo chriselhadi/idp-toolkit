@@ -1471,13 +1471,16 @@ def main():
     for pid in extra.get("undated") or []:
         notes.add("an app final note with no usable time (%s): not applied" % pid)
     # each note once: the run that first reads it (a same-day re-run repeats it); it stays in the state while it lasts
+    # the state keeps a hash of each note's raw text (every identifier of the entry in it), never the text itself; the
+    # note shown is masked (no dose from an entry name ever reaches the state or a run item)
     seen0 = state.get("app_notes") if isinstance(state.get("app_notes"), dict) else {}
-    seen = {n: seen0[n] if isinstance(seen0.get(n), str) else today for n in notes}
+    keyed = {hashlib.sha1(n.encode("utf-8")).hexdigest()[:16]: n for n in notes}
+    seen = {k: seen0[k] if isinstance(seen0.get(k), str) else today for k in keyed}
     if seen:
         state["app_notes"] = seen
     else:
         state.pop("app_notes", None)
-    notes = sorted(n for n in notes if seen[n] == today)
+    notes = sorted(mask_doses(keyed[k]) for k in keyed if seen[k] == today)
     if notes:
         member_q.append({"kind": "note", "text": "App removals read as absent: " + "; ".join(notes)})   # every new one shown
     for q in member_q:   # one place: a memo stands for a question that is in the final list
