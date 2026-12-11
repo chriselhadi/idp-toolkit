@@ -365,6 +365,9 @@ def membership_item(x):
     (kept off, re-add?) or a [note] for removal entries read as absent."""
     if x.get("kind") == "note":
         return "[note] " + str(x.get("text") or "")
+    if x.get("kind") == "plan_note":
+        return "[membership] %s %s (MRN %s): %s: discharged or signed off? remove from the list?" % (
+            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("detail") or "?")
     also = ("; also %s" % "; ".join(x["also"])) if x.get("also") else ""
     return ("[membership] %s %s (MRN %s): removed in the app %s; %s%s: kept off the list; re-add?"
             % (x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", _dm(x.get("removed_on")), x.get("detail") or "?", also))

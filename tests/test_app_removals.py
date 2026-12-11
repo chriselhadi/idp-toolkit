@@ -162,13 +162,24 @@ def memo_inv(o, day):
 
 
 # ======================================================================= 1. matching (in process)
-R = {"P0004": rec("Mike Member", "800004"), "P0005": rec("Nora Kettle", "800005"), "P0006": rec("Nora Kettle", ""),
-     "P0007": rec("Oscar Lantern", "")}
+R = {"P0004": dict(rec("Mike Member", "800004"), aliases=["\u0645\u0627\u064a\u0643 \u0645\u0645\u0628\u0631"]),
+     "P0005": rec("Nora Kettle", "800005"), "P0006": rec("Nora Kettle", ""), "P0007": rec("Oscar Lantern", ""),
+     "P0008": rec("\u0627\u0645\u064a\u0646 \u0643\u062a\u0644", "")}
 for name, q, want in [
         ("pid", {"pid": "P0004"}, ("one", "P0004")), ("pid_loose", {"pid": "p4"}, ("one", "P0004")),
         ("pid_int", {"pid": 4}, ("one", "P0004")),
         ("pid_mrn_confirms", {"pid": "P0004", "mrn": "0800004"}, ("one", "P0004")),
-        ("pid_other_mrn_asks", {"pid": "P0004", "mrn": "800005"}, ("amb", ["P0004", "P0005"])),
+        ("pid_other_mrn_alone_decides", {"pid": "P0004", "mrn": "800005"}, ("one", "P0004")),
+        ("pid_spelling_decides", {"pid": "P0004", "name": "Mike Membr"}, ("one", "P0004")),
+        ("pid_name_and_mrn_contradict_asks", {"pid": "P0004", "mrn": "800005", "name": "Nora Kettle"}, ("amb", ["P0004", "P0005", "P0006"])),
+        ("mrn_no_record_falls_to_name_without_mrn", {"mrn": "800077", "name": "Oscar Lantern"}, ("one", "P0007")),
+        ("mrn_no_record_never_a_record_with_another_mrn", {"mrn": "800077", "name": "Mike Member"}, ("none", "MRN 800077 is no record")),
+        ("name_surname_only", {"name": "Lantern"}, ("none", "name 'Lantern' is no record")),
+        ("name_first_only", {"name": "Oscar"}, ("none", "name 'Oscar' is no record")),
+        ("name_baby", {"name": "Baby Oscar Lantern"}, ("none", "name 'Baby Oscar Lantern' is no record")),
+        ("arabic_alef_and_harakat", {"name": "\u0623\u064e\u0645\u064a\u0646  \u0643\u062a\u0644"}, ("one", "P0008")),
+        ("arabic_entry_against_alias", {"name": "\u0645\u0627\u064a\u0643 \u0645\u0645\u0628\u0631"}, ("one", "P0004")),
+        ("arabic_vs_latin_none", {"name": "\u0646\u0648\u0631\u0627 \u0644\u0627\u0646\u062a\u0631\u0646"}, ("none", "name '\u0646\u0648\u0631\u0627 \u0644\u0627\u0646\u062a\u0631\u0646' is no record")),
         ("mrn", {"mrn": "800004", "name": "Someone Else"}, ("one", "P0004")),
         ("mrn_never_by_name", {"mrn": "800099", "name": "Mike Member"}, ("none", "MRN 800099 is no record")),
         ("name_exact", {"name": "Oscar Lantern"}, ("one", "P0007")),
@@ -188,6 +199,16 @@ J(ed, {"edits": [{"pid": "P0005", "kind": "plan", "at": at(0, 7), "fields": {"Pl
                  {"pid": "P0004", "kind": "plan", "at": at(0, 7), "fields": {"Plan": "Continue Mero."}}]})
 lr = match.load_removals([], ed, iso(-1), iso(0), None)
 ok("m_final_note", lr["notes"] == [{"pid": "P0005", "at": at(0, 7)}], lr)
+# every shape of the app's final note (a plan edit; case, dash, colon, 'on'/'the' vary); 'finalise' marks an AMS block
+# ready, never a departure; a plan saying discharged without the start is a question (plan_dc), never a removal
+FN = [("plan", "Final note on leaving the ID list 10/09/26: cured", True), ("plan", "FINAL NOTE ON LEAVING THE ID LIST", True),
+      ("plan", "final note - leaving ID list 10/09", True), ("plan", "Final note: leaving the ID list", True),
+      ("finalise", "Final note on leaving the ID list", False), ("plan", "Continue Mero, final note pending", False),
+      ("plan", "Discharged home today", "dc"), ("plan", "ID signed off", "dc")]
+J(ed, {"edits": [{"pid": "P%04d" % (20 + i), "kind": k, "at": at(0, 7), "fields": {"Plan": t}} for i, (k, t, _) in enumerate(FN)]})
+lr = match.load_removals([], ed, iso(-1), iso(0), None)
+ok("m_final_note_shapes", sorted(n["pid"] for n in lr["notes"]) == ["P%04d" % (20 + i) for i, x in enumerate(FN) if x[2] is True]
+   and sorted(n["pid"] for n in lr["plan_dc"]) == ["P%04d" % (20 + i) for i, x in enumerate(FN) if x[2] == "dc"], lr)
 
 # ======================================================================= 2. removal sources
 o = run_match("rm_today", P0(), 0, today_svc=svc(0, removed=[{"pid": "P0004", "name": "Mike Member", "mrn": "800004", "removed_at": at(0, 7)}]))
@@ -203,6 +224,32 @@ ok("rm_read_by_an_earlier_run_not_again", "P0004" in o["census"], o["flags"])
 o = run_match("rm_final_note", P0(), 0, edits={"edits": [{"pid": "P0004", "kind": "plan", "at": at(0, 7),
                                                          "fields": {"Plan": "Final note on leaving the ID list: cured."}}]})
 ok("rm_app_final_note", "P0004" not in o["census"] and any("removed by a fellow in the app (final note %s)" % iso(0) in f for f in o["flags"]), o["flags"])
+# the latest removal wins over a re-add in between (on the roster or not)
+RM1 = lambda: dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-1),
+                                    archived_reason="removed by a fellow in the service list (%s)" % iso(-1), removed_at=at(-1, 5)))
+for tag, ro in (("rm_readd_then_removed_off_roster", RO), ("rm_readd_then_removed_on_roster", RO_M)):
+    o = run_match(tag, RM1(), 0, roster=ro, svcs=[svc(-1, removed=[{"pid": "P0004", "removed_at": at(-1, 5)}]),
+                                                  svc(-1, patients=[{"pid": "P0004", "name": "Mike Member", "updated_at": at(-1, 10)}]),
+                                                  svc(-1, removed=[{"pid": "P0004", "removed_at": at(-1, 15)}])])
+    ok(tag, "P0004" not in o["census"] and not any(f.startswith("re-entered: P0004") for f in o["flags"]), o["flags"])
+o = run_match("rm_removed_then_readded_later", RM1(), 0, svcs=[svc(-1, removed=[{"pid": "P0004", "removed_at": at(-1, 15)}]),
+                                                              svc(0, patients=[{"pid": "P0004", "name": "Mike Member", "updated_at": at(0, 6)}])])
+ok("rm_readd_after_the_latest_removal_back", "P0004" in o["census"], o["flags"])
+# an entry that fits two records does not veto another entry that names a record by pid; an MRN entry falls back to
+# the name for a record with no MRN
+o = run_match("rm_amb_no_veto", dict(P0(), P0009=rec("Mike Member", "", "709")), 0, roster=RO_M + "709 Mike Member CH\n",
+              today_svc=svc(0, removed=[{"pid": "P0004", "removed_at": at(0, 7)}, {"name": "Mike Member", "removed_at": at(0, 8)}]))
+ok("rm_ambiguous_entry_no_veto_of_a_pid_entry", "P0004" not in o["census"] and "P0009" in o["census"] and [q["kind"] for q in o["q"]] == ["note"], (o["census"], o["q"]))
+o = run_match("rm_mrn_falls_to_name", dict(P0(), P0004=rec("Mike Member", "")), 0, roster=RO_M,
+              today_svc=svc(0, removed=[{"name": "Mike Member", "mrn": "800004", "removed_at": at(0, 7)}]))
+ok("rm_mrn_entry_record_without_mrn", "P0004" not in o["census"], o["flags"])
+# a plan note saying discharged without the final-note start: one question, the patient stays on; asked once per note
+o = run_match("plan_dc", P0(), 0, edits={"edits": [{"pid": "P0004", "kind": "plan", "at": at(0, 7), "fields": {"Plan": "Discharged home today."}}]})
+ok("plan_dc_one_question_stays_on", "P0004" in o["census"] and [q["kind"] for q in o["q"]] == ["plan_note"]
+   and runmod.membership_item(o["q"][0]).endswith("discharged or signed off? remove from the list?"), o["q"])
+ok("plan_dc_rerun_same", key(rerun("plan_dc", 0)) == key(o), key(o))
+o2 = run_match("plan_dc_next", "plan_dc", 1, edits={"edits": [{"pid": "P0004", "kind": "plan", "at": at(0, 7), "fields": {"Plan": "Discharged home today."}}]})
+ok("plan_dc_asked_once_per_note", not o2["q"] and "P0004" in o2["census"], o2["q"])
 P2 = dict(P0(), P0006=rec("Nora Kettle", "", "706"))
 o = run_match("rm_ambiguous", P2, 0, roster=RO + "706 Nora Kettle CH\n", today_svc=svc(0, removed=[{"name": "Nora Kettle", "removed_at": at(0, 7)}]))
 ok("rm_ambiguous_entry_removes_nobody", {"P0005", "P0006"} <= set(o["census"]) and [q["kind"] for q in o["q"]] == ["note"]
@@ -239,7 +286,7 @@ for k in EV:
        and not any(f.startswith("re-entered: P0004") for f in o["flags"]) and memo_inv(o, 0)
        and o["state"]["patients"]["P0004"].get("asked_" + k) == iso(-3), (o["census"], o["q"], o["flags"]))
 ok("ev_question_wording", runmod.membership_item([q for q in out("ev_handoff")["q"] if q.get("pid") == "P0004"][0]).startswith(
-    "[membership] 712 Mike Member (MRN 800004): removed in the app %s; floors handoff Cs ID row (%s): kept off the list; re-add?" % (dm(-3), dm(0))),
+    "[membership] 712 Mike Member (MRN 800004): removed in the app %s; floors handoff Cs ID row of %s: kept off the list; re-add?" % (dm(-3), match._dmon(iso(0)))),
    out("ev_handoff")["q"])
 o = run_match("ev_none", RM(), 0)
 ok("ev_none_no_question", "P0004" not in o["census"] and not o["q"], o["q"])
@@ -283,6 +330,67 @@ d4 = run_match("days_4", "days_3", 4, roster=kw["roster"], asl=kw["asl"],
 ok("days_readded_in_the_app_back", "P0004" in d4["census"] and any(f.startswith("re-entered: P0004 re-added in the app (service list %s)" % iso(4)) for f in d4["flags"])
    and not qk(d4), (d4["census"], d4["flags"]))
 ok("days_rerun_readd_same", key(rerun("days_4", 4)) == key(d4), (key(d4), key(out("days_4_rerun"))))
+
+# a new date asks again: the same tag every day is asked once; a readmission (the row's own DOA after the removal),
+# a later AS order start or a later email is a new question; the reconciliation key changes with the date
+RM2 = lambda: dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-2),
+                                    archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3, 18)))
+HW = lambda day, doa=None: [dict(w, text=w["text"].replace(dm(0), dm(day)), cells={"SYNTHESIS": w["cells"]["SYNTHESIS"].replace(dm(0), dm(day))}) for w in FILL] + \
+    [dict(ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day)), doa=doa)]
+e0 = run_match("ev_date_0", RM2(), 0, wards=HW(0))
+e1 = run_match("ev_date_1", "ev_date_0", 1, wards=HW(1))
+e2 = run_match("ev_date_2", "ev_date_1", 2, wards=HW(2, doa=dm(2)))
+e3 = run_match("ev_date_3", "ev_date_2", 3, wards=HW(3, doa=dm(2)))
+ok("ev_new_date_asks_again", [len(o["q"]) for o in (e0, e1, e2, e3)] == [1, 0, 1, 0] and all(memo_inv(o, n) for n, o in enumerate((e0, e1, e2, e3))),
+   [o["q"] for o in (e0, e1, e2, e3)])
+import recon  # noqa: E402
+k0, k2 = (recon.item_key("membership", "need", runmod.membership_item(o["q"][0])) for o in (e0, e2))
+ok("ev_recon_key_changes_with_the_date", k0 != k2, (runmod.membership_item(e0["q"][0]), runmod.membership_item(e2["q"][0])))
+a0 = run_match("ev_as_0", RM2(), 0, asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)])
+a1 = run_match("ev_as_1", "ev_as_0", 1, asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)], yday={"list_date": iso(0), "patients": [AK]})
+a2 = run_match("ev_as_2", "ev_as_1", 2, asl=[AK, as_pt("Mike Member", "800004", "712", ["Mero"], 2)], yday={"list_date": iso(1), "patients": [AK]})
+ok("ev_as_later_start_asks_again", [len(o["q"]) for o in (a0, a1, a2)] == [1, 0, 1], [o["q"] for o in (a0, a1, a2)])
+# a record removed by a fellow before this version (no removed_at): it sticks too, a question instead of the old re-entry
+OLD = lambda: dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-20),
+                                    archived_reason="removed by a fellow in the service list (%s)" % iso(-21)))
+o = run_match("ev_main_era_record", OLD(), 0, wards=HW(0))
+ok("ev_main_era_removal_sticks_asks", "P0004" not in o["census"] and [q["evidence"] for q in o["q"]] == ["handoff"], (o["census"], o["q"]))
+
+# fuzz: removals, re-adds (by pid or a misspelt name with the pid) and later removals across 4 days, with evidence;
+# the record is on the census exactly when its latest app event is a re-add; one question at most; re-runs and other
+# orders give the same result; the memo invariant holds
+import random  # noqa: E402
+rng, bad, nseq = random.Random(7), [], 10
+for sq in range(nseq):
+    prev, events = P0(), []   # events: (time, 'rm' | 'add')
+    for day in range(4):
+        kinds = sorted(rng.sample(list(EV), rng.randint(0, 4)), key=match.EVIDENCE_ORDER.index)
+        kw = inputs(kinds, rng.randint(0, 5))
+        if "wards" in kw:
+            kw["wards"] = [dict(w, text=w["text"].replace(dm(0), dm(day)), cells={"SYNTHESIS": w["cells"]["SYNTHESIS"].replace(dm(0), dm(day))}) for w in kw["wards"]]
+        if kw.get("email"):
+            kw["email"] = kw["email"].replace(iso(0), iso(day))
+        rm, pts = [], []
+        for _ in range(rng.randint(0, 2)):
+            t = at(day, rng.choice([5, 8, 11, 14]))
+            if rng.random() < 0.55:
+                rm.append({"pid": "P0004", "removed_at": t}); events.append((t, "rm"))
+            else:
+                pts.append({"pid": "P0004", "name": rng.choice(["Mike Member", "Mike Membr"]), "updated_at": t}); events.append((t, "add"))
+        rng.shuffle(rm)
+        tag = "fz%d_%d" % (sq, day)
+        o = run_match(tag, prev, day, today_svc=svc(day, removed=rm), svcs=[svc(day, patients=pts)] if pts else (), **kw)
+        o2 = run_match(tag + "_o", prev, day, today_svc=svc(day, removed=list(reversed(rm))), svcs=[svc(day, patients=pts)] if pts else (),
+                       **dict(kw, wards=list(reversed(kw["wards"])), asl=list(reversed(kw["asl"]))))
+        rr = rerun(tag, day)
+        last = max(events)[1] if events else "add"
+        qs = [q for q in o["q"] if q.get("pid") == "P0004"]
+        if ("P0004" in o["census"]) != (last == "add"):
+            bad.append((tag, "census", events[-3:], o["flags"][-4:]))
+        if len(qs) > 1 or key(o) != key(o2) or key(o) != key(rr) or not memo_inv(o, day):
+            bad.append((tag, "one question / order / re-run / memo", qs))
+        prev = tag
+ok("fuzz_removals_readds_evidence", not bad, bad[:4])
 
 if FAILED:
     print("%d check(s) failed: %s" % (len(FAILED), ", ".join(FAILED)))

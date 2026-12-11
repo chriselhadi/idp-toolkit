@@ -625,8 +625,15 @@ def names_equal(a, b):
     wa, wb = _entry_words(a), _entry_words(b)
     if wa or wb:
         return wa == wb
-    ta, tb = " ".join(_clean_name(a).split()), " ".join(_clean_name(b).split())
+    ta, tb = _arabic_fold(a), _arabic_fold(b)
     return bool(ta) and ta == tb
+
+
+def _arabic_fold(name):
+    """A name with no Latin letter compared as text: spaces folded, the alef forms read as one, harakat and tatweel dropped."""
+    t = re.sub(r"[\u064B-\u0652\u0670\u0640]", "", _clean_name(name))
+    t = re.sub(r"[\u0622\u0623\u0625\u0671]", "\u0627", t)
+    return " ".join(t.split())
 
 
 def same_words(name, rec):
@@ -652,12 +659,16 @@ def svc_resolve(q, recs):
         r, rm = recs[qp], mrn_norm(recs[qp].get("mrn"))
         if qm and rm and qm == rm:
             return "one", qp   # the MRN confirms the pid
-        if (qm and rm and qm != rm) or (qn and not name_is(r)):   # another MRN always asks
-            # a pid whose record carries another name (a stale or reused pid) or another MRN: ask
+        if (qm and rm and qm != rm) and (qn and not name_is(r)):
+            # the pid decides, unless the entry's MRN AND its name are both another patient's (a stale or reused pid): ask
             return "amb", [qp] + [k for k, x in recs.items() if k != qp and ((qm and mrn_norm(x.get("mrn")) == qm) or name_is(x))][:3]
         return "one", qp
     if qm:
-        return pick([k for k, x in recs.items() if mrn_norm(x.get("mrn")) == qm], "MRN %s is no record" % qm)
+        hits = [k for k, x in recs.items() if mrn_norm(x.get("mrn")) == qm]
+        if hits or not qn:
+            return pick(hits, "MRN %s is no record" % qm)
+        # no record carries the MRN: the name, among records with no MRN (a record added from the roster has none)
+        return pick([k for k, x in recs.items() if not mrn_norm(x.get("mrn")) and name_is(x)], "MRN %s is no record" % qm)
     if qn:
         return pick([k for k, x in recs.items() if name_is(x)], "name '%s' is no record" % raw)
     return "none", "no pid, MRN or name"
@@ -735,6 +746,11 @@ def _pid(v):
     return "P%04d" % int(m.group(1)) if m else v.strip()
 
 
+FINAL_NOTE = re.compile(r"\s*final\s+note\s*[-:\u2013]?\s*(?:on\s+)?leaving\s+(?:the\s+)?ID\s+list\b", re.I)
+PLAN_DEPARTURE = re.compile(r"\b(?:discharg\w*|signed\s+(?:off|out)|sign\s*-?\s*off|went\s+home|off\s+(?:the\s+|our\s+)?ID\s+list|"
+                            r"passed\s+away|expired)\b", re.I)
+
+
 def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
     """Every removal the run reads (Chris 10.12.2026, 'every removal since the last run'), checked the same way for
     today's service list (`svc_today`, the dict) and the other files since the last run (`svc_paths`), plus the app
@@ -742,7 +758,7 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
     of the last run's day) to the end of tomorrow: an older one was read by an earlier run (reading it again would remove
     a patient who came back since), a later one is an error. A removed[] entry or note with no usable time is a question
     ('undated'), never a removal. Malformed files and entries are read as absent and named in `bad` for a [note]."""
-    out = {"removed": [], "patients": [], "notes": [], "undated": [], "undated_q": [], "bad": []}
+    out = {"removed": [], "patients": [], "notes": [], "undated": [], "undated_q": [], "bad": [], "plan_dc": []}
     lo = _beirut_midnight(cutoff[:10]) if cutoff else None   # the start of the last run's day, Beirut time
     hi = _beirut_midnight((dt.date.fromisoformat(today) + dt.timedelta(days=2)).isoformat()) if today else None
     def in_window(at):
@@ -797,9 +813,16 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
                 continue
             plan = str((e.get("fields") or {}).get("Plan") or "")
             pid = _pid(e.get("pid"))
-            if e.get("kind") != "plan" or not pid or not re.match(r"\s*final note on leaving the ID list", plan, re.I):
+            # the app writes a final note as a plan edit whose Plan starts "Final note on leaving the ID list <dd/mm/yy>"
+            # (any case; spacing, a dash or colon and "on"/"the" may vary); a 'finalise' edit marks an AMS block ready, not a
+            # departure. A plan edit that says discharged or signed off without that start is one question, never a removal
+            if e.get("kind") != "plan" or not pid:
                 continue
             at = e.get("at")
+            if not FINAL_NOTE.match(plan):
+                if PLAN_DEPARTURE.search(plan) and isinstance(at, str) and in_window(at):
+                    out["plan_dc"].append({"pid": pid, "at": at, "text": plan})
+                continue
             if not isinstance(at, str) or not _parse_ts(at):
                 out["undated"].append(pid)   # an undated final note: a question, not a removal
             elif in_window(at):
@@ -818,8 +841,33 @@ def _quote(ln):
 
 APP_REMOVAL = ("removed by a fellow in the service list", "removed by a fellow in the app")
 # the membership fields a same-day re-run restores (run_prev), the once-per-removal question memos among them
-RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at") + tuple(
-    k for e in ("handoff", "as", "email", "roster") for k in ("asked_" + e, "asked_" + e + "_on"))
+RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan", "asked_plan_on") + tuple(
+    k for e in ("handoff", "as", "email", "roster") for k in ("asked_" + e, "asked_" + e + "_on", "asked_" + e + "_ev"))
+
+
+def row_doa_iso(row, today):
+    """The handoff row's own admission date (DOA, dd/mm[/yy]) as YYYY-MM-DD (at most 2 days ahead of today), else ''."""
+    m = re.match(r"\s*(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?", str(row.get("doa") or ""))
+    if not m:
+        return ""
+    t0 = dt.date.fromisoformat(today)
+    try:
+        y = int(m.group(3)) if m.group(3) else t0.year
+        x = dt.date(y + 2000 if y < 100 else y, int(m.group(2)), int(m.group(1)))
+    except ValueError:
+        return ""
+    if not m.group(3) and x > t0 + dt.timedelta(days=2):
+        x = x.replace(year=x.year - 1)
+    return x.isoformat() if x <= t0 + dt.timedelta(days=2) else ""
+
+
+def _dmon(day):
+    """'2026-09-10' -> '10 Sep': the evidence date in a question, in a form the reconciliation key keeps (a new date is
+    a new item, never one Chris already answered)."""
+    try:
+        return dt.date.fromisoformat(str(day)[:10]).strftime("%d %b")
+    except ValueError:
+        return "?"
 
 
 def app_removed(rec):
@@ -832,10 +880,21 @@ def removal_date(rec):
     return _local_date(rec.get("removed_at")) or rec.get("archived") or ""
 
 
+def latest_removal(pid, extra):
+    """(time, 'svc' | 'note') of the latest removal of this record read this run, else None."""
+    ev = [(q.get("removed_at"), "svc") for q in (extra or {}).get("removed_by", {}).get(pid, [])] + \
+         [(n["at"], "note") for n in (extra or {}).get("notes") or [] if n["pid"] == pid]
+    ev = [e for e in ev if _parse_ts(e[0])]
+    return max(ev, key=lambda e: _parse_ts(e[0])) if ev else None
+
+
 def app_readded(rec, pid, extra):
     """The service list entry that lists an app-removed record again after its removal (a fellow re-added them in the
-    app, the way back), else None."""
+    app, the way back), else None. A removal read this run that is newer than the re-add wins."""
     at = rec.get("removed_at") or ((rec.get("archived") or "") + "T00:00:00+02:00")
+    last = latest_removal(pid, extra)
+    if last and _after(last[0], at):
+        at = last[0]
     hits = [p for p in (extra or {}).get("listed_by", {}).get(pid, []) if _after(p.get("updated_at"), at)]
     return sorted(hits, key=lambda p: str(p.get("updated_at")))[-1] if hits else None
 
@@ -849,13 +908,12 @@ def removal_cause(rec, pid, svc, emails, block, extra=None):
     extra = extra if extra is not None else resolve_removals(load_removals([], None, None, None, svc), {pid: rec})
     def back(at):   # listed again, in any file read, after the removal (entries that name this record only)
         return any(_after(p.get("updated_at"), at) for p in extra.get("listed_by", {}).get(pid, []))
-    if not extra.get("amb_by", {}).get(pid):
-        for q in sorted(extra.get("removed_by", {}).get(pid, []), key=lambda q: str(q.get("removed_at"))):
-            if not back(q.get("removed_at")):
-                return "removed by a fellow in the service list (%s)" % _local_date(q.get("removed_at")), q.get("removed_at")
-        for n in sorted(extra.get("notes") or [], key=lambda n: n["at"]):
-            if n["pid"] == pid and not back(n["at"]):
-                return "removed by a fellow in the app (final note %s)" % _local_date(n["at"]), n["at"]
+    # the latest removal of this record decides (an entry that fits more than one record is no removal of anyone, and no
+    # veto of an entry that names this record); a patients[] entry updated after it cancels it
+    last = latest_removal(pid, extra)
+    if last and not back(last[0]):
+        return ("removed by a fellow in the service list (%s)" if last[1] == "svc" else
+                "removed by a fellow in the app (final note %s)") % _local_date(last[0]), last[0]
     for e in emails or []:
         for ln in e["text"].splitlines():
             if SIGNOFF.search(ln) and names_line(ln, rec.get("name") or "", rec.get("mrn")):
@@ -1044,7 +1102,8 @@ def main():
         rec = reg.p[pid]
         if app_removed(rec) and rec["archived"] < today and pid not in readded:
             # removed in the app on an earlier day and on today's roster: kept off, one question (below)
-            evidence.setdefault(pid, []).append({"kind": "roster", "room": room or "?", "detail": "on today's roster (room %s)" % (room or "?")})
+            evidence.setdefault(pid, []).append({"kind": "roster", "room": room or "?", "date": removal_date(rec),
+                                                 "detail": "on today's roster (room %s)" % (room or "?")})
             flags.append("not re-entered: %s (%s) on today's roster, removed in the app %s: kept off" % (rec["name"], pid, ddmm(removal_date(rec))))
             continue
         known = (rec.get("first_seen") or today) < today
@@ -1065,6 +1124,14 @@ def main():
     for pid in sorted(readded):
         rec = reg.p[pid]; prev = rec.get("synth", {})
         if pid not in census:   # on today's roster it came in with the roster's room and fellow above
+            cause, at = removal_cause(rec, pid, svc, emails, blk_mail, extra)
+            if cause:   # not on the roster: today's other removal sources still apply
+                rec["active"] = False; rec["archived"] = today; rec["archived_reason"] = cause
+                if at:
+                    rec["removed_at"] = at
+                removed_today.add(pid); archived_today.append("%s (%s)" % (rec["name"], pid))
+                flags.append("removed: %s (%s): %s" % (rec["name"], pid, cause))
+                continue
             touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
         census[pid]["reentered"] = "re-added in the app (service list %s)" % _local_date(readded[pid].get("updated_at"))
         flags.append("re-entered: %s %s" % (pid, census[pid]["reentered"]))
@@ -1080,7 +1147,7 @@ def main():
                 continue
             hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"))
             if hit and app_removed(rec):
-                evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"], "detail": 'update email %s: "%s"' % (ddmm(em["ts"][:10]), _quote(hit))})
+                evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"][:10], "detail": 'update email of %s: "%s"' % (_dmon(em["ts"]), _quote(hit))})
                 break
             if hit:
                 prev = rec.get("synth", {})
@@ -1121,8 +1188,9 @@ def main():
                     pid = reg.add(p["name"], p["mrn"], today)
                 elif app_removed(reg.p[pid]) and pid not in census:
                     # removed in the app: a new standing order is a question, never a way back (Chris 10.12.2026)
-                    evidence.setdefault(pid, []).append({"kind": "as", "room": p.get("room") or "?",
-                                                         "detail": "new on today's AS list (%s)" % ", ".join(p.get("standing_drugs") or p.get("drugs") or [])})
+                    st0 = max([str(o.get("valid_from") or "")[:10] for o in p.get("orders") or [] if not o.get("once")] or [today]) or today
+                    evidence.setdefault(pid, []).append({"kind": "as", "room": p.get("room") or "?", "date": st0,
+                                                         "detail": "new on today's AS list (%s, from %s)" % (", ".join(p.get("standing_drugs") or p.get("drugs") or []), _dmon(st0))})
                     flags.append("not re-entered: %s new on today's AS list, removed in the app %s: kept off" % (pid, ddmm(removal_date(reg.p[pid]))))
                     continue
                 elif reg.p[pid].get("archived") and pid not in census:
@@ -1206,8 +1274,12 @@ def main():
             nd = row_newest(row, today)
             if pid not in removed_today and arc < today and nd and nd.isoformat() > arc and app_removed(reg.p[pid]):
                 # removed in the app: a handoff row dated after the removal is a question, never a way back (Chris 10.12.2026)
-                evidence.setdefault(pid, []).append({"kind": "handoff", "doc": row.get("doc"), "room": row.get("room") or "?", "date": nd.isoformat(),
-                                                     "detail": "%s handoff %s row (%s)" % (row.get("doc"), "UC ID" if row.get("uc_id") else "Cs ID", ddmm(nd.isoformat()))})
+                # its date for the once-per-date rule: the row's own admission date when after the removal (a
+                # readmission), else the removal date (the same tag every day is asked once)
+                doa0 = row_doa_iso(row, today)
+                evidence.setdefault(pid, []).append({"kind": "handoff", "doc": row.get("doc"), "room": row.get("room") or "?",
+                                                     "date": doa0 if doa0 > removal_date(reg.p[pid]) else removal_date(reg.p[pid]),
+                                                     "detail": "%s handoff %s row of %s" % (row.get("doc"), "UC ID" if row.get("uc_id") else "Cs ID", _dmon(nd.isoformat()))})
             elif pid not in removed_today and arc < today and nd and nd.isoformat() > arc:
                 # rule B: a Cs ID / UC ID row dated after the removal brings the patient back on the service
                 reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""
@@ -1257,20 +1329,36 @@ def main():
     # App removals stick (Chris 10.12.2026): ONE [membership] question per app-removed record per run, for the strongest
     # evidence whose question was not asked yet for this removal (the memos as they stood at the start of the run); the
     # memos are set below, from the final list only
+    # A kind of evidence is asked again for the same removal only when it carries a newer date than the one last asked
+    # (a readmission weeks later is a new question; the same tag or roster line every day is not)
     member_q = []
     for pid in sorted(evidence):
-        rec, rem = reg.p[pid], removal_date(reg.p[pid])
+        rec, rem, sn = reg.p[pid], removal_date(reg.p[pid]), pre_run.get(pid) or {}
         evs = sorted(evidence[pid], key=_ev_key)
         kinds = sorted({x["kind"] for x in evs}, key=EVIDENCE_ORDER.index)
-        open_k = [k for k in kinds if (pre_run.get(pid) or {}).get("asked_" + k) != rem]
+        newest = {k: max(e.get("date") or "" for e in evs if e["kind"] == k) for k in kinds}
+        open_k = [k for k in kinds if sn.get("asked_" + k) != rem or newest[k] > (sn.get("asked_" + k + "_ev") or "")]
         if not open_k:
             continue
-        x = next(e for e in evs if e["kind"] == open_k[0])
-        member_q.append({"kind": "readd", "evidence": open_k[0], "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "",
+        x = max((e for e in evs if e["kind"] == open_k[0]), key=lambda e: e.get("date") or "")   # the newest; ties by _ev_key
+        member_q.append({"kind": "readd", "evidence": open_k[0], "ev_date": newest[open_k[0]], "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "",
                          "room": x.get("room") or (rec.get("synth") or {}).get("_room") or "?", "removed_on": rem,
                          "how": rec.get("archived_reason") or "", "detail": x["detail"],
                          "also": [e["detail"] for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3]})
         flags.append("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), x["detail"]))
+    # an app plan note that says discharged or signed off without the final-note start: one question, never a removal
+    pdc = {}
+    for n in extra.get("plan_dc") or []:
+        if n["pid"] in reg.p and (n["pid"] not in pdc or _after(n["at"], pdc[n["pid"]]["at"])):
+            pdc[n["pid"]] = n
+    for pid in sorted(pdc):
+        rec, n = reg.p[pid], pdc[pid]
+        if pid in removed_today or any(q.get("pid") == pid for q in member_q) or (pre_run.get(pid) or {}).get("asked_plan") == n["at"]:
+            continue
+        member_q.append({"kind": "plan_note", "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "", "at": n["at"],
+                         "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
+                         "detail": "app plan note of %s: \"%s\"" % (_dmon(_local_date(n["at"])), _quote(n["text"]))})
+        flags.append("asked: %s (%s) app plan note says discharged or signed off, not the final note: remove?" % (rec["name"], pid))
     notes = sorted(set(extra.get("bad") or []))
     for pid in sorted(extra.get("amb_by") or {}):
         notes.append("a service list removal fits more than one record (%s): nobody removed" % pid)
@@ -1280,7 +1368,10 @@ def main():
         member_q.append({"kind": "note", "text": "App removals read as absent: " + "; ".join(notes[:6]) + ("; %d more" % (len(notes) - 6) if len(notes) > 6 else "")})
     for q in member_q:   # one place: a memo stands for a question that is in the final list
         if q["kind"] == "readd":
-            r = reg.p[q["pid"]]; r["asked_" + q["evidence"]] = q["removed_on"]; r["asked_" + q["evidence"] + "_on"] = today
+            r = reg.p[q["pid"]]; k = "asked_" + q["evidence"]
+            r[k] = q["removed_on"]; r[k + "_on"] = today; r[k + "_ev"] = q["ev_date"]
+        elif q["kind"] == "plan_note":
+            reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
     mqp = os.path.join(a.out, "membership_q.json")
     if member_q:
         jdump(member_q, mqp)
