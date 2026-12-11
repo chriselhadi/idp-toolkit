@@ -6,7 +6,7 @@ Order: 2nd floor, SCT, NICU, PICU, 3rd floor, 4th floor, (5th, 6th floor), 7th f
 CCU/CSU, then ER and unknown rooms. Rooms sorted within a group; lines kept verbatim, except (4c):
 with --state and --date a "(new)" mark is dropped (and the *room* stars with it) when the record was
 first seen before --date, unless the --email text marks that name (new) today or the --census record re-entered
-today (spec 8.1: (new) = first listed today or re-entered today; Chris 10.12.2026)."""
+today ((new) = first listed today or re-entered today; Chris 10.12.2026)."""
 import sys, re, json, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 GROUPS = ["ER", "2nd floor", "SCT", "NICU", "PICU", "3rd floor", "4th floor A", "4th floor D", "5th floor", "6th floor",

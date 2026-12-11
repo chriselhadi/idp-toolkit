@@ -737,7 +737,7 @@ def build(a, S):
     argv = [T("id_list.py"), S.p("out", "roster_out.txt"), "--date", D]
     if S.has("in", "state.json"):
         argv[2:2] = ["--state", S.p("in", "state.json")]
-    if S.has("out", "census.json"):   # 10.12.2026: a patient re-entered today keeps (new) (spec 8.1)
+    if S.has("out", "census.json"):   # 10.12.2026: a patient re-entered today keeps (new)
         argv += ["--census", S.p("out", "census.json")]
     o = S.run("id_list", argv, tee="out/id_list_email.txt", summary="out/id_list_email.txt written")
     S.note("id_list", "%d patient line(s) under %d group header(s)" % (

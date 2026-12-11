@@ -85,7 +85,7 @@ def uc_is_id(uc, head):
     return bool(re.search(r"under (?:the )?care of (?:Dr\.?\s*)?(?:ID\b|" + ATTENDINGS + ")", head, re.I))
 
 
-# A tag glued to the word before it by the doc export ('Cs IDCs Plastic', 'UC Dr MokhbatCs Nephro', 10.12.2026): a space
+# A tag glued to the word before it by the doc export ('Cs IDCs Plastic', 'UC Dr QuillonCs Nephro', 10.12.2026): a space
 # goes before a 'Cs' (capital C, small s: never CSF, ICS) that follows a letter or a closing bracket and is followed by a
 # space, '.', ':' or 'ID'. Membership must not depend on how the export separates the tags.
 GLUED_CS = re.compile(r"(?<=[A-Za-z)\]])(?=Cs(?:[\s.:]|ID(?![a-z])))")

@@ -243,7 +243,8 @@ ok("d_glued_tag_read", len(rows) == 1 and rows[0]["id_consult"] and "ID" in rows
    and rows[0]["consults"][-1].startswith("Plastic"), rows)
 ok("d_glued_separated_same", parse_wards.id_consulted(*(lambda t: (t, []))(parse_wards.unglue_tags("Cs Endo Cs ID Cs Plastic"))))
 ok("d_name_not_a_tag", not parse_wards.id_consulted(parse_wards.unglue_tags("Name Cs Idris"), ["Idris"]))
-ok("d_uc_glued", parse_wards.uc_is_id("", parse_wards.unglue_tags("Name UC Dr MokhbatCs Nephro")))
+_att = parse_wards.ATTENDINGS.strip("()").split("|")[1].capitalize()   # an attending from the code's own list
+ok("d_uc_glued", parse_wards.uc_is_id("", parse_wards.unglue_tags("Name UC Dr %sCs Nephro" % _att)))
 ok("d_csf_not_split", parse_wards.unglue_tags("CSF leak, ICS use") == "CSF leak, ICS use")
 st0 = J(os.path.join(M, "state.json"))
 st0["patients"]["P0039"] = rec("Kilo Gluemember", "800039", removed=-9)
@@ -252,7 +253,7 @@ J(os.path.join(M, "wards_glue.json"), J(os.path.join(M, "wards.json")) + rows)
 cg, c4, fl4, mq4 = match("a4", state_p="state_glue.json", wards="wards_glue.json")
 ok("d_glued_same_stay_no_reentry", "P0039" not in cg and "P0039" in {o["pid"] for o in c4["cs_id_offlist"]}, fl4)
 
-# id_list keeps (new) on a patient re-entered today (spec 8.1)
+# id_list keeps (new) on a patient re-entered today
 write(os.path.join(M, "roster_out.txt"), "*703* Lima Member (new) CH\n*701* Alpha Member (new) CH\n")
 rc, o = run(os.path.join(I, "id_list.py"), os.path.join(M, "roster_out.txt"), "--state", os.path.join(M, "state.json"),
             "--date", iso(0), "--census", os.path.join(M, "a1", "census.json"))
@@ -405,20 +406,20 @@ ok("r3_one_question_per_patient", "P0005" in ec and len(qp) == len(set(qp)) and 
    and runmod.membership_item([q for q in eq if q["pid"] == "P0005"][0]).endswith("remove from the list?"), eq)
 
 # ======================================================================= round 4 review: quoted text, near names, ID events
-K4 = ["Kilo Brown", "Lima Grey", "Ali Hassan", "Ali Hassani", "Mero Qelvarin", "Rose Will", "Sara Beirut", "Baby Lina Khoury", "Nour Ward"]
+K4 = ["Kilo Brown", "Lima Grey", "Alec Hollow", "Alec Hollows", "Mero Qelvarin", "Rose Will", "Sora Bellow", "Baby Lino Kettle", "Norn Ward"]
 V4 = [("Kilo Brown DC'd", "Kilo Brown", "R"), ("Kilo Brown dc'd home", "Kilo Brown", "R"), ("Kilo Brown: discharge summary done", "Kilo Brown", "A"),
       ("Kilo Brown discharged from ID", "Kilo Brown", "A"), ("Kilo Brown discharged from ID service", "Kilo Brown", "A"),
       ("ID signing off Kilo Brown", "Kilo Brown", "R"), ("Kilo Brown: ID signing off", "Kilo Brown", "R"),
       ("Kilo Brown: ID has signed off, restart Mero", "Kilo Brown", "R"), ("ID has signed off Kilo Brown, restart Mero if fever", "Kilo Brown", "A"),
       ("Kilo Brown sign off pending", "Kilo Brown", "A"), ("Kilo Brown: sign-off pending cultures", "Kilo Brown", "A"),
       ("Kilo Brown discharged vs transferred", "Kilo Brown", "A"), ("Kilo Brown transferred, not discharged", "Kilo Brown", "A"),
-      ("Ali Hassani discharged home", "Ali Hassan", "N"), ("Ali Hassani discharged home", "Ali Hassani", "R"),
-      ("Ali Hassan discharged home", "Ali Hassani", "N"), ("Ali Hassan discharged home", "Ali Hassan", "R"),
+      ("Alec Hollows discharged home", "Alec Hollow", "N"), ("Alec Hollows discharged home", "Alec Hollows", "R"),
+      ("Alec Hollow discharged home", "Alec Hollows", "N"), ("Alec Hollow discharged home", "Alec Hollow", "R"),
       ("Kilo Brown discharged home on Mero Qelvarin's regimen", "Mero Qelvarin", "K"),
-      ("Lima Grey discharged home, Mero 1g q8h for Kilo Brown", "Kilo Brown", "K"), ("Sara Beirut discharged home", "Sara Beirut", "R"),
+      ("Lima Grey discharged home, Mero 1g q8h for Kilo Brown", "Kilo Brown", "K"), ("Sora Bellow discharged home", "Sora Bellow", "R"),
       ("Kilo Brown discharged to Beirut", "Kilo Brown", "A"), ("kilo brown discharged home", "Kilo Brown", "R"),
       ("kilo brown signed off", "Kilo Brown", "R"), ("Mr Kilo Brown discharged home", "Kilo Brown", "R"), ("Mrs Lima Grey discharged", "Lima Grey", "R"),
-      ("Baby Lina Khoury discharged home", "Baby Lina Khoury", "R"), ("> Kilo Brown discharged home", "Kilo Brown", "A"),
+      ("Baby Lino Kettle discharged home", "Baby Lino Kettle", "R"), ("> Kilo Brown discharged home", "Kilo Brown", "A"),
       ("Kilo Brown discharged", "Kilo Brown", "R"), ("Kilo Brown signed off", "Kilo Brown", "R"), ("We signed off Kilo Brown", "Kilo Brown", "R"),
       ("Signed off Kilo Brown", "Kilo Brown", "R"), ("Kilo Brown: signed off by ID", "Kilo Brown", "R"), ("Kilo Brown, signed off", "Kilo Brown", "R"),
       ("Kilo Brown, discharged home today", "Kilo Brown", "R"), ("Kilo Brown 701 discharged", "Kilo Brown", "R"),
@@ -430,18 +431,18 @@ V4 = [("Kilo Brown DC'd", "Kilo Brown", "R"), ("Kilo Brown dc'd home", "Kilo Bro
       ("Discharged: Kilo Brown, Lima Grey", "Lima Grey", "R"), ("Signed off: Kilo Brown", "Kilo Brown", "R"),
       ("Discharged Kilo Brown", "Kilo Brown", "R"), ("Kilo Brown discharged home. ID signed off.", "Kilo Brown", "R"),
       ("Kilo Brown passed away", "Kilo Brown", "A"), ("Kilo Brown expired overnight", "Kilo Brown", "A"),
-      ("Kilo Brown discharged from ICU to floor", "Kilo Brown", "A"), ("Kilo Brown discharged to Nour Ward", "Nour Ward", "K"),
-      ("Nour Ward discharged", "Nour Ward", "R"), ("Rose Will discharged home", "Rose Will", "R"), ("Rose Will be discharged tomorrow", "Rose Will", "A")]
+      ("Kilo Brown discharged from ICU to floor", "Kilo Brown", "A"), ("Kilo Brown discharged to Norn Ward", "Norn Ward", "K"),
+      ("Norn Ward discharged", "Norn Ward", "R"), ("Rose Will discharged home", "Rose Will", "R"), ("Rose Will be discharged tomorrow", "Rose Will", "A")]
 for i, (ln, nm, exp) in enumerate(V4):
     asks_only("r4_dc_%02d" % i, ln, nm, exp, K4)
-ok("r4_twins_ask", matchmod.dc_mention("Baby Khoury discharged home", "Baby Lina Khoury", None, K4 + ["Baby Mira Khoury"]))
+ok("r4_twins_ask", matchmod.dc_mention("Baby Kettle discharged home", "Baby Lino Kettle", None, K4 + ["Baby Mirth Kettle"]))
 for i, ln in enumerate(["Kilo Brown: no ID issues", "Kilo Brown: consultant aware", "Kilo Brown: consult note signed",
                         "Kilo Brown: ID clinic follow-up 20/12", "Kilo Brown seen", "Kilo Brown: ID aware"]):
     ok("r4_not_id_event_%d" % i, matchmod.named_for_id(ln, "Kilo Brown") is None and matchmod.id_event_line(ln, "Kilo Brown") is None, ln)
 for i, ln in enumerate(["Kilo Brown: ID consulted for fever", "Kilo Brown re-consulted", "Kilo Brown seen by ID today",
                         "Kilo Brown: ID following", "Kilo Brown: ID re-involved", "Kilo Brown: ID re-consult requested"]):
     ok("r4_id_event_%d" % i, matchmod.id_event_line(ln, "Kilo Brown"), ln)
-ok("r4_near_name_no_reentry", matchmod.named_for_id("Ali Hassani re-consulted", "Ali Hassan", None, K4) is None)
+ok("r4_near_name_no_reentry", matchmod.named_for_id("Alec Hollows re-consulted", "Alec Hollow", None, K4) is None)
 write(os.path.join(W, "q.txt"), "=== %sT10:00:00Z\nThanks\n> Kilo Brown discharged home\nOn Mon, Fellow wrote:\n701 Kilo Brown CH\n" % iso(0))
 sv, ems = matchmod.load_updates([os.path.join(W, "q.txt")], iso(0))
 ok("r4_quoted_cut", ems and ems[0]["text"].strip() == "Thanks" and "Kilo Brown discharged home" in ems[0]["quoted"]
@@ -495,20 +496,20 @@ FC = [("quoted_gt", "=== %sT10:00:00Z\nThanks, noted.\n\nOn Mon, 7 Dec 2026 at 0
 for tag, em, chk in FC:
     c4, f4, q4 = frun(tag, em, P1(), R1)
     ok("r4_" + tag, chk(c4, f4, q4), (sorted(c4), f4, q4))
-P2 = {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Ali Hassan", "900002", room="702"), "P0003": rec("Ali Hassani", "900003", room="703")}
-c4, f4, q4 = frun("prefix", "=== %sT10:00:00Z\nAli Hassani discharged home\n" % T, P2, "701 Alpha Keeper CH\n702 Ali Hassan CH\n703 Ali Hassani CH\n")
+P2 = {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Alec Hollow", "900002", room="702"), "P0003": rec("Alec Hollows", "900003", room="703")}
+c4, f4, q4 = frun("prefix", "=== %sT10:00:00Z\nAlec Hollows discharged home\n" % T, P2, "701 Alpha Keeper CH\n702 Alec Hollow CH\n703 Alec Hollows CH\n")
 ok("r4_prefix_name", "P0002" in c4 and "P0003" in c4 and "P0003" in q4 and "P0002" not in q4, f4)
 
 # ======================================================================= round 5 review: headers, name order, events, roster loop
 for i, (ln, nm, exp) in enumerate([
-        ("Hassan Ali discharged home", "Ali Hassan", "A"), ("Hassan Ali discharged home", "Hassan Ali", "R"),
-        ("Ovid Tamer discharged home", "Tamer Ovid", "A"), ("Discharged today: Kilo Brown, Lima Grey", "Lima Grey", "R"),
+        ("Hollow Alec discharged home", "Alec Hollow", "A"), ("Hollow Alec discharged home", "Hollow Alec", "R"),
+        ("Ovid Tamber discharged home", "Tamber Ovid", "A"), ("Discharged today: Kilo Brown, Lima Grey", "Lima Grey", "R"),
         ("Discharged today: Kilo Brown, Lima Grey", "Kilo Brown", "R"), ("Discharged today: Kilo Brown, Lima Grei", "Lima Grey", "A"),
         ("Kilo Brown left AMA", "Kilo Brown", "A"), ("Kilo Brown home today", "Kilo Brown", "A"),
         ("Kilo Brown discharged 09/12", "Kilo Brown", "R"), ("Kilo Brown discharged on 9/12", "Kilo Brown", "R"),
-        ("Rami Abu Zelnar discharged home", "Rami Abou Zelnar", "A"), ("Nadia Al Khoury discharged home", "Nadia El Khoury", "A"),
-        ("Sara Home discharged", "Sara Home", "R"), ("Will Back discharged home", "Will Back", "R"), ("Hope May be discharged home", "Hope May", "A")]):
-    asks_only("r5_dc_%02d" % i, ln, nm, exp, ["Ali Hassan", "Hassan Ali", "Tamer Ovid", "Kilo Brown", "Lima Grey"])
+        ("Remo Abu Zephyr discharged home", "Remo Abou Zephyr", "A"), ("Nora Al Kettle discharged home", "Nora El Kettle", "A"),
+        ("Sora Home discharged", "Sora Home", "R"), ("Will Back discharged home", "Will Back", "R"), ("Hope May be discharged home", "Hope May", "A")]):
+    asks_only("r5_dc_%02d" % i, ln, nm, exp, ["Alec Hollow", "Hollow Alec", "Tamber Ovid", "Kilo Brown", "Lima Grey"])
 for i, ln in enumerate(["Kilo Brown: consulted ortho", "Kilo Brown: surgery re-consulted", "Kilo Brown: nephrology consulted",
                         "Kilo Brown: Psych consulted, ID not involved", "Kilo Brown: consulted ID 2 weeks ago, now off abx",
                         "Kilo Brown: we will follow up the cultures"]):
@@ -516,7 +517,7 @@ for i, ln in enumerate(["Kilo Brown: consulted ortho", "Kilo Brown: surgery re-c
 for i, ln in enumerate(["Kilo Brown: nephrology and ID consulted", "Kilo Brown: ortho asked, consulted ID for the wound",
                         "Kilo Brown: ID team re-consulted"]):
     ok("r5_id_event_%d" % i, matchmod.id_event_line(ln, "Kilo Brown"), ln)
-ok("r5_event_name_order", matchmod.id_event_line("Hassan Ali re-consulted", "Ali Hassan") is None)
+ok("r5_event_name_order", matchmod.id_event_line("Hollow Alec re-consulted", "Alec Hollow") is None)
 for i, (txt, new_) in enumerate([
         ("ok\n\nFrom: Fellow Name\nSent: Monday, December 7, 2026 9:00 AM\nTo: ID Team\n\nGolf Will discharged home", "ok"),
         ("Merci\n\nLe lun. 7 déc. 2026 à 09:00, Fellow <f@example.invalid> a écrit :\nGolf Will discharged home", "Merci"),
@@ -666,13 +667,13 @@ c6, f6, q6 = xrun("ST2_absent_list", E0, P1(), R1, state_extra={"absent_runs": [
 ok("r6_ST2_absent_list", notes(q6), q6)
 ok("r6_note_item", runmod.membership_item(notes(q6)[0]).startswith("[note] State absent_runs"), q6)
 # N: names
-PN = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Ra'ed Qelvan", "900002", room="702"),
-              "P0003": rec("Baby of Mira Khoury", "900003", room="NICU3"), "P0005": rec("Mira Khoury", "900005", room="705"),
-              "P0006": rec("Khoury", "900006", room="706"), "P0008": rec("Sami O'Neil", "900008", removed=-9, room="708")}
-RN = "701 Alpha Keeper CH\n702 Ra'ed Qelvan CH\nNICU3 Baby of Mira Khoury CH\n705 Mira Khoury CH\n706 Khoury CH\n"
-for tag, l, want in [("N1_apos", "Raed Qelvan discharged home", ["P0002"]), ("N2_baby", "Baby of Mira Khoury discharged home", ["P0003"]),
-                     ("N3_mother", "Mira Khoury discharged home", ["P0005"]), ("N9_baby_short", "Baby Khoury discharged home", ["P0003"]),
-                     ("N7_oneil", "Sami ONeil: ID re-consulted", ["P0008"]), ("N8_oneil2", "Sami O'Neil: ID re-consulted", ["P0008"])]:
+PN = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Ro'ed Qelvan", "900002", room="702"),
+              "P0003": rec("Baby of Mirth Kettle", "900003", room="NICU3"), "P0005": rec("Mirth Kettle", "900005", room="705"),
+              "P0006": rec("Kettle", "900006", room="706"), "P0008": rec("Sumo O'Nettle", "900008", removed=-9, room="708")}
+RN = "701 Alpha Keeper CH\n702 Ro'ed Qelvan CH\nNICU3 Baby of Mirth Kettle CH\n705 Mirth Kettle CH\n706 Kettle CH\n"
+for tag, l, want in [("N1_apos", "Roed Qelvan discharged home", ["P0002"]), ("N2_baby", "Baby of Mirth Kettle discharged home", ["P0003"]),
+                     ("N3_mother", "Mirth Kettle discharged home", ["P0005"]), ("N9_baby_short", "Baby Kettle discharged home", ["P0003"]),
+                     ("N7_oneil", "Sumo ONettle: ID re-consulted", ["P0008"]), ("N8_oneil2", "Sumo O'Nettle: ID re-consulted", ["P0008"])]:
     c6, f6, q6 = xrun(tag, "=== %sT10:00:00Z\n%s\n" % (T, l), PN(), RN)
     ok("r6_" + tag, sorted(qpids(q6)) == want and "removed:" not in f6 and "P0008" not in c6, (f6, q6))
 # AS: re-entry only on a new drug started after the removal; no start date: a question
@@ -703,16 +704,16 @@ ok("r6_one_question_per_patient", qpids(q6) == ["P0002"] and "P0002" in c6, q6)
 ok("r6_quote_no_dose_no_dash", matchmod._quote("Golf Will - Mero 1 g q8h, d/c home – today") == "Golf Will Mero , d/c home today", matchmod._quote("Golf Will - Mero 1 g q8h, d/c home – today"))
 
 # ======================================================================= round 7: structured removals, strictly
-P7 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Ali Hassan", "900002", room="702"), "P0003": rec("Hassan Ali", "900003", room="703"),
-              "P0005": rec("Tamer Ovid", "900005", room="705"), "P0006": rec("Golf Will", "900006", room="706")}
-R7 = "701 Alpha Keeper CH\n702 Ali Hassan CH\n705 Tamer Ovid CH\n706 Golf Will CH\n"
+P7 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Alec Hollow", "900002", room="702"), "P0003": rec("Hollow Alec", "900003", room="703"),
+              "P0005": rec("Tamber Ovid", "900005", room="705"), "P0006": rec("Golf Will", "900006", room="706")}
+R7 = "701 Alpha Keeper CH\n702 Alec Hollow CH\n705 Tamber Ovid CH\n706 Golf Will CH\n"
 sv7 = lambda rm=(), pt=(): {"last_edit_at": T + "T06:30:00+00:00", "removed": list(rm), "patients": list(pt)}
 rm6 = {"pid": "P0006", "name": "Golf Will", "mrn": "900006", "removed_at": T + "T06:00:00Z"}
 for tag, kw, chk in [
-        ("S1_swap_pid", {"svc": sv7([{"pid": "P0003", "name": "Hassan Ali", "mrn": "900003", "removed_at": T + "T06:00:00+00:00"}])}, lambda c, f, q: "P0002" in c and "P0003" not in c),
-        ("S2_superset_manual", {"svc": sv7([{"pid": None, "name": "Tamer Ovid Hassan", "mrn": "", "removed_at": T + "T06:00:00+00:00"}])},
+        ("S1_swap_pid", {"svc": sv7([{"pid": "P0003", "name": "Hollow Alec", "mrn": "900003", "removed_at": T + "T06:00:00+00:00"}])}, lambda c, f, q: "P0002" in c and "P0003" not in c),
+        ("S2_superset_manual", {"svc": sv7([{"pid": None, "name": "Tamber Ovid Hollow", "mrn": "", "removed_at": T + "T06:00:00+00:00"}])},
          lambda c, f, q: {"P0002", "P0005"} <= c and "removed:" not in f),
-        ("S3_swap_other_file", {"svcs": [sv7([{"pid": "P0003", "name": "Hassan Ali", "mrn": "900003", "removed_at": T + "T06:00:00+00:00"}])]},
+        ("S3_swap_other_file", {"svcs": [sv7([{"pid": "P0003", "name": "Hollow Alec", "mrn": "900003", "removed_at": T + "T06:00:00+00:00"}])]},
          lambda c, f, q: "P0002" in c and "P0003" not in c),
         ("S4_name_only_exact", {"svc": sv7([{"name": "Golf Will", "removed_at": T + "T06:00:00+00:00"}])}, lambda c, f, q: "P0006" not in c),
         ("S5_mrn_differs", {"svc": sv7([{"name": "Golf Will", "mrn": "999999", "removed_at": T + "T06:00:00+00:00"}])}, lambda c, f, q: "P0006" in c),
@@ -747,8 +748,8 @@ ok("r7_note_names_file_and_pid", any("edits.json (P0006: malformed edit)" in n["
    notes(xrun("r7E8b", E0, P7(), R7, edits={"edits": [{"pid": "P0006", "kind": "plan", "fields": None}]})[2])))
 ok("r7_pid_coerced", matchmod._pid(6) == "P0006" and matchmod._pid("P0006") == "P0006" and matchmod._pid(True) == "")
 # omitted from the roster AND removed in the service list: removed by the service list, no block question
-c7, f7, q7 = xrun("omitted_and_removed", "=== %sT07:00:00Z\n701 Alpha Keeper CH\n702 Ali Hassan CH\n705 Tamer Ovid CH\n" % T, P7(),
-                  "701 Alpha Keeper CH\n702 Ali Hassan CH\n705 Tamer Ovid CH\n", svc=sv7([rm6]))
+c7, f7, q7 = xrun("omitted_and_removed", "=== %sT07:00:00Z\n701 Alpha Keeper CH\n702 Alec Hollow CH\n705 Tamber Ovid CH\n" % T, P7(),
+                  "701 Alpha Keeper CH\n702 Alec Hollow CH\n705 Tamber Ovid CH\n", svc=sv7([rm6]))
 ok("r7_omitted_and_removed", "P0006" not in c7 and "removed: Golf Will (P0006): removed by a fellow in the service list" in f7
    and "P0006" not in qpids(q7), (f7, q7))
 # handoff rows of a removed patient (removed 5 days ago)
@@ -786,7 +787,7 @@ ok("r7_id_list_same_record_only", rc == 0 and "703 Lima Member CH" in o and "(ne
 
 # ======================================================================= round 8: one entry, one record
 P8 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"),
-              "P0002": rec("Ali Hassan", "900002", removed=-5, room="702")}
+              "P0002": rec("Alec Hollow", "900002", removed=-5, room="702")}
 R8 = "701 Alpha Keeper CH\n706 Golf Will CH\n"
 AK = as_pt("Alpha Keeper", "900001", "701", [order("Mero", -5)])
 YD8 = {"list_date": iso(-1), "patients": [AK]}
@@ -795,16 +796,16 @@ sv8 = lambda rm=(), pt=(): {"last_edit_at": T + "T06:30:00+00:00", "removed": li
 def cen_names(tag):
     return {(p["pid"], p["name"]) for p in J(os.path.join(X6, tag, "o", "census.json"))["patients"]}
 # the registry's word-order match never re-enters or keeps off the wrong record
-c8, f8, q8 = xrun("R1_as_swap_newmrn", E0, P8(), R8, asl=[AK, as_pt("Hassan Ali", "900099", "709", [order("Vanco", -1)])], yday=YD8)
-ok("r8_R1_as_swap_newmrn", "P0002" not in c8 and any(n == "Hassan Ali" and p not in P8() for p, n in cen_names("R1_as_swap_newmrn")), f8)
-c8, f8, q8 = xrun("R2_as_homonym_newmrn", E0, P8(), R8, asl=[AK, as_pt("Ali Hassan", "900099", "709", [order("Vanco", -1)])], yday=YD8)
-ok("r8_R2_as_homonym_newmrn", "P0002" not in c8 and any(n == "Ali Hassan" and p not in P8() for p, n in cen_names("R2_as_homonym_newmrn")), f8)
-c8, f8, q8 = xrun("R3_roster_swap_new", E0, P8(), R8 + "709 Hassan Ali CH\n")
+c8, f8, q8 = xrun("R1_as_swap_newmrn", E0, P8(), R8, asl=[AK, as_pt("Hollow Alec", "900099", "709", [order("Vanco", -1)])], yday=YD8)
+ok("r8_R1_as_swap_newmrn", "P0002" not in c8 and any(n == "Hollow Alec" and p not in P8() for p, n in cen_names("R1_as_swap_newmrn")), f8)
+c8, f8, q8 = xrun("R2_as_homonym_newmrn", E0, P8(), R8, asl=[AK, as_pt("Alec Hollow", "900099", "709", [order("Vanco", -1)])], yday=YD8)
+ok("r8_R2_as_homonym_newmrn", "P0002" not in c8 and any(n == "Alec Hollow" and p not in P8() for p, n in cen_names("R2_as_homonym_newmrn")), f8)
+c8, f8, q8 = xrun("R3_roster_swap_new", E0, P8(), R8 + "709 Hollow Alec CH\n")
 ok("r8_R3_roster_swap_new", "P0002" not in c8 and [x["kind"] for x in q8 if x.get("kind") == "name_check"] == ["name_check"]
-   and any(n == "Hassan Ali" for p, n in cen_names("R3_roster_swap_new"))
+   and any(n == "Hollow Alec" for p, n in cen_names("R3_roster_swap_new"))
    and runmod.membership_item([x for x in q8 if x["kind"] == "name_check"][0]).endswith("added as a new patient; same patient?"), (f8, q8))
 c8, f8, q8 = xrun("R4_handoff_swap_doa", E0, P8(), R8, wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False),
-                  ward("Golf Will", "706", "(%s) ok" % dm(0), consult=False), ward("Hassan Ali", "709", "new adm / (%s) afebrile" % dm(0), doa=dm(-1))])
+                  ward("Golf Will", "706", "(%s) ok" % dm(0), consult=False), ward("Hollow Alec", "709", "new adm / (%s) afebrile" % dm(0), doa=dm(-1))])
 ok("r8_R4_handoff_swap_doa", "P0002" not in c8 and [x["kind"] for x in q8 if x.get("pid") == "P0002"] == ["name_check"], (f8, q8))
 # structured identity
 for tag, rm, chk in [("I1_stale_pid", [{"pid": "P0099", "name": "Golf Will", "mrn": "900006", "removed_at": at8}], "note"),
@@ -870,7 +871,7 @@ def sim_day(tag, n, state, roster, asl, prev, wards, email="", svc=None):
     return J(os.path.join(d, "o", "state_matched.json")), open(os.path.join(d, "o", "flags.txt")).read(), (J(q) if os.path.exists(q) else []), \
         {p["pid"] for p in J(os.path.join(d, "o", "census.json"))["patients"]}
 P9 = {"P0001": rec("Alpha Keeper", "900001"), "P0002": rec("Golf Will", "900002", room="702"), "P0003": rec("Hotel Rest", "900003", room="703"),
-      "P0004": rec("Ali Hassan", "900004", removed=-3, room="704"), "P0005": rec("India Ink", "900005", room="705")}
+      "P0004": rec("Alec Hollow", "900004", removed=-3, room="704"), "P0005": rec("India Ink", "900005", room="705")}
 S90 = {"version": 2, "next_pid": 40, "observations": [], "roster_last": None, "patients": P9, "run_stats": {"ward_rows": 117}}
 AK9, II9 = as_pt("Alpha Keeper", "900001", "701", [order("Mero", -5)]), as_pt("India Ink", "900005", "705", [order("Cefe", -5)])
 Wd9 = lambda n, extra=(): [ward("Alpha Keeper", "701", "(%s) ok" % dm(n), consult=False), ward("India Ink", "705", "(%s) ok" % dm(n), consult=False)] + list(extra)
@@ -883,9 +884,9 @@ ok("r9_b_day0", {"P0001", "P0002", "P0003", "P0005"} <= c9 and st["absent_runs"]
 st, f9, q9, c9 = sim_day("b", 1, st, R90, [AK9, II9], [AK9, II9], Wd9(1), svc={"last_edit_at": iso(1) + "T06:30:00+00:00", "patients": [],
                          "removed": [{"pid": "P0003", "name": "Hotel Rest", "mrn": "900003", "removed_at": iso(1) + "T06:00:00+02:00"}]})
 ok("r9_b_day1_app_removal_beirut_date", "P0003" not in c9 and "removed: Hotel Rest (P0003): removed by a fellow in the service list (%s)" % iso(1) in f9, f9)
-R91 = R90 + "709 Hassan Ali CH\n"
+R91 = R90 + "709 Hollow Alec CH\n"
 st, f9, q9, c9 = sim_day("b", 2, st, R91, [AK9, II9], [AK9, II9], Wd9(2))
-new9 = named(st, "Hassan Ali")
+new9 = named(st, "Hollow Alec")
 ok("r9_b_day2_one_new_record", len(new9) == 1 and new9[0] in c9 and [x["pid"] for x in q9 if x["kind"] == "name_check"] == new9
    and "P0003" not in c9 and "P0002" not in c9 and "removed: Golf Will (P0002): absent from every source" in f9, (f9, q9))
 for n in (3, 4, 5):
@@ -895,7 +896,7 @@ for n in (3, 4, 5):
             ([ward("Golf Will", "702", "(%s) ok" % dm(n), doa=dm(4), consult=False), ward("Hotel Rest", "703", "(%s) ok" % dm(n), consult=False)] if n == 5 else [])
     em = "=== %sT07:00:00Z\nHotel Rest: ID re-consulted for new fever\n" % iso(3) if n == 3 else ""
     st, f9, q9, c9 = sim_day("b", n, st, R91, asl, prev, Wd9(n, extra), email=em)
-    ok("r9_b_day%d_no_duplicate" % n, named(st, "Hassan Ali") == new9 and not [x for x in q9 if x["kind"] == "name_check"], (f9, q9))
+    ok("r9_b_day%d_no_duplicate" % n, named(st, "Hollow Alec") == new9 and not [x for x in q9 if x["kind"] == "name_check"], (f9, q9))
     if n == 3:
         ok("r9_b_day3_email_asks_only", "P0003" not in c9 and any(x["pid"] == "P0003" and x["kind"] == "email" for x in q9)
            and any(x["pid"] == "P0002" and x["kind"] == "roster" for x in q9), q9)
@@ -908,10 +909,10 @@ st = S90
 for n in range(5):
     ex = [ward("Hotel Rest", "703", "(%s) ok" % dm(n), consult=False), ward("Golf Will", "702", "(%s) ok" % dm(n), consult=False)]
     if n:
-        ex.append(ward("Hassan Ali", "709", "(%s) febrile on Vanco" % dm(n), doa=dm(1), consult=False))
-    st, f9, q9, c9 = sim_day("c", n, st, R90 + ("709 Hassan Ali CH\n" if n else ""), [AK9, II9], [AK9, II9], Wd9(n, ex))
+        ex.append(ward("Hollow Alec", "709", "(%s) febrile on Vanco" % dm(n), doa=dm(1), consult=False))
+    st, f9, q9, c9 = sim_day("c", n, st, R90 + ("709 Hollow Alec CH\n" if n else ""), [AK9, II9], [AK9, II9], Wd9(n, ex))
     nq = [x for x in q9 if x["kind"] == "name_check"]
-    ok("r9_c_day%d" % n, len(named(st, "Hassan Ali")) == (1 if n else 0) and len(nq) == (1 if n == 1 else 0) and "P0004" not in c9, (f9, q9))
+    ok("r9_c_day%d" % n, len(named(st, "Hollow Alec")) == (1 if n else 0) and len(nq) == (1 if n == 1 else 0) and "P0004" not in c9, (f9, q9))
 # homonyms: a removed record never shadows today's patient of the same name (either order in the state)
 off9 = lambda r, d=-1: dict(r, active=False, archived=iso(d + 1), archived_reason="removed by a fellow in the service list (%s)" % iso(d))
 for first in (True, False):
@@ -925,7 +926,7 @@ h3 = [x for x in q9 if x["kind"] == "roster"]
 ok("r9_H3_new_homonym_question", len(h3) == 1 and h3[0]["old_room"] == "706" and h3[0]["mrn"] == "900006"
    and "room 706, MRN 900006" in runmod.membership_item(h3[0]) and "a new patient with the same name?" in runmod.membership_item(h3[0]), q9)
 # structured identity, round 9
-P9s = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"), "P0002": rec("Ali Hassan", "900002", removed=-5, room="702")}
+P9s = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"), "P0002": rec("Alec Hollow", "900002", removed=-5, room="702")}
 R9s = "701 Alpha Keeper CH\n706 Golf Will CH\n"
 for tag, recs9, roster9, svc9, chk in [
         ("H4_name_only_homonyms", dict(P9s(), P0007=rec("Golf Will", "", room="707")), R9s + "707 Golf Will CH\n", sv8([{"name": "Golf Will", "removed_at": at8}]),
@@ -951,16 +952,16 @@ for tag, recs9, roster9, svc9, chk in [
         ("N5_middle_initial", P9s(), R9s, sv8([{"name": "Golf J. Will", "removed_at": at8}]), lambda c, f, q: "P0006" in c and notes(q))]:
     c9, f9, q9 = xrun("r9" + tag, E0, recs9, roster9, svc=svc9)
     ok("r9_" + tag, chk(c9, f9, q9), (sorted(c9), f9, q9))
-PN9 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Rénée Khoury", "", room="706"),
-               "P0010": rec("محمد علي", "", room="710"), "P0011": rec("علي محمد", "", room="711")}
-RN9 = "701 Alpha Keeper CH\n706 Rénée Khoury CH\n710 محمد علي CH\n711 علي محمد CH\n"
+PN9 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Zénéa Kettle", "", room="706"),
+               "P0010": rec("مايك ممبر", "", room="710"), "P0011": rec("ممبر مايك", "", room="711")}
+RN9 = "701 Alpha Keeper CH\n706 Zénéa Kettle CH\n710 مايك ممبر CH\n711 ممبر مايك CH\n"
 import unicodedata  # noqa: E402
-for tag, entry, chk in [("N2_accent", {"name": "Renée KHOURY", "removed_at": at8}, lambda c, f, q, st: "P0006" not in c),
-                        ("N2b_nfd", {"name": unicodedata.normalize("NFD", "RÉNÉE  khoury"), "removed_at": at8}, lambda c, f, q, st: "P0006" not in c),
-                        ("N2c_initial", {"name": "R. Khoury", "removed_at": at8}, lambda c, f, q, st: "P0006" in c and notes(q)),
-                        ("N3_arabic", {"name": "محمد علي", "removed_at": at8}, lambda c, f, q, st: "P0010" not in c and "P0011" in c),
-                        ("N4_arabic_pid", {"pid": "P0010", "name": "محمد علي", "removed_at": at8}, lambda c, f, q, st: "P0010" not in c),
-                        ("N6_arabic_unknown", {"name": "سامي", "removed_at": at8},
+for tag, entry, chk in [("N2_accent", {"name": "Zenéa KETTLE", "removed_at": at8}, lambda c, f, q, st: "P0006" not in c),
+                        ("N2b_nfd", {"name": unicodedata.normalize("NFD", "ZÉNÉA  kettle"), "removed_at": at8}, lambda c, f, q, st: "P0006" not in c),
+                        ("N2c_initial", {"name": "R. Kettle", "removed_at": at8}, lambda c, f, q, st: "P0006" in c and notes(q)),
+                        ("N3_arabic", {"name": "مايك ممبر", "removed_at": at8}, lambda c, f, q, st: "P0010" not in c and "P0011" in c),
+                        ("N4_arabic_pid", {"pid": "P0010", "name": "مايك ممبر", "removed_at": at8}, lambda c, f, q, st: "P0010" not in c),
+                        ("N6_arabic_unknown", {"name": "كتل", "removed_at": at8},
                          lambda c, f, q, st: notes(q) and "no pid, MRN or name" not in notes(q)[0]["text"])]:
     c9, f9, q9 = xrun("r9" + tag, E0, PN9(), RN9, svc=sv8([entry]))
     st9 = J(os.path.join(X6, "r9" + tag, "o", "state_matched.json"))
@@ -969,7 +970,7 @@ ok("r9_pinned_keys", _pt.LISTED_SINCE_KEYS == ("listed_since", "as_unread", "as_
    and _pt.without_listed_since({"c.json": b'{"as_rows":[1],"b":1}'}) == {"c.json": b'{"b":1}'})
 
 # ======================================================================= round 10: Arabic names at the gates, MRNs, titles, speed
-AR = "محمد علي"
+AR = "مايك ممبر"
 c10, f10, q10 = xrun("r10_arabic_removed_on_roster", E0, {"P0001": rec("Alpha Keeper", "900001"), "P0010": rec(AR, "", removed=-3, room="710")},
                      "701 Alpha Keeper CH\n710 %s CH\n" % AR)
 st10 = J(os.path.join(X6, "r10_arabic_removed_on_roster", "o", "state_matched.json"))
@@ -978,9 +979,9 @@ c10, f10, q10 = xrun("r10_arabic_handoff_doa", E0, {"P0001": rec("Alpha Keeper",
                      "701 Alpha Keeper CH\n", wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False),
                                                     ward(AR, "710", "new adm (%s) afebrile" % dm(0), doa=dm(-1))])
 ok("r10_arabic_handoff_reenters", "P0010" in c10 and "re-entered: P0010 handoff floors Cs ID row DOA" in f10 and not qpids(q10), (f10, q10))
-ok("r10_names_equal", matchmod.names_equal(AR, "محمد  علي") and not matchmod.names_equal(AR, "علي محمد")
+ok("r10_names_equal", matchmod.names_equal(AR, "مايك  ممبر") and not matchmod.names_equal(AR, "ممبر مايك")
    and matchmod.names_equal("Mr Golf Will", "Golf Will") and matchmod.names_equal("Golf Will (UC)", "golf  WILL")
-   and not matchmod.names_equal("Golf J. Will", "Golf Will") and not matchmod.names_equal("Baby of Rana Aoun", "Rana Aoun"))
+   and not matchmod.names_equal("Golf J. Will", "Golf Will") and not matchmod.names_equal("Baby of Rina Oval", "Rina Oval"))
 P10 = lambda: {"P0001": rec("Alpha Keeper", "900001"), "P0006": rec("Golf Will", "900006", room="706"), "P0007": rec("Hotel Rest", "900007", room="707")}
 R10 = "701 Alpha Keeper CH\n706 Golf Will CH\n707 Hotel Rest CH\n"
 for tag, rm, pts, chk in [
@@ -997,9 +998,9 @@ for tag, rm, pts, chk in [
     c10, f10, q10 = xrun("r10_" + tag, E0, P10(), R10, svc=sv8(rm, pts))
     ok("r10_" + tag, chk(c10, f10, q10), (sorted(c10), f10, q10))
 # two roster lines whose words only sort alike are two patients (first run)
-c10, f10, q10 = xrun("r10_roster_two_orders", E0, {"P0001": rec("Alpha Keeper", "900001")}, "701 Alpha Keeper CH\n702 Ali Hassan CH\n703 Hassan Ali CH\n")
+c10, f10, q10 = xrun("r10_roster_two_orders", E0, {"P0001": rec("Alpha Keeper", "900001")}, "701 Alpha Keeper CH\n702 Alec Hollow CH\n703 Hollow Alec CH\n")
 st10 = J(os.path.join(X6, "r10_roster_two_orders", "o", "state_matched.json"))
-ok("r10_roster_two_orders", sorted(v["name"] for v in st10["patients"].values()) == sorted(["Alpha Keeper", "Ali Hassan", "Hassan Ali"])
+ok("r10_roster_two_orders", sorted(v["name"] for v in st10["patients"].values()) == sorted(["Alpha Keeper", "Alec Hollow", "Hollow Alec"])
    and [x["kind"] for x in q10] == ["name_check"] and "also on today's roster" in runmod.membership_item(q10[0]), (f10, q10))
 # an exact name under another stored MRN is another patient (never merged into the record)
 reg10 = matchmod.Registry({"patients": {"P0006": rec("Golf Will", "900006")}, "next_pid": 10})
@@ -1046,33 +1047,33 @@ ok("r10_find_indexed", hits == 50 and time.time() - t0 < 2.0, time.time() - t0)
 # ======================================================================= round 11: babies, active MRNs, name-only re-entry
 A11 = lambda: rec("Alpha Keeper", "900001")
 asA11 = as_pt("Alpha Keeper", "900001", "701", [order("Mero", -5)])
-SK11 = lambda removed=None: rec("Sara Khoury", "900010", room="710", removed=removed)
+SK11 = lambda removed=None: rec("Sora Kettle", "900010", room="710", removed=removed)
 for tag, P11, ros, rm, chk in [
-        ("baby_entry_name_only", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\n", [{"name": "Baby Sara Khoury", "removed_at": at8}],
+        ("baby_entry_name_only", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sora Kettle CH\n", [{"name": "Baby Sora Kettle", "removed_at": at8}],
          lambda c, f, q, st: "P0010" in c and notes(q) and "removed:" not in f),
-        ("baby_of_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\n", [{"name": "Baby of Sara Khoury", "removed_at": at8}],
+        ("baby_of_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sora Kettle CH\n", [{"name": "Baby of Sora Kettle", "removed_at": at8}],
          lambda c, f, q, st: "P0010" in c and notes(q)),
-        ("tag_only_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\n", [{"name": "(UC)", "removed_at": at8}],
+        ("tag_only_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sora Kettle CH\n", [{"name": "(UC)", "removed_at": at8}],
          lambda c, f, q, st: "P0010" in c and notes(q)),
-        ("title_only_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\n", [{"name": "Dr", "removed_at": at8}],
+        ("title_only_entry", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sora Kettle CH\n", [{"name": "Dr", "removed_at": at8}],
          lambda c, f, q, st: "P0010" in c and notes(q)),
         ("mr_title_entry", {"P0001": A11(), "P0006": rec("Golf Will", "900006", room="706")}, "701 Alpha Keeper CH\n706 Golf Will CH\n",
          [{"name": "Mr. Golf Will", "removed_at": at8}], lambda c, f, q, st: "P0006" not in c),
         ("mrn_leading_zero_entry", {"P0001": A11(), "P0006": rec("Golf Will", "0900006", room="706")}, "701 Alpha Keeper CH\n706 Golf Will CH\n",
          [{"mrn": "900006", "removed_at": at8}], lambda c, f, q, st: "P0006" not in c),
-        ("baby_next_to_removed_mother", {"P0001": A11(), "P0010": SK11(removed=-3)}, "701 Alpha Keeper CH\nNICU Baby Sara Khoury CH\n", [],
-         lambda c, f, q, st: "P0010" not in c and any(v["name"] == "Baby Sara Khoury" and k in c for k, v in st["patients"].items())),
-        ("baby_next_to_mother", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sara Khoury CH\nNICU Baby Sara Khoury CH\n", [],
-         lambda c, f, q, st: "P0010" in c and any(v["name"] == "Baby Sara Khoury" and k in c for k, v in st["patients"].items())),
-        ("roster_swap_first", {"P0001": A11(), "P0004": rec("Ali Hassan", "900004", room="704")}, "701 Alpha Keeper CH\n709 Hassan Ali CH\n704 Ali Hassan CH\n", [],
-         lambda c, f, q, st: "P0004" in c and any(v["name"] == "Hassan Ali" and k in c for k, v in st["patients"].items()) and [x["kind"] for x in q] == ["name_check"]),
-        ("dr_title_record", {"P0001": A11(), "P0011": rec("Dr Rami Haddoun", "900011", removed=-3, room="711")}, "701 Alpha Keeper CH\n711 Rami Haddoun CH\n", [],
+        ("baby_next_to_removed_mother", {"P0001": A11(), "P0010": SK11(removed=-3)}, "701 Alpha Keeper CH\nNICU Baby Sora Kettle CH\n", [],
+         lambda c, f, q, st: "P0010" not in c and any(v["name"] == "Baby Sora Kettle" and k in c for k, v in st["patients"].items())),
+        ("baby_next_to_mother", {"P0001": A11(), "P0010": SK11()}, "701 Alpha Keeper CH\n710 Sora Kettle CH\nNICU Baby Sora Kettle CH\n", [],
+         lambda c, f, q, st: "P0010" in c and any(v["name"] == "Baby Sora Kettle" and k in c for k, v in st["patients"].items())),
+        ("roster_swap_first", {"P0001": A11(), "P0004": rec("Alec Hollow", "900004", room="704")}, "701 Alpha Keeper CH\n709 Hollow Alec CH\n704 Alec Hollow CH\n", [],
+         lambda c, f, q, st: "P0004" in c and any(v["name"] == "Hollow Alec" and k in c for k, v in st["patients"].items()) and [x["kind"] for x in q] == ["name_check"]),
+        ("dr_title_record", {"P0001": A11(), "P0011": rec("Dr Remo Haddle", "900011", removed=-3, room="711")}, "701 Alpha Keeper CH\n711 Remo Haddle CH\n", [],
          lambda c, f, q, st: "P0011" not in c and len(st["patients"]) == 2 and [x["kind"] for x in q] == ["roster"])]:
     c11, f11, q11 = xrun("r11_" + tag, E0, P11, ros, svc=sv8(rm))
     st11 = J(os.path.join(X6, "r11_" + tag, "o", "state_matched.json"))
     ok("r11_" + tag, chk(c11, f11, q11, st11), (sorted(c11), f11, q11))
-ok("r11_baby_not_title", not matchmod.names_equal("Baby Sara Khoury", "Sara Khoury") and matchmod.names_equal("Dr. Golf Will", "Golf Will")
-   and matchmod.name_key("محمد (UC)") == matchmod.name_key("محمد") != matchmod.name_key("علي (UC)"))
+ok("r11_baby_not_title", not matchmod.names_equal("Baby Sora Kettle", "Sora Kettle") and matchmod.names_equal("Dr. Golf Will", "Golf Will")
+   and matchmod.name_key("مايك (UC)") == matchmod.name_key("مايك") != matchmod.name_key("ممبر (UC)"))
 # an active record keeps main's rule for another MRN: matched, membership kept, no facts, flagged (no second record)
 for tag, stored, yd in [("active_mrn_changed", "900006", "900006"), ("active_mrn_typo", "900060", "900006")]:
     c11, f11, q11 = xrun("r11_" + tag, E0, {"P0001": A11(), "P0006": rec("Golf Will", stored, room="706")}, "701 Alpha Keeper CH\n706 Golf Will CH\n",
@@ -1084,8 +1085,8 @@ for tag, stored, yd in [("active_mrn_changed", "900006", "900006"), ("active_mrn
 P11n = {"P0001": A11(), "P0006": dict(rec("Golf Will", "900006", room="706"), name=None, aliases=[None, 3])}
 c11, f11, q11 = xrun("r11_none_name_record", E0, P11n, "701 Alpha Keeper CH\n706 Golf Will CH\n")
 ok("r11_none_name_record", "state record P0006 has no name" in f11, f11)
-reg11 = matchmod.Registry({"patients": {"P0010": rec("محمد علي", "")}, "next_pid": 11})
-reg11.alias("P0010", "محمد  عليّ")
+reg11 = matchmod.Registry({"patients": {"P0010": rec("مايك ممبر", "")}, "next_pid": 11})
+reg11.alias("P0010", "مايك  ممبرّ")
 ok("r11_alias_arabic_variant_kept", len(reg11.p["P0010"]["aliases"]) == 1, reg11.p["P0010"])
 # three days: a removed record with an MRN, a Cs ID row by the same name with a new DOA (by name only: asked, withheld), then the
 # AS list gives the new patient's own MRN: a new record; the removed one stays off and carries its history alone
@@ -1191,15 +1192,21 @@ OPT15 = {   # option -> (row maker by doc, its evidence for the oracle)
     "swap":    (lambda d: _h15(d, "719", "new admission (%s) febrile" % dm(0), doa=dm(-1), name="Member Mike"), "swap"),
 }
 DOCS15 = ["floors", "icu", "cardio", "neuro"]
-CTX15 = {None: (R12, E0),   # round 16: the same rows with the record on today's roster, or named for ID in an update email
-         "roster": (R12 + "704 Mike Member CH\n", E0),
-         "email": (R12, E0 + "=== %sT07:00:00Z\nMike Member: ID re-consulted for new fever\n" % iso(0))}
+CTX15 = {None: (R12, E0, {}),   # round 16: the same rows with the record on today's roster, or named for ID in an update email
+         "roster": (R12 + "704 Mike Member CH\n", E0, {}),
+         "email": (R12, E0 + "=== %sT07:00:00Z\nMike Member: ID re-consulted for new fever\n" % iso(0), {}),
+         # round 17: the different-MRN question already asked on an earlier day for this removal (its memo is set)
+         "memo": (R12, E0, {"asked_mrn": iso(-9), "asked_on": iso(-1)}),
+         "memo_email": (R12, E0 + "=== %sT07:00:00Z\nMike Member: ID re-consulted for new fever\n" % iso(0), {"asked_mrn": iso(-9), "asked_on": iso(-1)})}
 def oracle15(opts, ctx=None):
-    """(outcome, question kind or None, off-list?) by the decision table (match.handoff_decide) and round 16."""
+    """(outcome, question kind or None, off-list?) by the decision table (match.handoff_decide), rounds 16 and 17: a name
+    check always stays (asked first, or after a re-entry drops a roster or email question); the different-MRN question
+    replaces a roster or email question, unless its memo (asked on an earlier day for this removal) holds it back."""
     ev = {OPT15[o][1] for o in opts} - {"swap"}
     swap = "swap" in opts
+    pre = {"roster": "roster", "email": "email", "memo_email": "email"}.get(ctx)   # a question asked before the handoff step
     if not ev:
-        return "kept", ctx or "name_check", False
+        return "kept", pre or ("name_check" if swap else None), False
     if "diff" in ev:
         kind = "reentry_mrn"
     elif "cl" in ev:
@@ -1209,15 +1216,17 @@ def oracle15(opts, ctx=None):
     else:
         kind = "doa_transfer" if "tr" in ev else "reentry"
     if kind == "reenter":
-        return "reenter", None, False
+        return "reenter", "name_check" if swap else None, False
     if kind == "reentry_mrn":
-        return "kept", "reentry_mrn", True
-    return "kept", ctx or ("name_check" if swap else kind), True
+        if ctx in ("memo", "memo_email"):
+            return "kept", pre or ("name_check" if swap else None), True
+        return "kept", "reentry_mrn" if pre else ("name_check" if swap else "reentry_mrn"), True
+    return "kept", pre or ("name_check" if swap else kind), True
 def key15(d):
     o = os.path.join(d, "o")
     cen = J(os.path.join(o, "census.json")); qp = os.path.join(o, "membership_q.json")
     q = J(qp) if os.path.exists(qp) else []
-    pt = [{k: v for k, v in x.items() if k in ("pid", "room", "reentered")} for x in cen["patients"] if x["pid"] == "P0004"]
+    pt = [{k: v for k, v in x.items() if k in ("pid", "room", "room_source", "fellow", "reentered")} for x in cen["patients"] if x["pid"] == "P0004"]
     return json.dumps([pt, [{k: v for k, v in x.items() if k != "row"} for x in cen["cs_id_offlist"]],
                        [{k: v for k, v in x.items() if k != "ts"} for x in q if x.get("pid") == "P0004"],
                        sorted(l for l in open(os.path.join(o, "flags.txt")).read().splitlines() if "P0004" in l)], sort_keys=True)
@@ -1231,7 +1240,7 @@ def rerun15(tag):
     return rc, o, d2
 CASES15 = ([(c, None) for size in (1, 2, 3) for c in itertools.combinations(sorted(OPT15), size)]
            + [(c, None) for c in itertools.combinations(sorted(set(OPT15) - {"swap"}), 4)]
-           + [(c, ctx) for ctx in ("roster", "email") for size in (1, 2) for c in itertools.combinations(sorted(OPT15), size)])
+           + [(c, ctx) for ctx in ("roster", "email", "memo", "memo_email") for size in (1, 2) for c in itertools.combinations(sorted(OPT15), size)])
 n15, bad15, seen15 = 0, [], {}
 for opts, ctx in CASES15:
     size, keys, want = len(opts), set(), oracle15(opts, ctx)
@@ -1239,18 +1248,20 @@ for opts, ctx in CASES15:
         n15 += 1
         tag = "p15_%d" % n15
         rows = [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False)] + [OPT15[opts[k]][0](DOCS15[k]) for k in perm]
-        c15, f15, q15 = xrun("r12_" + tag, CTX15[ctx][1], {"P0001": A11(), "P0004": MM12()}, CTX15[ctx][0], wards=rows)
+        c15, f15, q15 = xrun("r12_" + tag, CTX15[ctx][1], {"P0001": A11(), "P0004": MM12(**CTX15[ctx][2])}, CTX15[ctx][0], wards=rows)
         cen15 = J(os.path.join(X6, "r12_" + tag, "o", "census.json"))
         keys.add(key15(os.path.join(X6, "r12_" + tag)))
         qk = [x["kind"] for x in q15 if x.get("pid") == "P0004"]
         got = ("reenter" if "P0004" in c15 else "kept", qk[0] if len(qk) == 1 else (None if not qk else qk),
                [x["pid"] for x in cen15["cs_id_offlist"]] == ["P0004"])
-        if got != want or ("P0004" in c15 and "not re-entered: P0004" in f15):
+        kept_fl = [l for l in f15.splitlines() if l.startswith("not re-entered") and "P0004" in l and "name words" not in l]
+        asked_fl = [l for l in f15.splitlines() if "P0004" in l and l.endswith(": asked")]
+        if got != want or ("P0004" in c15 and kept_fl) or len(asked_fl) != (1 if want[1] in ("reentry_mrn", "reentry_name", "doa_transfer", "name_check", "email") else 0):
             bad15.append((opts, ctx, [opts[k] for k in perm], got, want))
         seen15.setdefault("%s_%s" % (want[0], want[1] or "none"), "r12_" + tag)
     if len(keys) != 1:
         bad15.append((opts, ctx, "order-dependent", len(keys)))
-ok("r15_permutations_order_independent_and_table", not bad15 and n15 > 1300, (n15, bad15[:6]))
+ok("r15_permutations_order_independent_and_table", not bad15 and n15 > 1400, (n15, bad15[:6]))
 print("r15 permutations run: %d" % n15)
 ok("r15_every_outcome_seen", {"reenter_none", "kept_reentry_mrn", "kept_reentry_name", "kept_doa_transfer", "kept_reentry", "kept_name_check",
                               "kept_roster", "kept_email"} <= set(seen15), sorted(seen15))
@@ -1263,8 +1274,8 @@ ok("r15_reentry_mrn_wording", "carries a different MRN (8009" in runmod.membersh
 c14, f14, q14, cen14 = r12("r14_name_check_then_cl", {"P0001": A11(), "P0004": MM12()},
                            W14(ward("Member Mike", "712", "(%s) ok" % dm(0), doa=dm(-1)), ward("Mike Member", "714", "new admission (%s)" % dm(0), doa=dm(-1)))
                            + [icu14])   # name_check, then a withheld DOA row (off-list), then a re-entering row
-ok("r16_name_check_dropped_on_reentry", "P0004" in c14 and not q14 and "not re-entered" not in f14   # round 16: the re-entry takes it back
-   and "re-entered: P0004 handoff icu" in f14, (sorted(c14), f14, q14))
+ok("r14_name_check_flag_and_question_stay", "P0004" in c14 and [x["kind"] for x in q14] == ["name_check"]   # round 17: restored
+   and "does not carry the record's name words: asked" in f14 and "re-entered: P0004 handoff icu" in f14, (sorted(c14), f14, q14))
 for rs in ("", None, "not on today's ID Active Patients list"):
     asM14 = as_pt("Mike Member", "800004", "712", [order("Vanco", -12)])
     tg = "r14_as_keeps_reason_%s" % ("none" if rs is None else ("empty" if rs == "" else "legacy"))
@@ -1289,6 +1300,56 @@ for tag, em, ro, wd, asl, want in [("roster_handoff", E0, R16, H16, None, "reent
         ok("r16_" + tag, "P0004" in c16 and not qk and "not re-entered" not in f16 and "re-entered: P0004" in f16, (sorted(c16), f16, q16))
     else:
         ok("r16_" + tag, "P0004" not in c16 and qk == ["reentry_mrn"] and "carries a different MRN 800999" in f16, (sorted(c16), f16, q16))
+# round 17 D1: the different-MRN question already asked on an earlier day (memo set): the record keeps today's other question
+MEMO17 = {"asked_mrn": iso(-9), "asked_on": iso(-1)}
+diff17 = ward("Mike Member", "712", "new admission (%s)" % dm(0), doa=dm(-1), mrn="800999")
+nod17 = as_pt("Mike Member", "800004", "712", [{"drug": "Vanco", "freq": "q12h", "once": False}])   # an order with no valid_from
+for tag, em, rows, asl, want, fl in [
+        ("memo_email", E16, [diff17], None, "email", "update email"),
+        ("memo_as_nodate", E0, [diff17], [asA11, nod17], "as_nodate", "orders that carry no start date"),
+        ("memo_swap", E0, [diff17, dict(ward("Member Mike", "714", "(%s) ok" % dm(0), doa=dm(-1)), doc="icu")], None, "name_check", "name words")]:
+    c17, f17, q17 = xrun("r17_" + tag, em, {"P0001": A11(), "P0004": MM12(**MEMO17)}, R12, asl=asl,
+                         wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False)] + rows, yday={"list_date": iso(-1), "patients": [asA11]})
+    ok("r17_d1_" + tag, "P0004" not in c17 and [x["kind"] for x in q17 if x.get("pid") == "P0004"] == [want]
+       and fl in f17 and "different MRN" not in f17, (sorted(c17), f17, q17))
+# round 17 D2: a swapped-name row next to a row that re-enters the record: the name check stays
+c17, f17, q17 = xrun("r17_d2", E0, {"P0001": A11(), "P0004": MM12()}, R12, wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False),
+                     dict(ward("Member Mike", "ICU2", "new admission (%s)" % dm(0), doa=dm(-1)), doc="icu"), ward("Mike Member", "712", "Cs ID %s new fever" % dm(-1))])
+ok("r17_d2_name_check_kept_on_reentry", "P0004" in c17 and [x["kind"] for x in q17] == ["name_check"] and "name words: asked" in f17, (f17, q17))
+# round 17 D3: on today's roster (room 704, fellow CH) and back by a dated consult row in room 712, with an AS row (no new
+# order): the roster's room and fellow; a same-day re-run from the run's own state gives the same census, questions and flags
+asM17 = as_pt("Mike Member", "800004", "", [order("Vanco", -20)])
+c17, f17, q17 = xrun("r17_d3", E0, {"P0001": A11(), "P0004": MM12()}, R16, asl=[asA11, asM17], wards=H16,
+                     yday={"list_date": iso(-1), "patients": [asA11, asM17]})
+p17 = [x for x in J(os.path.join(X6, "r17_d3", "o", "census.json"))["patients"] if x["pid"] == "P0004"]
+ok("r17_d3_roster_room_and_fellow", p17 and p17[0]["room"] == "704" and p17[0]["fellow"] == "CH" and not q17, (p17, f17, q17))
+rc, o, d17 = rerun15("r17_d3")
+def full17(d):
+    o = os.path.join(d, "o"); cen = J(os.path.join(o, "census.json")); qp = os.path.join(o, "membership_q.json")
+    return (cen["patients"], [{k: v for k, v in x.items() if k != "row"} for x in cen["cs_id_offlist"]],
+            J(qp) if os.path.exists(qp) else [], open(os.path.join(o, "flags.txt")).read())
+ok("r17_d3_rerun_identical", rc == 0 and full17(d17) == full17(os.path.join(X6, "r17_d3")), (o[-600:], full17(d17)[3], full17(os.path.join(X6, "r17_d3"))[3]))
+# id_list keeps (new) from the re-run census
+write(os.path.join(d17, "ro.txt"), "*701* Alpha Keeper CH\n*704* Mike Member (new) CH\n")
+rc, o = run(os.path.join(I, "id_list.py"), os.path.join(d17, "ro.txt"), "--state", os.path.join(d17, "state.json"), "--date", iso(0),
+            "--census", os.path.join(d17, "o", "census.json"))
+ok("r17_id_list_new_from_rerun_census", rc == 0 and "Mike Member (new)" in o, o)
+# state_new.json (state_io finalize) carries the re-entry marker; the absence counter holds nothing for the re-entered record
+sys.path.insert(0, I)
+import state_io  # noqa: E402
+write(os.path.join(W, "fin17.py"), "E = {'pendings': [], 'issues': [], 'abx_other': []}\nSYNTH = {'P0001': dict(E), 'P0004': dict(E)}\nSIGNED_OFF = {}\n")
+state_io.finalize(os.path.join(X6, "r17_d3", "o", "state_matched.json"), os.path.join(W, "fin17.py"), os.path.join(X6, "r17_d3", "o", "census.json"),
+                  "MISSING", iso(0), os.path.join(W, "state_new17.json"))
+sn17 = J(os.path.join(W, "state_new17.json"))
+ok("r17_state_new_carries_marker", sn17["patients"]["P0004"].get("reentered_on") == iso(0) and sn17["patients"]["P0004"].get("reentered_by")
+   and "P0004" not in (sn17.get("absent_runs") or {}), (sn17["patients"]["P0004"], sn17.get("absent_runs")))
+# an app removal today and a dated consult row today for the same record: the removal holds
+svc17 = {"last_edit_at": iso(0) + "T08:00:00+00:00", "patients": [],
+         "removed": [{"pid": "P0004", "name": "Mike Member", "mrn": "800004", "removed_at": iso(0) + "T07:00:00+00:00"}]}
+c17, f17, q17 = xrun("r17_app_removal_and_cl", E0, {"P0001": A11(), "P0004": rec("Mike Member", "800004", room="704")}, R16, svc=svc17,
+                     wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False), ward("Mike Member", "712", "Cs ID %s new fever" % dm(0))])
+ok("r17_app_removal_same_day_holds", "P0004" not in c17 and "removed: Mike Member (P0004)" in f17 and "re-entered: P0004" not in f17, (f17, q17))
+
 # round 16: two name-check rows with the record's words swapped, in two docs: the question names the same row in either order
 nc16 = [dict(ward("Member Mike", "712", "(%s) ok" % dm(0), doa=dm(-1)), doc="icu"), dict(ward("Member Mike", "714", "(%s) ok" % dm(0), doa=dm(-1)), doc="floors")]
 r16k = set()

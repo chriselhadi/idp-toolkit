@@ -590,14 +590,14 @@ def latest_block(emails, svc_edit):
 
 
 def _fold(t):
-    """Lower case, accents dropped as common.norm_name drops them (NFKD; 'Rénée' = 'Renee', round 9), apostrophes dropped
-    ("Ra'ed" = "Raed", "O'Neil" = "ONeil"; round 6)."""
+    """Lower case, accents dropped as common.norm_name drops them (NFKD; 'Zénéa' = 'Zenea', round 9), apostrophes dropped
+    ("Ro'ed" = "Roed", "O'Nettle" = "ONettle"; round 6)."""
     import unicodedata
     t = unicodedata.normalize("NFKD", t or "")
     return "".join(ch for ch in t if not unicodedata.combining(ch)).lower().replace("'", "").replace("\u2019", "")
 
 
-_TITLE = re.compile(r"^\s*(?:mr|mrs|ms|dr)\.?\s+", re.I)   # round 11: never 'Baby' ('Baby Sara Khoury' is not 'Sara Khoury')
+_TITLE = re.compile(r"^\s*(?:mr|mrs|ms|dr)\.?\s+", re.I)   # round 11: never 'Baby' ('Baby Sora Kettle' is not 'Sora Kettle')
 
 
 def _clean_name(name):
@@ -682,7 +682,7 @@ def is_id_event(ln):
 
 def name_in_order(text, name, mrn=None):
     """True when every token of the patient's name (2 letters or more) is written in the text in the record's order,
-    exactly (round 5: 'Hassan Ali' is not 'Ali Hassan'), or the MRN is."""
+    exactly (round 5: 'Hollow Alec' is not 'Alec Hollow'), or the MRN is."""
     if mrn and re.search(r"(?<!\d)%s(?!\d)" % re.escape(str(mrn)), text or ""):
         return True
     toks = [t for t in re.sub(r"[^a-z ]+", " ", _fold(name)).split() if len(t) >= 2]
@@ -696,7 +696,7 @@ def name_in_order(text, name, mrn=None):
 def surname_exact(ln, name, known=()):
     """True when the line carries the patient's surname exactly; False when it carries it only by a near spelling;
     None when another known patient's surname is on the line exactly and this one's only by a near spelling (round 4:
-    'Ali Hassani' is never 'Ali Hassan')."""
+    'Alec Hollows' is never 'Alec Hollow')."""
     words = set(re.sub(r"[^a-z ]+", " ", _fold(ln)).split())
     sur = _surname(name)
     if not sur or sur in words:
@@ -930,10 +930,10 @@ def _name_words(name):
 
 def _about(ln, name, mrn=None, known=()):
     """The line is about THIS patient: their name in order (or MRN); never when another known patient's name is there
-    in order and theirs is not ('Hassan Ali' is not 'Ali Hassan'); else their exact surname (not a near spelling)."""
+    in order and theirs is not ('Hollow Alec' is not 'Alec Hollow'); else their exact surname (not a near spelling)."""
     own = set(_name_words(name))
     others = [k for k in known if norm_name(k) != norm_name(name) and len(_name_words(k)) >= 2 and name_in_order(ln, k)]
-    if any(own < set(_name_words(k)) for k in others):   # 'Baby of Maya Khoury' is about the baby, not 'Maya Khoury'
+    if any(own < set(_name_words(k)) for k in others):   # 'Baby of Mayo Kettle' is about the baby, not 'Mayo Kettle'
         return False
     if name_in_order(ln, name, mrn):
         return True
@@ -993,8 +993,16 @@ def removal_date(rec):
 
 # round 16: the questions that say 'kept off the list' (dropped once a later step re-enters the record), and those the
 # different-MRN question replaces
-KEPT_OFF_KINDS = ("roster", "email", "as_nodate", "name_check", "reentry", "reentry_name", "doa_transfer", "reentry_mrn")
-SUPERSEDED_BY_REENTRY = ("roster", "email", "as_nodate", "name_check")
+# round 17: a name check stays (the swapped-name row may be another patient), with or without a re-entry
+KEPT_OFF_KINDS = ("roster", "email", "as_nodate", "reentry", "reentry_name", "doa_transfer", "reentry_mrn")
+SUPERSEDED_BY_REENTRY = ("roster", "email", "as_nodate")
+NAME_CHECK_FLAG = "does not carry the record's name words"
+
+
+def _flag_of(f, pid, what):
+    """Round 17: True for a 'kept off' flag of this record (roster, email, AS date, handoff), never a name-check flag."""
+    return (what == "kept" and f.startswith("not re-entered: ") and NAME_CHECK_FLAG not in f
+            and (f.startswith("not re-entered: %s " % pid) or "(%s)" % pid in f))
 
 
 def _row_key(x):
@@ -1138,10 +1146,11 @@ def row_doa(row, today):
     return _event_date(m.group(1), m.group(2), m.group(3), dt.date.fromisoformat(today)) if m else None
 
 
+from parse_wards import ATTENDINGS as _ATTENDINGS  # noqa: E402  the ID attendings, one list (parse_wards)
 _ID = r"(?-i:ID)(?![A-Za-z])"
 ID_CONSULT_LINE = re.compile(r"\bC[sS]\.?\s*:?\s*" + _ID + r"|\b" + _ID + r"\s+(?:was\s+|is\s+|re-?)?(?:re-?)?consult(?:ed|s|ation)?\b|"
                              r"\b(?:re-?)?consult(?:ed|s)?\s+(?:to\s+|with\s+|by\s+)?" + _ID + r"|\bre-?consult(?:ed|s|ation)?\b.*\b" + _ID +
-                             r"|\bseen\s+by\s+" + _ID + r"|\bC[sS]\.?\s*(?:Dr\.?\s*)?(?:mou?g?h?nieh|moghnieh|husni|husny|barhoun|mokhbat)", re.I)
+                             r"|\bseen\s+by\s+" + _ID + r"|\bC[sS]\.?\s*(?:Dr\.?\s*)?" + _ATTENDINGS, re.I)
 ID_OFF_LINE = re.compile(r"\b" + _ID + r"\s*(?:\(\s*off\s*\)|off\b|signed|d/c\b|stopped|cleared|done)|" + SIGNOFF.pattern +
                          r"|\b(?:d/c|stopped|no)\s+" + _ID, re.I)
 
@@ -1367,6 +1376,20 @@ def main():
             state.setdefault("_bad_records", []).append(reg_bad)
         if not isinstance(_r0.get("aliases"), list) or any(not isinstance(x, str) for x in _r0.get("aliases") or []):
             _r0["aliases"] = [x for x in (_r0.get("aliases") or []) if isinstance(x, str)] if isinstance(_r0.get("aliases"), list) else []
+    # round 17: a same-day re-run from the run's own state: a record re-entered today goes back to its state before the
+    # re-entry, so the run replays the same decision (room, fellow, questions and flags); an older marker is dropped
+    _RE_KEYS = ("active", "archived", "archived_reason", "last_seen")
+    for _r0 in (state.get("patients") or {}).values():
+        if not isinstance(_r0, dict) or "reentered_on" not in _r0:
+            continue
+        _prev = _r0.get("reentered_prev")
+        if _r0.get("reentered_on") == today and isinstance(_prev, dict):
+            for _k in _RE_KEYS:
+                if _k in _prev:
+                    _r0[_k] = _prev[_k]
+        for _k in ("reentered_on", "reentered_by", "reentered_prev"):
+            _r0.pop(_k, None)
+    pre_run = {k: {x: v.get(x) for x in _RE_KEYS} for k, v in (state.get("patients") or {}).items() if isinstance(v, dict)}
     reg = Registry(state)
     flags = list(reg.flags) + list(state.pop("_bad_records", []))
     if cold:
@@ -1408,8 +1431,8 @@ def main():
     cand = []   # (pid, room, group, prov, fellow, tags)
     name_qs = []   # round 8: roster lines that only resemble a removed record (asked below)
     if roster:
-        # round 11: lines whose words are a record's name exactly claim their record first, then the rest ('Hassan Ali'
-        # listed before 'Ali Hassan' never takes the 'Ali Hassan' record)
+        # round 11: lines whose words are a record's name exactly claim their record first, then the rest ('Hollow Alec'
+        # listed before 'Alec Hollow' never takes the 'Alec Hollow' record)
         found = [reg.find(r["name"])[0] for r in roster]
         exact_first = [i for i, r in enumerate(roster) if found[i] and same_words(r["name"], reg.p[found[i]])]
         pids, claimed = [None] * len(roster), set()
@@ -1417,7 +1440,7 @@ def main():
             r = roster[i]
             pid = found[i] or (reg.find(r["name"])[0] if claimed else None)   # a name added by an earlier line
             if pid and pid in claimed and not same_words(r["name"], reg.p[pid]):
-                # round 10: two roster lines whose words only sort alike ('Ali Hassan', 'Hassan Ali') are two patients
+                # round 10: two roster lines whose words only sort alike ('Alec Hollow', 'Hollow Alec') are two patients
                 name_qs.append({"kind": "name_check", "line": r["name"], "other": reg.p[pid]["name"], "room": r["room"], "other_is": "also on today's roster"})
                 pid = reg.add(r["name"], None, today)
                 name_qs[-1]["pid"], name_qs[-1]["name"] = pid, r["name"]
@@ -1450,6 +1473,7 @@ def main():
     removed_today = set()
     extra_rm = load_removals(a.service_lists, a.edits, (state.get("date") + "T00:00:00") if isinstance(state.get("date"), str) else "",
                              today, svc if svc is not None else None)
+    roster_kept = {}   # round 17: roster lines of removed records kept off by the roster step
     member_q = []   # [membership] questions for run.py prep (Chris 10.12.2026): out/membership_q.json
 
     def ask_q(item):
@@ -1489,6 +1513,7 @@ def main():
                          "old_room": (rec.get("synth") or {}).get("_room") or "?", "mrn": rec.get("mrn") or "?"}):
                     rec["asked_roster"] = rem0; rec["asked_on"] = today
                 flags.append("not re-entered: %s (%s) on the roster but removed %s with no event since: kept off" % (rec["name"], pid, ddmm(rem0)))
+                roster_kept[pid] = (pid, name, mrn, room, grp, prov, fellow, list(tags))   # round 17: room and fellow if re-entered later
                 continue
         if cause:
             rec["active"] = False; rec["archived"] = today; rec["archived_reason"] = cause
@@ -1512,9 +1537,9 @@ def main():
                 continue
             hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"), known_names)
             if hit:   # ask-only free text (Chris 10.12.2026): an email never re-enters anyone; one question
-                ask_q({"kind": "email", "pid": pid, "name": rec["name"], "room": (rec.get("synth") or {}).get("_room") or "?",
-                       "ts": em["ts"], "line": _quote(hit), "why": "off the list since %s, update email names them for ID: re-add?" % ddmm(since)})
-                flags.append("not re-entered: %s update email %s names them for ID: asked" % (pid, em["ts"][:10]))
+                if ask_q({"kind": "email", "pid": pid, "name": rec["name"], "room": (rec.get("synth") or {}).get("_room") or "?",
+                          "ts": em["ts"], "line": _quote(hit), "why": "off the list since %s, update email names them for ID: re-add?" % ddmm(since)}):
+                    flags.append("not re-entered: %s update email %s names them for ID: asked" % (pid, em["ts"][:10]))   # round 17: only when asked
                 break
 
     # 2. AS list: rooms first; new names enter as new consults (standing therapy or ward-doc match); ONCE-only names are shots.
@@ -1575,6 +1600,8 @@ def main():
                 elif reg.p[pid].get("archived") and pid not in census:
                     reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""
                     reentered[pid] = "AS list standing therapy new since removal" + as_new
+                    if pid in roster_kept:   # round 17: on today's roster too: its room, fellow and tags
+                        touch(*roster_kept[pid])
                     flags.append("re-entered: %s AS list standing therapy new since removal%s" % (pid, as_new))
                 flags.append("new on today's AS list, added (%s)" % pid)
             elif not pid and "paeds" in p.get("flags", []):
@@ -1704,7 +1731,7 @@ def main():
         x = min(ho_nc[pid], key=_row_key)
         if ask_q({"kind": "name_check", "pid": pid, "name": reg.p[pid]["name"], "line": x["nm"], "other": reg.p[pid]["name"],
                   "room": x["row"].get("room") or "?", "doc": x["row"].get("doc")}):
-            flags.append("not re-entered: %s %s handoff row '%s' does not carry the record's name words: asked" % (pid, x["row"].get("doc"), x["nm"]))
+            flags.append("not re-entered: %s %s handoff row '%s' %s: asked" % (pid, x["row"].get("doc"), x["nm"], NAME_CHECK_FLAG))
     # round 15, pass 2: one decision per removed record from all its handoff rows (handoff_decide), sorted by pid
     for pid in sorted(ho_ev):
         r9 = reg.p[pid]
@@ -1715,6 +1742,8 @@ def main():
         room = row.get("room") or (r9.get("synth") or {}).get("_room") or "?"
         if kind in ("reenter_cl", "reenter_doa"):
             r9["archived"] = None; r9["archived_reason"] = ""
+            if pid in roster_kept:   # round 17: on today's roster too: its room, fellow and tags come first
+                touch(*roster_kept[pid])
             rb = parse_bed(row["room"]) if e["rr"] else (None, None, None)
             rec1 = touch(pid, e["nm"], None, rb[0], rb[1], "ward")
             rec1["reentered"] = "handoff %s %s row %s" % (row.get("doc"), tag, ev)
@@ -1728,10 +1757,16 @@ def main():
             item.update(event=ev, mrn=r9.get("mrn"), row_mrn=row.get("mrn"))
         if kind == "doa_transfer":
             item["doa"] = e["doa"].isoformat()
-        if kind == "reentry_mrn":   # round 16: the different-MRN question replaces an earlier kept-off question (roster, email...)
-            member_q[:] = [q for q in member_q if not (q.get("pid") == pid and q.get("kind") in SUPERSEDED_BY_REENTRY)]
         # once per removal; a same-day re-run asks again (the memo and asked_on are in the state)
-        if (r9.get(memo) != rem or r9.get("asked_on") == today) and ask_q(item):
+        gate = r9.get(memo) != rem or r9.get("asked_on") == today
+        if gate and kind == "reentry_mrn":
+            # rounds 16, 17: the different-MRN question replaces an earlier roster, email or AS-date question, only when
+            # it is asked (its memo lets it): otherwise the earlier question and its flag stay
+            sup = [q for q in member_q if q.get("pid") == pid and q.get("kind") in SUPERSEDED_BY_REENTRY]
+            if sup and not any(q.get("pid") == pid and q.get("kind") not in SUPERSEDED_BY_REENTRY + ("dropped", "paused", "note") for q in member_q):
+                member_q[:] = [q for q in member_q if q not in sup]
+                flags[:] = [f for f in flags if not _flag_of(f, pid, "kept")]
+        if gate and ask_q(item):
             r9[memo] = rem; r9["asked_on"] = today
             flags.append({
                 "reentry_mrn": "not re-entered: %s %s %s row%s carries a different MRN %s (the record has MRN %s): asked"
@@ -1746,22 +1781,24 @@ def main():
             cs_offlist.append({"pid": pid, "name": r9["name"], "room": room, "doc": row.get("doc"), "archived": r9.get("archived"), "row": row})
     # a census patient is never also off the list (an AS-list off-list line of a record a handoff row brought back)
     cs_offlist[:] = [o for o in cs_offlist if o["pid"] not in census]
-    # round 16: a same-day re-run from the run's own state keeps today's re-entry (the marker is in the state record)
-    for pid, c in census.items():
-        rp = reg.p.get(pid) or {}
-        if not c.get("reentered") and rp.get("reentered_on") == today and rp.get("reentered_by"):
-            c["reentered"] = rp["reentered_by"]
-            flags[:] = [f for f in flags if not (f.startswith("kept: ") and "(%s)" % pid in f)]
-            flags.append("re-entered: %s %s" % (pid, c["reentered"]))
     # round 16: a record re-entered by any step of this run (AS list, handoff) keeps no kept-off question or flag from an
-    # earlier step (roster, update email, AS order without a date, name check, handoff)
+    # earlier step (roster, update email, AS order without a date, handoff); round 17: a name check stays, and is asked
+    # now when a kept-off question had taken its place
     back = {pid for pid, c in census.items() if c.get("reentered")}
     for pid in sorted(back):
+        # round 17: the record remembers today's re-entry and its state before it: a same-day re-run from the run's own
+        # state restores that state first (see the load), so it replays the same decision, room, fellow and flags
         reg.p[pid]["reentered_on"] = today; reg.p[pid]["reentered_by"] = census[pid]["reentered"]
+        reg.p[pid]["reentered_prev"] = pre_run.get(pid) or {}
     if back:
         member_q[:] = [q for q in member_q if not (q.get("pid") in back and q.get("kind") in KEPT_OFF_KINDS)]
-        flags[:] = [f for f in flags if not (f.startswith("not re-entered: ")
-                                             and any(f.startswith("not re-entered: %s " % b) or "(%s)" % b in f for b in back))]
+        flags[:] = [f for f in flags if not any(_flag_of(f, b, "kept") for b in back)]
+        for pid in sorted(back & set(ho_nc)):
+            if not any(q.get("pid") == pid and q.get("kind") not in ("dropped", "paused", "note") for q in member_q):
+                x = min(ho_nc[pid], key=_row_key)
+                ask_q({"kind": "name_check", "pid": pid, "name": reg.p[pid]["name"], "line": x["nm"], "other": reg.p[pid]["name"],
+                       "room": x["row"].get("room") or "?", "doc": x["row"].get("doc")})
+                flags.append("not re-entered: %s %s handoff row '%s' %s: asked" % (pid, x["row"].get("doc"), x["nm"], NAME_CHECK_FLAG))
     # 2c. A fresh Pediatrics row tagged Cs ID (or UC ID) whose MRN is neither on the census nor in the service list's
     # removed[] becomes one question for Chris (run.py prep: a [membership] run item); it changes nothing here.
     cen_mrns = {mrn_norm(c.get("mrn")) for c in census.values()} - {""}
