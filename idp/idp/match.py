@@ -568,10 +568,13 @@ def _text_sig(t):
 
 
 def line_hash(ln):
-    """The key of an email line for the once-per-text rule: its words and numbers, lower case, spacing and punctuation
-    folded; nothing else removed (a different date, score or count in the same words is a new text, asked again)."""
-    t = (ln or "").lower()
-    return hashlib.sha1(" ".join(re.findall(r"[^\W_]+", t)).encode("utf-8")).hexdigest()[:10]
+    """The key of an email line for the once-per-text rule: its words, numbers, signs and comparison marks (+ - < > = /
+    % and a decimal point), lower case; spacing, quotes, brackets, commas, colons, other dots and reply markers folded.
+    Nothing else is removed: a different date, score or count in the same words is a new text, asked again (a digest
+    line carrying today's date or a clock time asks every day: the safe direction, never a hidden change)."""
+    t = re.sub(r"^\s*(?:>\s*)+", "", (ln or "").lower())   # reply quote markers
+    toks = re.findall(r"[^\W_]+|[+\-<>=/%]|\.(?=\d)", t)    # words, numbers, signs and comparisons ('+ve', '<5'), decimals
+    return hashlib.sha1(" ".join(toks).encode("utf-8")).hexdigest()[:10]
 
 
 def named_for_id(text, name, mrn=None):
@@ -1406,28 +1409,39 @@ def main():
         shown, parts = [], {}
         if open_k[0] == "email":
             # every new line, newest first, up to a length; a line left out stays unseen and is asked on the next run
-            # (whole lines; a line longer than what is left is shown in chunks cut at a word, one chunk per run, from where
-            # the last run stopped: it is remembered as asked once its last chunk is shown)
-            new, quoted, budget = {}, [], EMAIL_QUOTE_MAX
+            # A line longer than the cap is shown in chunks cut at a word, one chunk per run, FIRST in the question (the
+            # line already in progress, else the oldest such line), so it always progresses while new short lines keep
+            # being quoted after it (whole, newest first, up to the cap). A line counts as asked once fully shown.
+            new, quoted = {}, []
             part0 = sn.get("asked_email_part") if sn.get("asked_email") == rem and isinstance(sn.get("asked_email_part"), dict) else {}
             for e in sorted(cand_x, key=lambda e: (e.get("date") or ""), reverse=True):
                 new.setdefault(e["h"], e)
-            for h, e in new.items():
-                pp = part0.get(h)   # [offset, signature of the exact text]: never applied to another text with the same key
-                off = pp[0] if isinstance(pp, list) and len(pp) == 2 and pp[1] == _text_sig(e["text"]) and isinstance(pp[0], int) \
-                    and 0 < pp[0] < len(e["text"]) else 0
-                rest = e["text"][off:]
-                lead = '%s%s: "%s' % (e["src"], " (continued)" if off else "", "..." if off else "")
-                if len(rest) <= budget:
-                    quoted.append('%s%s"' % (lead, rest)); shown.append(h); budget -= len(rest)
-                elif not quoted:
-                    chunk = rest[:budget]
-                    if " " in chunk[budget // 2:]:
-                        chunk = chunk[:chunk.rindex(" ")]
-                    quoted.append('%s%s..."' % (lead, chunk)); parts[h] = [off + len(chunk), _text_sig(e["text"])]
-                    break
+            def offset(h, e):   # [offset, signature of the exact text, day]: never applied to another text with the same key
+                pp = part0.get(h)
+                ok_ = isinstance(pp, list) and len(pp) >= 2 and pp[1] == _text_sig(e["text"]) and isinstance(pp[0], int) and 0 < pp[0] < len(e["text"])
+                ok_ = ok_ and (len(pp) < 3 or (isinstance(pp[2], str) and pp[2] > _days_before(today, EMAIL_SEEN_DAYS)))
+                return pp[0] if ok_ else 0
+            going = sorted((h for h, e in new.items() if offset(h, e)), key=lambda h: (new[h].get("date") or "", h))
+            longs = sorted((h for h, e in new.items() if len(e["text"]) > EMAIL_QUOTE_MAX), key=lambda h: (new[h].get("date") or "", h))
+            carry = (going or longs or [None])[0]
+            if carry:
+                e = new[carry]; off = offset(carry, e); rest = e["text"][off:]
+                ctx = (e["text"][:40].rstrip() + " ... ") if off else ""
+                if len(rest) <= EMAIL_QUOTE_MAX:
+                    quoted.append('%s%s: "%s%s"' % (e["src"], " (continued)" if off else "", ctx, rest)); shown.append(carry)
                 else:
+                    chunk = rest[:EMAIL_QUOTE_MAX]
+                    if " " in chunk[EMAIL_QUOTE_MAX // 2:]:
+                        chunk = chunk[:chunk.rindex(" ")]
+                    quoted.append('%s%s: "%s%s..."' % (e["src"], " (continued)" if off else "", ctx, chunk))
+                    parts[carry] = [off + len(chunk), _text_sig(e["text"]), today]
+            budget = EMAIL_QUOTE_MAX
+            for h, e in new.items():
+                if h == carry:
+                    continue
+                if len(e["text"]) > budget:
                     break
+                quoted.append('%s: "%s"' % (e["src"], e["text"])); shown.append(h); budget -= len(e["text"])
             x = dict(x, detail="; ".join(quoted))
         member_q.append({"kind": "readd", "evidence": open_k[0], "ev_date": newest[open_k[0]], "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "",
                          "room": x.get("room") or (rec.get("synth") or {}).get("_room") or "?", "removed_on": rem,
@@ -1481,7 +1495,15 @@ def main():
                     r.pop("asked_email_part", None)
         elif q["kind"] == "plan_note":
             reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
-    for pid, r in reg.p.items():   # the 30-day window, on every run: older lines are forgotten
+    for pid, r in reg.p.items():   # the 30-day window, on every run: older lines and saved places are forgotten
+        if isinstance(r.get("asked_email_part"), dict):
+            kp = {h: v for h, v in r["asked_email_part"].items() if isinstance(v, list) and len(v) >= 3 and isinstance(v[2], str)
+                  and v[2] > _days_before(today, EMAIL_SEEN_DAYS)}
+            if kp != r["asked_email_part"]:
+                if kp:
+                    r["asked_email_part"] = kp
+                else:
+                    r.pop("asked_email_part")
         if isinstance(r.get("asked_email_seen"), dict):
             keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d > _days_before(today, EMAIL_SEEN_DAYS)}
             if keep != r["asked_email_seen"]:
