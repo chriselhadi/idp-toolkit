@@ -24,6 +24,7 @@ keeps as_missing_days for the next delta.
 import sys, os, re, json, argparse, hashlib, datetime as dt
 sys.path.insert(0, os.path.dirname(__file__))
 from common import (WARD_ORDER, parse_bed, room_key, norm_name, name_tokens, name_sim, parse_date, ddmm, jload, jdump, DOSE_RE)
+from doses import CHECKS_DOSE  # noqa: E402  checks_R's dose pattern, one definition
 import phonetic  # noqa: E402  phonetic name keys (Chris 08.12.2026): flag only, never a link
 
 
@@ -859,9 +860,14 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
 
 def mask_doses(t):
     """Text for a run item: every dose the run's dose pattern catches (common.DOSE_RE, which covers every pattern of
-    checks_R.DOSE, with no lab-name exception) replaced with '[dose removed]'; en and em dashes with a comma."""
+    checks_R's pattern, doses.CHECKS_DOSE, with no lab-name exception) replaced with '[dose removed]'; en and em
+    dashes with a comma."""
     t = re.sub(r"\s*[\u2013\u2014\u2015]\s*", ", ", t or "")
-    return DOSE_RE.sub("[dose removed]", t)
+    for _ in range(3):   # idempotent: the marker holds no digit; at most 3 passes until neither pattern finds a dose
+        if not (DOSE_RE.search(t) or CHECKS_DOSE.search(t)):
+            break
+        t = DOSE_RE.sub("[dose removed]", CHECKS_DOSE.sub("[dose removed]", t))   # checks_R's first: its longer hits
+    return t
 
 
 def _quote(ln, cut=100):
@@ -893,7 +899,7 @@ def row_doa_iso(row, today):
     return x.isoformat() if x <= t0 + dt.timedelta(days=2) else ""
 
 
-EMAIL_LINE_MAX = 2000   # a quoted email line is cut past this many characters (a safety limit, marked "[cut]")
+EMAIL_LINE_MAX = 950   # a quoted email line is cut past this many characters (marked "[cut]"): 4 always fit in a question
 EMAIL_QUESTION_MAX = 4000   # characters of email lines quoted in one question (the first line always)
 
 
@@ -1206,9 +1212,9 @@ def main():
                 # evidence for a re-add: every line naming them that is not a sign-off line, asked as before (a line that
                 # also says discharged or removed is shown as it is: it may tell of a readmission). Each line is keyed by
                 # its text alone, so the same text never asks twice, whatever its date or its place in the email
-                for l in em["text"].splitlines():
+                for li, l in enumerate(em["text"].splitlines()):
                     if l.strip() and not SIGNOFF.search(l) and names_line(l, rec.get("name") or "", rec.get("mrn")):
-                        evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"][:10], "h": line_hash(l),
+                        evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"][:10], "h": line_hash(l), "pos": (em["ts"], li),
                                                              "src": "update email%s" % ("" if em.get("undated") else " of " + _dmon(em["ts"])),
                                                              "text": _quote(l, None),
                                                              "detail": 'update email%s: "%s"' % ("" if em.get("undated") else " of " + _dmon(em["ts"]), _quote(l))})
@@ -1420,14 +1426,17 @@ def main():
             # every new line, newest first, up to a length; a line left out stays unseen and is asked on the next run
             # every new line, in full, newest first (a line is cut only past EMAIL_LINE_MAX characters, marked "[cut]");
             # every line quoted is remembered as asked
+            # the order: lines never asked, in email order, then lines asked over the window ago (so a long backlog ends
+            # before its first lines come round again)
+            raw = sn.get("asked_email_seen") if sn.get("asked_email") == rem and isinstance(sn.get("asked_email_seen"), dict) else {}
             new = {}
-            for e in sorted(cand_x, key=lambda e: (e.get("date") or ""), reverse=True):
+            for e in sorted(cand_x, key=lambda e: (e["h"] in raw, e.get("pos") or ("", 0))):
                 new.setdefault(e["h"], e)
-            # up to EMAIL_QUESTION_MAX characters in all, newest first, the first line always (so every run marks at
-            # least one more line asked); the lines not shown stay unseen and are asked on the next run
+            # up to EMAIL_QUESTION_MAX characters in all (counted after masking), the first line always (so every run
+            # marks at least one more line asked); the lines not shown stay unseen and are asked on the next run
             quoted, size = [], 0
             for h, e in new.items():
-                q1 = '%s: "%s"' % (e["src"], e["text"] if len(e["text"]) <= EMAIL_LINE_MAX else e["text"][:EMAIL_LINE_MAX] + " [cut]")
+                q1 = mask_doses('%s: "%s"' % (e["src"], e["text"] if len(e["text"]) <= EMAIL_LINE_MAX else e["text"][:EMAIL_LINE_MAX] + " [cut]"))
                 if quoted and size + len(q1) > EMAIL_QUESTION_MAX:
                     break
                 quoted.append(q1); shown.append(h); size += len(q1) + 2   # with the "; " between lines
@@ -1436,10 +1445,10 @@ def main():
             x = dict(x, detail="; ".join(quoted))
         member_q.append({"kind": "readd", "evidence": open_k[0], "ev_date": newest[open_k[0]], "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "",
                          "room": x.get("room") or (rec.get("synth") or {}).get("_room") or "?", "removed_on": rem,
-                         "how": rec.get("archived_reason") or "", "detail": x["detail"],
-                         "also": [e["detail"] for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3],
+                         "how": rec.get("archived_reason") or "", "detail": mask_doses(x["detail"]),
+                         "also": [mask_doses(e["detail"]) for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3],
                          "lines": sorted(shown)})
-        flags.append("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), x["detail"]))
+        flags.append("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), member_q[-1]["detail"]))
     # an app plan note that says discharged or signed off without the final-note start: one question, never a removal
     pdc = {}
     for n in extra.get("plan_dc") or []:
@@ -1451,7 +1460,7 @@ def main():
             continue
         member_q.append({"kind": "plan_note", "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "", "at": n["at"],
                          "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
-                         "detail": "app plan note of %s: \"%s\"" % (_dmon(_local_date(n["at"])), _quote(n["text"]))})
+                         "detail": mask_doses("app plan note of %s: \"%s\"" % (_dmon(_local_date(n["at"])), _quote(n["text"])))})
         flags.append("asked: %s (%s) app plan note says discharged or signed off, not the final note: remove?" % (rec["name"], pid))
     notes = set(extra.get("bad") or [])
     for pid in sorted(extra.get("amb_by") or {}):
@@ -1477,13 +1486,16 @@ def main():
             r = reg.p[q["pid"]]; k = "asked_" + q["evidence"]
             r[k] = q["removed_on"]; r[k + "_on"] = today; r[k + "_ev"] = q["ev_date"]
             if q["evidence"] == "email":   # the lines quoted in the question, each with the day it was asked
-                r["asked_email_seen"] = dict(email_seen(pre_run.get(q["pid"]) or {}, q["removed_on"], today), **{h: today for h in q["lines"]})
+                sn0 = pre_run.get(q["pid"]) or {}
+                old = sn0.get("asked_email_seen") if sn0.get("asked_email") == q["removed_on"] and isinstance(sn0.get("asked_email_seen"), dict) else {}
+                r["asked_email_seen"] = dict({h: d for h, d in old.items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)},
+                                             **{h: today for h in q["lines"]})
         elif q["kind"] == "plan_note":
             reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
-    for pid, r in reg.p.items():   # the 30-day window, on every run: older lines and saved places are forgotten
+    for pid, r in reg.p.items():   # every run: a line asked over 30 days ago is asked again; kept 60 days for the order
         r.pop("asked_email_part", None)   # a saved place of an earlier version: no longer used
         if isinstance(r.get("asked_email_seen"), dict):
-            keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d > _days_before(today, EMAIL_SEEN_DAYS)}
+            keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)}
             if keep != r["asked_email_seen"]:
                 if keep:
                     r["asked_email_seen"] = keep

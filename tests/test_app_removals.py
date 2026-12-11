@@ -518,6 +518,51 @@ rt_ = open(os.path.join(W, "f_doses_recon.txt")).read() if os.path.exists(os.pat
 ok("f_doses_masked_recon_and_checks_R_pass", rr_.returncode == 0 and cr_.returncode == 0 and "CHECKS R OK" in cr_.stdout
    and "[dose removed]" in rt_ and "readmitted" in rt_ and [q["kind"] for q in dq["q"]] == ["readd", "note"], (rr_.stdout[-300:], cr_.stdout[-600:], dq["q"]))
 
+# one dose pattern for checks_R and the masking (doses.CHECKS_DOSE); a corpus of dose forms leaves nothing to find
+import common  # noqa: E402
+import doses  # noqa: E402
+CORPUS = ["vanco 1000 q12h", "then 500 daily", "pen 2 MU q4h", "(1000 given", "loading dose of 25", "loading dose of 1000 q12h",
+          "of 1000 then", "loading dose of1000 q8h", "loading dose of 25 mg/kg", "then 1000 then 500", "1 g", "2g", "500 mg", "1.5 g",
+          "2,5 g", "15 mg/kg", "4.5 g q6h", "750 mcg", "40 IU", "10 units", "1000 BID", "500 TID", "1200 OD", "800 once", "250 x1",
+          "1000 proph", "1000 from", "500 load", "2000 daily", "then 250", "then 75", "(500", "( 750 mg", "cefepime 2 g q8h",
+          "mero 1 g q8h, then 2 g", "dapto 8 mg/kg", "genta 5 mg/kg OD", "colistin 9 MU load", "pip tazo 4.5 g", "0.5 g",
+          "1,000 mg", "12 mL/kg", "2 \u00b5g", "100 ug", "3 MU then 1000 daily"]
+CR_SRC = open(os.path.join(I, "checks_R.py"), encoding="utf-8").read()
+ok("f_dose_pattern_one_definition", not any(l.startswith("DOSE") for l in CR_SRC.splitlines()) and "from doses import CHECKS_DOSE as DOSE" in CR_SRC)
+res = [(c, match.mask_doses("Mike Member %s readmitted" % c)) for c in CORPUS]
+ok("f_mask_corpus_no_residue", len(CORPUS) >= 40 and all(not doses.CHECKS_DOSE.search(m) and not common.DOSE_RE.search(m) for c, m in res)
+   and all(match.mask_doses(m) == m for c, m in res), [r for r in res if doses.CHECKS_DOSE.search(r[1]) or common.DOSE_RE.search(r[1])])
+cf = os.path.join(W, "f_corpus.txt")
+open(cf, "w").write("\n".join(m for c, m in res) + "\n")
+r1 = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", cf], capture_output=True, text=True)
+open(cf + ".raw", "w").write("\n".join(CORPUS) + "\n")
+r2 = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", cf + ".raw"], capture_output=True, text=True)
+ok("f_checks_R_cli_on_masked_and_raw", r1.returncode == 0 and r2.returncode == 1, (r1.stdout[-400:], r2.stdout[-200:]))
+# no dose in flags, questions, notes or run items of a run with doses in an email, a handoff row and the AS list
+DW = FILL + [ward("Mike Member", "712", "Cs ID / (%s) febrile, vanco 1000 q12h, then 500 daily" % dm(0))]
+dr = run_match("f_dose_everywhere", RM2(), 0, wards=DW, email="Mike Member back, then 1000 then 500, loading dose of 1000 q12h\n",
+               asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)], today_svc=svc(0, removed=[{"name": "Vanco 1000 q12h"}]))
+blob = "\n".join([f for f in dr["flags"] if f.startswith(("asked:", "not re-entered:"))] + [runmod.membership_item(q) for q in dr["q"]]
+                 + [str(q.get(f) or "") for q in dr["q"] for f in ("detail", "text")] + [x for q in dr["q"] for x in q.get("also") or []])
+ok("f_no_dose_in_flags_questions_items", not doses.CHECKS_DOSE.search(blob) and dr["q"], [m.group(0) for m in doses.CHECKS_DOSE.finditer(blob)][:5])
+# a backlog of 40 long lines ends within 12 runs (never-asked lines first, in email order; 4 lines per question)
+L40 = "".join("Mike Member line %02d %s\n" % (i, "word " * 400) for i in range(40))
+prev, runs40 = RM2(), 0
+for n in range(15):
+    o = run_match("f_l40_%d" % n, prev, n, email=L40)
+    prev = "f_l40_%d" % n
+    if not o["q"]:
+        break
+    runs40 += 1
+s40 = J(os.path.join(W, prev, "o", "state_matched.json"))["patients"]["P0004"].get("asked_email_seen") or {}
+ok("f_backlog_40_long_lines_within_12_runs", runs40 <= 12 and len(s40) == 40, (runs40, len(s40)))
+# the email lines that only go into 'also' (a handoff question took the run) stay unseen and are asked the next run
+E5 = "".join("Mike Member email line %d\n" % i for i in range(5))
+a0 = run_match("f_also_0", RM2(), 0, email=E5, wards=HW(0))
+a1 = run_match("f_also_1", "f_also_0", 1, email=E5, wards=HW(1))
+ok("f_also_lines_stay_unseen", [q["evidence"] for q in a0["q"]] == ["handoff"] and [q["evidence"] for q in a1["q"]] == ["email"]
+   and all("email line %d" % i in a1["q"][0]["detail"] for i in range(5)), (a0["q"], a1["q"]))
+
 # a memo from before the per-line keys: the lines of that date or earlier count as asked
 LEG = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_email_on=iso(0), asked_email_ev=iso(0)))
 l1 = run_match("f_legacy_same", LEG(), 1, email="=== %sT07:00:00Z\nMike Member readmitted\n" % iso(0))

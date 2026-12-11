@@ -5,7 +5,8 @@
   checks_R.py ams <AMS_rows_*.xlsx>    AMS rows layout of every changed (green) cell, on every rows sheet
 Prints CHECKS R OK or one FAIL line per problem (exit 1)."""
 import sys, re
-DOSE = re.compile(r"\b\d+(?:[.,]\d+)?\s?(?:mg|g|gr|mcg|µg|ug|IU|MU|units?|mL/kg|mg/kg)\b(?!/dL)|\b\d{3,4}\s?(?:x1|once|OD|BID|TID|q\d+h)\b|\bloading dose of\s*\d|\(\s*\d{3,4}\b(?![,.]\d)(?!\s*(?:CFU|col)\b)|\b\d{3,4}\s+(?:proph|from|then|load|daily|once)\b|\bthen \d{2,4}\b(?!\s*(?:col|/))", re.I)
+sys.path.insert(0, __import__("os").path.dirname(__import__("os").path.abspath(__file__)))
+from doses import CHECKS_DOSE as DOSE  # noqa: E402  one definition (doses.py), shared with match.py's masking
 DASH = re.compile("[–—]")
 fails = []
 warns = []
