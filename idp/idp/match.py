@@ -991,6 +991,12 @@ def removal_date(rec):
     return None
 
 
+# round 16: the questions that say 'kept off the list' (dropped once a later step re-enters the record), and those the
+# different-MRN question replaces
+KEPT_OFF_KINDS = ("roster", "email", "as_nodate", "name_check", "reentry", "reentry_name", "doa_transfer", "reentry_mrn")
+SUPERSEDED_BY_REENTRY = ("roster", "email", "as_nodate", "name_check")
+
+
 def _row_key(x):
     """A stable sort key for a handoff row: the outcome never depends on doc or row order (round 15)."""
     r = x["row"]
@@ -1619,7 +1625,7 @@ def main():
     # round 15: two passes. Pass 1 (this loop) collects, for each removed record, the evidence of EVERY handoff row of
     # every doc that names it; pass 2 (after the loop) decides once per record, so the outcome never depends on the
     # order of the docs or rows (handoff_decide).
-    ho_ev = {}
+    ho_ev, ho_nc = {}, {}
     for row in adult_rows:  # Pediatrics rows never change membership (05.12.2026): see peds_cs_id below
         if not (row.get("id_consult") or row.get("uc_id")):
             continue
@@ -1653,10 +1659,9 @@ def main():
             rem = removal_date(reg.p[pid])
             tag = "UC ID" if row.get("uc_id") else "Cs ID"
             if rem and pid not in removed_today and arc < today and not same_words(nm, reg.p[pid]):
-                # round 8: the row's name words are not this removed record's: never a re-entry; a question
-                if ask_q({"kind": "name_check", "pid": pid, "name": reg.p[pid]["name"], "line": nm, "other": reg.p[pid]["name"],
-                          "room": row.get("room") or "?", "doc": row.get("doc")}):
-                    flags.append("not re-entered: %s %s handoff row '%s' does not carry the record's name words: asked" % (pid, row.get("doc"), nm))
+                # round 8: the row's name words are not this removed record's: never a re-entry; a question (round 16: asked
+                # after the loop, from the first such row by _row_key, so the doc it names never depends on row order)
+                ho_nc.setdefault(pid, []).append({"row": row, "nm": nm, "mrn": mrn_norm(row.get("mrn"))})
                 continue
             if rem and pid not in removed_today and arc < today:
                 # Chris 10.12.2026: a removed patient returns by a handoff row only on an event dated after the removal:
@@ -1695,6 +1700,11 @@ def main():
                                "doc": row.get("doc"), "archived": rec0["archived"], "row": row})
         flags.append("ID consult in the %s handoff, not on the ID list: listed off-list only (%s)" % (row.get("doc"), pid))
 
+    for pid in sorted(ho_nc):
+        x = min(ho_nc[pid], key=_row_key)
+        if ask_q({"kind": "name_check", "pid": pid, "name": reg.p[pid]["name"], "line": x["nm"], "other": reg.p[pid]["name"],
+                  "room": x["row"].get("room") or "?", "doc": x["row"].get("doc")}):
+            flags.append("not re-entered: %s %s handoff row '%s' does not carry the record's name words: asked" % (pid, x["row"].get("doc"), x["nm"]))
     # round 15, pass 2: one decision per removed record from all its handoff rows (handoff_decide), sorted by pid
     for pid in sorted(ho_ev):
         r9 = reg.p[pid]
@@ -1718,6 +1728,8 @@ def main():
             item.update(event=ev, mrn=r9.get("mrn"), row_mrn=row.get("mrn"))
         if kind == "doa_transfer":
             item["doa"] = e["doa"].isoformat()
+        if kind == "reentry_mrn":   # round 16: the different-MRN question replaces an earlier kept-off question (roster, email...)
+            member_q[:] = [q for q in member_q if not (q.get("pid") == pid and q.get("kind") in SUPERSEDED_BY_REENTRY)]
         # once per removal; a same-day re-run asks again (the memo and asked_on are in the state)
         if (r9.get(memo) != rem or r9.get("asked_on") == today) and ask_q(item):
             r9[memo] = rem; r9["asked_on"] = today
@@ -1734,6 +1746,22 @@ def main():
             cs_offlist.append({"pid": pid, "name": r9["name"], "room": room, "doc": row.get("doc"), "archived": r9.get("archived"), "row": row})
     # a census patient is never also off the list (an AS-list off-list line of a record a handoff row brought back)
     cs_offlist[:] = [o for o in cs_offlist if o["pid"] not in census]
+    # round 16: a same-day re-run from the run's own state keeps today's re-entry (the marker is in the state record)
+    for pid, c in census.items():
+        rp = reg.p.get(pid) or {}
+        if not c.get("reentered") and rp.get("reentered_on") == today and rp.get("reentered_by"):
+            c["reentered"] = rp["reentered_by"]
+            flags[:] = [f for f in flags if not (f.startswith("kept: ") and "(%s)" % pid in f)]
+            flags.append("re-entered: %s %s" % (pid, c["reentered"]))
+    # round 16: a record re-entered by any step of this run (AS list, handoff) keeps no kept-off question or flag from an
+    # earlier step (roster, update email, AS order without a date, name check, handoff)
+    back = {pid for pid, c in census.items() if c.get("reentered")}
+    for pid in sorted(back):
+        reg.p[pid]["reentered_on"] = today; reg.p[pid]["reentered_by"] = census[pid]["reentered"]
+    if back:
+        member_q[:] = [q for q in member_q if not (q.get("pid") in back and q.get("kind") in KEPT_OFF_KINDS)]
+        flags[:] = [f for f in flags if not (f.startswith("not re-entered: ")
+                                             and any(f.startswith("not re-entered: %s " % b) or "(%s)" % b in f for b in back))]
     # 2c. A fresh Pediatrics row tagged Cs ID (or UC ID) whose MRN is neither on the census nor in the service list's
     # removed[] becomes one question for Chris (run.py prep: a [membership] run item); it changes nothing here.
     cen_mrns = {mrn_norm(c.get("mrn")) for c in census.values()} - {""}

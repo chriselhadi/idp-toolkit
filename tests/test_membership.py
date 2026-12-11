@@ -1177,8 +1177,8 @@ icu14 = dict(ward("Mike Member", "ICU3", "Cs ID %s new fever" % dm(-1), doa=""),
 # Every order of 2 to 4 handoff rows naming the same removed record (MRN 800004), each row in its own doc, gives the
 # same census, off-list, questions and flags, and the outcome the decision table gives (match.handoff_decide).
 import itertools  # noqa: E402
-def _h15(doc, room, text, doa="", mrn=None):
-    return dict(ward("Mike Member", room, text, doa=doa, mrn=mrn), doc=doc)
+def _h15(doc, room, text, doa="", mrn=None, name="Mike Member"):
+    return dict(ward(name, room, text, doa=doa, mrn=mrn), doc=doc)
 OPT15 = {   # option -> (row maker by doc, its evidence for the oracle)
     "same":    (lambda d: _h15(d, "712", "new admission (%s) febrile" % dm(0), doa=dm(-1), mrn="800004"), "doa_same"),
     "diff":    (lambda d: _h15(d, "713", "new admission (%s) febrile" % dm(0), doa=dm(-1), mrn="800999"), "diff"),
@@ -1187,24 +1187,39 @@ OPT15 = {   # option -> (row maker by doc, its evidence for the oracle)
     "cl":      (lambda d: _h15(d, "716", "Cs ID %s new fever" % dm(-1)), "cl"),
     "tr":      (lambda d: _h15(d, "717", "transferred from ICU (%s)" % dm(0), doa=dm(-1)), "tr"),
     "stay":    (lambda d: _h15(d, "718", "(%s) afebrile" % dm(0)), "stay"),
+    # round 16: the record's name words swapped (a name check, never a re-entry by itself)
+    "swap":    (lambda d: _h15(d, "719", "new admission (%s) febrile" % dm(0), doa=dm(-1), name="Member Mike"), "swap"),
 }
 DOCS15 = ["floors", "icu", "cardio", "neuro"]
-def oracle15(opts):
-    ev = {OPT15[o][1] for o in opts}
+CTX15 = {None: (R12, E0),   # round 16: the same rows with the record on today's roster, or named for ID in an update email
+         "roster": (R12 + "704 Mike Member CH\n", E0),
+         "email": (R12, E0 + "=== %sT07:00:00Z\nMike Member: ID re-consulted for new fever\n" % iso(0))}
+def oracle15(opts, ctx=None):
+    """(outcome, question kind or None, off-list?) by the decision table (match.handoff_decide) and round 16."""
+    ev = {OPT15[o][1] for o in opts} - {"swap"}
+    swap = "swap" in opts
+    if not ev:
+        return "kept", ctx or "name_check", False
     if "diff" in ev:
-        return "reentry_mrn"
-    if "cl" in ev:
-        return "reenter"
-    if ev & {"doa", "doa_same"}:
-        return "reenter" if "doa_same" in ev else "reentry_name"
-    return "doa_transfer" if "tr" in ev else "reentry"
+        kind = "reentry_mrn"
+    elif "cl" in ev:
+        kind = "reenter"
+    elif ev & {"doa", "doa_same"}:
+        kind = "reenter" if "doa_same" in ev else "reentry_name"
+    else:
+        kind = "doa_transfer" if "tr" in ev else "reentry"
+    if kind == "reenter":
+        return "reenter", None, False
+    if kind == "reentry_mrn":
+        return "kept", "reentry_mrn", True
+    return "kept", ctx or ("name_check" if swap else kind), True
 def key15(d):
     o = os.path.join(d, "o")
     cen = J(os.path.join(o, "census.json")); qp = os.path.join(o, "membership_q.json")
     q = J(qp) if os.path.exists(qp) else []
     pt = [{k: v for k, v in x.items() if k in ("pid", "room", "reentered")} for x in cen["patients"] if x["pid"] == "P0004"]
     return json.dumps([pt, [{k: v for k, v in x.items() if k != "row"} for x in cen["cs_id_offlist"]],
-                       [x for x in q if x.get("pid") == "P0004"],
+                       [{k: v for k, v in x.items() if k != "ts"} for x in q if x.get("pid") == "P0004"],
                        sorted(l for l in open(os.path.join(o, "flags.txt")).read().splitlines() if "P0004" in l)], sort_keys=True)
 def rerun15(tag):
     d = os.path.join(X6, tag); d2 = d + "_rerun"
@@ -1214,43 +1229,42 @@ def rerun15(tag):
                 os.path.join(d2, "o"), "--date", arg(0), "--roster", os.path.join(d2, "roster.txt"), "--as-yday", os.path.join(d2, "as_yday.json"),
                 "--allow-orphans", "--update-text", os.path.join(d2, "email.txt"), os.path.join(d2, "svc.json"))
     return rc, o, d2
+CASES15 = ([(c, None) for size in (1, 2, 3) for c in itertools.combinations(sorted(OPT15), size)]
+           + [(c, None) for c in itertools.combinations(sorted(set(OPT15) - {"swap"}), 4)]
+           + [(c, ctx) for ctx in ("roster", "email") for size in (1, 2) for c in itertools.combinations(sorted(OPT15), size)])
 n15, bad15, seen15 = 0, [], {}
-for size in (1, 2, 3, 4):
-    for opts in itertools.combinations(sorted(OPT15), size):
-        keys, want = set(), oracle15(opts)
-        for perm in itertools.permutations(range(size)):
-            n15 += 1
-            tag = "p15_%d" % n15
-            rows = [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False)] + [OPT15[opts[k]][0](DOCS15[k]) for k in perm]
-            c15, f15, q15, cen15 = r12(tag, {"P0001": A11(), "P0004": MM12()}, rows)
-            keys.add(key15(os.path.join(X6, "r12_" + tag)))
-            got = ("reenter" if "P0004" in c15 and not [x for x in q15 if x.get("pid") == "P0004"] else
-                   ",".join(x["kind"] for x in q15 if x.get("pid") == "P0004") if "P0004" not in c15 else "census+question")
-            offl = [x["pid"] for x in cen15["cs_id_offlist"]]
-            if got != want or (want == "reenter") == (offl == ["P0004"]) or len([x for x in q15 if x.get("pid") == "P0004"]) > 1:
-                bad15.append((opts, [opts[k] for k in perm], got, want, offl))
-            seen15.setdefault(want, "r12_" + tag)
-        if len(keys) != 1:
-            bad15.append((opts, "order-dependent", len(keys)))
-ok("r15_permutations_order_independent_and_table", not bad15 and n15 > 1000, (n15, bad15[:6]))
+for opts, ctx in CASES15:
+    size, keys, want = len(opts), set(), oracle15(opts, ctx)
+    for perm in itertools.permutations(range(size)):
+        n15 += 1
+        tag = "p15_%d" % n15
+        rows = [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False)] + [OPT15[opts[k]][0](DOCS15[k]) for k in perm]
+        c15, f15, q15 = xrun("r12_" + tag, CTX15[ctx][1], {"P0001": A11(), "P0004": MM12()}, CTX15[ctx][0], wards=rows)
+        cen15 = J(os.path.join(X6, "r12_" + tag, "o", "census.json"))
+        keys.add(key15(os.path.join(X6, "r12_" + tag)))
+        qk = [x["kind"] for x in q15 if x.get("pid") == "P0004"]
+        got = ("reenter" if "P0004" in c15 else "kept", qk[0] if len(qk) == 1 else (None if not qk else qk),
+               [x["pid"] for x in cen15["cs_id_offlist"]] == ["P0004"])
+        if got != want or ("P0004" in c15 and "not re-entered: P0004" in f15):
+            bad15.append((opts, ctx, [opts[k] for k in perm], got, want))
+        seen15.setdefault("%s_%s" % (want[0], want[1] or "none"), "r12_" + tag)
+    if len(keys) != 1:
+        bad15.append((opts, ctx, "order-dependent", len(keys)))
+ok("r15_permutations_order_independent_and_table", not bad15 and n15 > 1300, (n15, bad15[:6]))
 print("r15 permutations run: %d" % n15)
-ok("r15_every_outcome_seen", sorted(seen15) == ["doa_transfer", "reenter", "reentry", "reentry_mrn", "reentry_name"], sorted(seen15))
-for want, tag in sorted(seen15.items()):   # a same-day re-run from the run's own state gives the same result
+ok("r15_every_outcome_seen", {"reenter_none", "kept_reentry_mrn", "kept_reentry_name", "kept_doa_transfer", "kept_reentry", "kept_name_check",
+                              "kept_roster", "kept_email"} <= set(seen15), sorted(seen15))
+for want, tag in sorted(seen15.items()):   # round 16: a same-day re-run from the run's own state gives the same result, flags too
     rc, o, d2 = rerun15(tag)
-    k1, k2 = (json.loads(key15(x)) for x in (os.path.join(X6, tag), d2)) if rc == 0 else ([None] * 4, [0] * 4)
-    if want == "reenter":   # back on the census: the re-run keeps them as an active patient (no question, no off-list line)
-        same15 = [x["pid"] for x in k1[0]] == [x["pid"] for x in k2[0]] == ["P0004"] and k1[1:3] == k2[1:3] == [[], []]
-    else:
-        same15 = k1 == k2
-    ok("r15_rerun_same_day_%s" % want, rc == 0 and same15, (o[-800:] if rc else (k1, k2)))
-q15 = J(os.path.join(X6, seen15["reentry_mrn"], "o", "membership_q.json"))
+    ok("r15_rerun_same_day_%s" % want, rc == 0 and key15(d2) == key15(os.path.join(X6, tag)), (o[-800:] if rc else (key15(os.path.join(X6, tag)), key15(d2))))
+q15 = J(os.path.join(X6, seen15["kept_reentry_mrn"], "o", "membership_q.json"))
 ok("r15_reentry_mrn_wording", "carries a different MRN (8009" in runmod.membership_item(q15[0])
    and "back on the list today by that row" in runmod.membership_item(q15[0]), q15)
 c14, f14, q14, cen14 = r12("r14_name_check_then_cl", {"P0001": A11(), "P0004": MM12()},
                            W14(ward("Member Mike", "712", "(%s) ok" % dm(0), doa=dm(-1)), ward("Mike Member", "714", "new admission (%s)" % dm(0), doa=dm(-1)))
                            + [icu14])   # name_check, then a withheld DOA row (off-list), then a re-entering row
-ok("r14_name_check_flag_and_question_stay", "P0004" in c14 and [x["kind"] for x in q14] == ["name_check"]
-   and "does not carry the record's name words: asked" in f14, (sorted(c14), f14, q14))
+ok("r16_name_check_dropped_on_reentry", "P0004" in c14 and not q14 and "not re-entered" not in f14   # round 16: the re-entry takes it back
+   and "re-entered: P0004 handoff icu" in f14, (sorted(c14), f14, q14))
 for rs in ("", None, "not on today's ID Active Patients list"):
     asM14 = as_pt("Mike Member", "800004", "712", [order("Vanco", -12)])
     tg = "r14_as_keeps_reason_%s" % ("none" if rs is None else ("empty" if rs == "" else "legacy"))
@@ -1259,6 +1273,30 @@ for rs in ("", None, "not on today's ID Active Patients list"):
                          yday={"list_date": iso(-1), "patients": [asA11, asM14]})
     st14 = J(os.path.join(X6, tg, "o", "state_matched.json"))["patients"]["P0004"]
     ok(tg, "P0004" not in c14 and st14.get("archived_reason") == rs and st14.get("archived") == MM12()["archived"], (f14, st14))
+# round 16: a re-entry by a later step takes back the earlier steps' kept-off question and flag
+R16 = R12 + "704 Mike Member CH\n"
+E16 = E0 + "=== %sT07:00:00Z\nMike Member: ID re-consulted for new fever\n" % iso(0)
+H16 = [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False), ward("Mike Member", "712", "Cs ID %s new fever" % dm(-1))]
+H16d = [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False), ward("Mike Member", "712", "new admission (%s)" % dm(0), doa=dm(-1), mrn="800999")]
+asM16 = as_pt("Mike Member", "800004", "712", [order("Vanco", -1)])
+for tag, em, ro, wd, asl, want in [("roster_handoff", E0, R16, H16, None, "reenter"), ("email_handoff", E16, R12, H16, None, "reenter"),
+                                   ("roster_as", E0, R16, None, [asA11, asM16], "reenter"), ("email_as", E16, R12, None, [asA11, asM16], "reenter"),
+                                   ("roster_diff_mrn", E0, R16, H16d, None, "reentry_mrn"), ("email_diff_mrn", E16, R12, H16d, None, "reentry_mrn")]:
+    c16, f16, q16 = xrun("r16_" + tag, em, {"P0001": A11(), "P0004": MM12()}, ro, asl=asl,
+                         wards=wd or [ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False)], yday={"list_date": iso(-1), "patients": [asA11]})
+    qk = [x["kind"] for x in q16 if x.get("pid") == "P0004"]
+    if want == "reenter":
+        ok("r16_" + tag, "P0004" in c16 and not qk and "not re-entered" not in f16 and "re-entered: P0004" in f16, (sorted(c16), f16, q16))
+    else:
+        ok("r16_" + tag, "P0004" not in c16 and qk == ["reentry_mrn"] and "carries a different MRN 800999" in f16, (sorted(c16), f16, q16))
+# round 16: two name-check rows with the record's words swapped, in two docs: the question names the same row in either order
+nc16 = [dict(ward("Member Mike", "712", "(%s) ok" % dm(0), doa=dm(-1)), doc="icu"), dict(ward("Member Mike", "714", "(%s) ok" % dm(0), doa=dm(-1)), doc="floors")]
+r16k = set()
+for n, rows in enumerate((nc16, nc16[::-1])):
+    c16, f16, q16 = xrun("r16_nc_%d" % n, E0, {"P0001": A11(), "P0004": MM12()}, R12, wards=[ward("Alpha Keeper", "701", "(%s) ok" % dm(0), consult=False)] + rows)
+    r16k.add(key15(os.path.join(X6, "r16_nc_%d" % n)))
+ok("r16_name_check_order_independent", len(r16k) == 1, r16k)
+
 
 # ======================================================================= b. absent on 2 complete runs = dropped
 B = os.path.join(W, "b")
