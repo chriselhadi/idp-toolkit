@@ -770,9 +770,9 @@ in the AMS style (the drug text is the head: drug, route, first frequency); the 
 
 ## Toolkit fixes (12.12.2026)
 
-- **Handoff ages (`match.text_age`).** Read: `71-yo M`, `83 yo`, `70 y/o`, `65 yrs`, `81yo`, `72-year-old`, `75F` (the sex
-  letter in capitals only). A number in a drug duration is never an age (`4 m of fluco`, `x6 weeks`, `x 6 M`, `for 6 M`;
-  a bare d, w, m or weeks is never read). An age under a year (`3 m/o`, `10 d/o`, `2 w/o`, `28-day-old`, `5 months old`, the
+- **Handoff ages (`match.text_age`).** Read: `71-yo M`, `83 yo`, `70 y/o`, `65 yrs`, `81yo`, `72-year-old`, `75F`, `80m`.
+  A number in a drug duration is never an age (`4 m of fluco`, `x6 weeks`, `x 6 M`, `for 6 M`; a bare d, w or weeks is
+  never read). As on main, a number before a lone M or F is read (`6 M ATT`, `PICC 4F`). An age under a year (`3 m/o`, `10 d/o`, `2 w/o`, `28-day-old`, `5 months old`, the
   one-liner's `28d M`, `3mo F`) is no year count: `text_age` gives None (`text_age_unit` gives the number and unit), so a
   neonate's age never becomes years.
 - **AS list age unit (`parse_as`).** The unit column (`Day/Month/Year`, or a header `Age unit`) is kept: an age in days,
@@ -780,19 +780,26 @@ in the AMS style (the drug text is the head: drug, route, first frequency); the 
   `age_unit` and the `paeds age` flag. An age in years (`Y` or no unit) is exactly as before (no new key). Downstream
   it is no year count (`age_int` None, census `age` None, `as_age` `28d`): the packet's `AS: age 28d`, the AMS Age cell
   `28d`, the Feed Age `28d`.
-- **First-name variants (`match.first_name_variant`).** The same surname and every word after the first the same, the
-  first names (3 letters or more, the same first letter) a vowel swap (at most two vowels changed in place) or one
-  letter apart (added, dropped, changed, two side by side swapped). It links only when today's room is known on both
-  sides and the same, with no two different MRNs, no ages more than a year apart and no two different sexes; with no
-  room it never links (siblings and twins: the phonetic N4 corpus stays at zero links). Paths: a roster line onto a
-  record (never onto one another line of the same roster took), a handoff row onto a census patient (`ward_lookup`,
-  the Cs ID / UC ID pass included), a Cs ID row onto a registry record. The display name is the service list's: a
-  roster (service list) line linked by a variant renames the record to the roster's spelling and keeps the old one as
-  an alias; a handoff spelling is only ever an alias (the app joins by name, first word identical). Each link is a
-  `name variant:` line in `out/flags.txt`.
+- **First-name variants (`match.first_name_variant`, narrowed after the PR 63 review).** The same surname and every word
+  after the first the same; the first names (3 letters or more, the same first letter) differ only inside vowel runs of
+  two letters or more, the same length on both sides (`Zoua` / `Zoaa`), or by doubled letters (`Mohamad` / `Mohammad`).
+  A single vowel changed, vowels swapped, a letter added or changed are other names (`Dana` / `Dina`, `Rami` / `Rima`,
+  `Maya` / `Maha`, `Rana` / `Rania`). A link needs all of: today's room known on both sides and the same; no two
+  different MRNs, no ages more than a year apart, no two different sexes; and the day's names unambiguous
+  (`DayNames.allows`: with that surname, across the roster lines, handoff rows, service list entries, AS list rows, update
+  email roster lines and every registry record, the two spellings are the only first names, no one kind of source
+  carries both, and no other record has that surname). Decided from the whole day, so the order of lines and rows does
+  not matter. Paths: a roster line onto a record (never onto one another line took), a handoff row onto a census
+  patient (`ward_lookup`, the Cs ID / UC ID pass included), a Cs ID row onto a registry record. The record is never
+  renamed: the other spelling is an alias of the linked record only, tagged in `variant_aliases`, and a tagged alias never
+  makes a link (exact, close and variant matching read `own_names`); `ams_lookup` reads the tagged aliases, so the AMS
+  block is found under either spelling. Each link is a `name variant:` line in `out/flags.txt`. Known, unchanged:
+  main's close match (`common.translit_key`) reads `Rania` / `Rana` as one name.
 - **Room `?`.** `id_list.py` writes a leading room `?` as `UNKNOWN` (`*UNKNOWN Name (new) (UC)* ?`, `*UNKNOWN* Name (new)
   CH`) under `Room unknown:`, the form checks_R idlist reads; `wa_handout.py` pairs it with a census room `?` (or none).
-  `out/census_wa.json` is no longer needed (still read when present).
+  `out/census_wa.json` is no longer needed (still read when present). Read back, an `UNKNOWN` room is `?` everywhere
+  (`email_roster.parse_line`, so `roster_block` and `--yday`; `match.parse_roster`; idp9's ID list pairing); the census
+  and the Feed keep `?`.
 - **recover.py** reads the subagent transcripts (`projects/*/*/subagents/*.jsonl`) as well as the session's own, the same
   way; `--list` prints each transcript with its number of tool results (never their content); `--root <projects dir>` or
   `IDP_TRANSCRIPT_ROOT` reads only that tree.

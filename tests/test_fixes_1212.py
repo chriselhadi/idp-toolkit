@@ -11,15 +11,17 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FIXES 1212 TES
   B1-B4  parse_as keeps the AS list's age unit column (Day/Month/Year): '28' with 'D' reads '28d' ('3w', '5mo'), a paeds
          age; 'Y' or no unit leaves the age exactly as before (no new key); downstream: age_int None, census age None
          with as_age '28d', the AMS Age cell '28d', the Feed Age '28d'
-  C1-C6  first-name variants: first_name_variant (same surname, a vowel swap or one letter); Registry.find links only in
-         the same known room with no MRN, age or sex against it; match.py: a Cs ID handoff row under the other spelling
-         links to the census patient (no off-list duplicate, no orphan, the spelling kept as an alias, the name the
-         service list's); the two-spelling roster case (yesterday one spelling, today the service list's: one record,
-         shown in the service list's spelling); two roster lines in two spellings stay two records; another room, an
-         age a decade off or another MRN never link
-  D1-D3  room '?': id_list writes it UNKNOWN under 'Room unknown:' in the workaround's exact line format, checks_R idlist
+  C1-C9  first-name variants: first_name_variant (same surname; the first names differ only inside vowel runs of two
+         letters or more, or by doubled letters: Zoua / Zoaa, Mohamad / Mohammad; never Rami / Rima, Dana / Dina, Maya /
+         Maha, Rania / Rana); a link needs the room known and equal, no MRN, age or sex against it, and the day's names
+         unambiguous (DayNames: no third spelling, no one source kind with both, no other record with the surname);
+         never renamed, the other spelling a tagged alias of the linked record only, the AMS block found by either
+         spelling; C3 the single patient links, C4 the two-spelling roster case, C5 two roster lines stay two, C6
+         contradictions, C7-C9 siblings and twins in one room in every order of lines and rows never merge
+  D1-D4  room '?': id_list writes it UNKNOWN under 'Room unknown:' in the workaround's exact line format, checks_R idlist
          passes, run.py build on a stage with two unknown-room patients ends STAGE OK with no census_wa.json, and the
-         WhatsApp Handout carries both cards under their UNKNOWN lines
+         WhatsApp Handout carries both cards under their UNKNOWN lines; the ID list read back (email_roster, roster_block,
+         parse_roster, match.py the next day) gives room '?' and keeps both patients
   E1-E2  recover.py reads subagent transcripts (projects/*/*/subagents/*.jsonl) the same way, --list names every
          transcript with its result count (no content), --root keeps it to one tree
   G1-G3  run.py sendcheck: CRLF, &#39; / &#x27;, a no-break space and interior spaces collapsed by the readback compare
@@ -72,10 +74,10 @@ def J(p, o=None):
 # ======================================================================= A text_age
 TA = match.text_age
 YEARS = {"71-yo M, 4 m of fluco then stopped": 71, "83-yo F": 83, "83 yo": 83, "64 y/o F": 64, "58 yrs": 58, "81yo": 81,
-         "72-year-old man": 72, "69 years old": 69, "75F, DM2": 75, "40 Yo": 40, "80 yo man": 80, "x6 weeks of mero, 66M": 66}
+         "72-year-old man": 72, "69 years old": 69, "75F, DM2": 75, "40 Yo": 40, "80 yo man": 80, "x6 weeks of mero, 66M": 66, "75f": 75, "80m, CAP": 80}
 ok("a1_handoff_year_forms", {t: TA(t) for t in YEARS} == YEARS, {t: TA(t) for t in YEARS})
 NONE = ["4 m of fluco", "on fluco x6 weeks", "for 6 M", "x 6 M", "3 m/o", "10 d/o", "2 w/o", "28-day-old", "5 months old",
-        "28d M, sepsis", "3mo F", "OTHER: Age at admission: 0 yo", "bed 4 m"]
+        "28d M, sepsis", "3mo F", "OTHER: Age at admission: 0 yo"]
 ok("a2_durations_and_infants_never_years", [t for t in NONE if TA(t) is not None] == [], {t: TA(t) for t in NONE})
 ok("a2_infant_units_read", [getattr(match, "text_age_unit", lambda t: None)(t) for t in ("3 m/o", "10 d/o", "2 w/o", "28-day-old", "28d M", "3mo F")]
    == [(3, "m"), (10, "d"), (2, "w"), (28, "d"), (28, "d"), (3, "m")])
@@ -120,9 +122,11 @@ ok("b4_downstream_renders_the_unit", match.age_int("28d") is None and cen["P1"][
 # ======================================================================= C first-name variants
 FV = getattr(match, "first_name_variant", lambda a, b: None)
 ok("c1_variant_predicate", FV("Zoua Testwell", "Zoaa Testwell") and FV("Mohamad Testwell", "Mohammad Testwell")
-   and FV("Zoua Mid Testwell", "Zoaa Mid Testwell") and not FV("Omar Testwell", "Amar Testwell")
-   and not FV("Zoua Testwell", "Zoua Testwel") and not FV("Zoua", "Zoaa") and not FV("Zoua Testwell", "Zoua Testwell")
-   and not FV("Zoua Testwell", "Zoaa Other") and not FV("Zoua Mid Testwell", "Zoaa Testwell"))
+   and FV("Hasan Testwell", "Hassan Testwell") and FV("Zoua Mid Testwell", "Zoaa Mid Testwell")
+   and not FV("Omar Testwell", "Amar Testwell") and not FV("Zoua Testwell", "Zoua Testwel") and not FV("Zoua", "Zoaa")
+   and not FV("Zoua Testwell", "Zoua Testwell") and not FV("Zoua Testwell", "Zoaa Other") and not FV("Zoua Mid Testwell", "Zoaa Testwell"))
+SIBS = [("Rami", "Rima"), ("Dana", "Dina"), ("Maya", "Maha"), ("Rania", "Rana"), ("Karim", "Karima"), ("Sami", "Sima")]
+ok("c1_sibling_names_are_never_variants", [p for p in SIBS if FV(p[0] + " Testwell", p[1] + " Testwell") or FV(p[1] + " Testwell", p[0] + " Testwell")] == [])
 
 
 class _Reg(match.Registry):
@@ -133,23 +137,45 @@ class _Reg(match.Registry):
             return "no room argument", None
 
 
-def rg(**kw):
+def rg(extra=(), **kw):
+    """One record 'Zoua Testwell' in room 512, the day's names: its own and `extra` (kind, name)."""
     rec = {"name": "Zoua Testwell", "aliases": [], "mrn": "", "synth": {"_room": "512", "one_liner": ""}}
     rec.update(kw)
-    return _Reg({"patients": {"P0004": rec}, "next_pid": 50})
+    r = _Reg({"patients": {"P0004": rec}, "next_pid": 50})
+    if hasattr(match, "DayNames"):
+        r.day = match.DayNames()
+        r.day.add("registry", rec["name"], "P0004")
+        for k, n in extra:
+            r.day.add(k, n)
+    return r
 
 
-ok("c2_same_room_links", rg().find("Zoaa Testwell", room="512") == ("P0004", "variant"))
-ok("c2_no_room_or_other_room_never", rg().find("Zoaa Testwell") == (None, None) and rg().find("Zoaa Testwell", room="514") == (None, None)
-   and rg(synth={}).find("Zoaa Testwell", room="512") == (None, None) and rg().find("Zoaa Testwell", room="?") == (None, None))
-ok("c2_mrn_age_sex_against_never", rg(mrn="800004").find("Zoaa Testwell", "800099", room="512") == (None, None)
-   and rg(synth={"_room": "512", "one_liner": "70F, HTN"}).find("Zoaa Testwell", None, "40", room="512") == (None, None)
-   and rg(synth={"_room": "512", "one_liner": "70F, HTN"}).find("Zoaa Testwell", None, "70", "M", room="512") == (None, None)
-   and rg(synth={"_room": "512", "one_liner": "70F, HTN"}).find("Zoaa Testwell", None, "70", "F", room="512") == ("P0004", "variant"))
+ROW = [("ward", "Zoaa Testwell")]
+ok("c2_same_room_links", rg(ROW).find("Zoaa Testwell", room="512") == ("P0004", "variant"))
+ok("c2_no_day_names_never", hasattr(match, "DayNames") and match.Registry({"patients": {"P0004": {"name": "Zoua Testwell", "aliases": [],
+   "synth": {"_room": "512"}}}}).find("Zoaa Testwell", room="512") == (None, None))
+ok("c2_no_room_or_other_room_never", rg(ROW).find("Zoaa Testwell") == (None, None) and rg(ROW).find("Zoaa Testwell", room="514") == (None, None)
+   and rg(ROW, synth={}).find("Zoaa Testwell", room="512") == (None, None) and rg(ROW).find("Zoaa Testwell", room="?") == (None, None))
+ok("c2_mrn_age_sex_against_never", rg(ROW, mrn="800004").find("Zoaa Testwell", "800099", room="512") == (None, None)
+   and rg(ROW, synth={"_room": "512", "one_liner": "70F, HTN"}).find("Zoaa Testwell", None, "40", room="512") == (None, None)
+   and rg(ROW, synth={"_room": "512", "one_liner": "70F, HTN"}).find("Zoaa Testwell", None, "70", "M", room="512") == (None, None)
+   and rg(ROW, synth={"_room": "512", "one_liner": "70F, HTN"}).find("Zoaa Testwell", None, "70", "F", room="512") == ("P0004", "variant"))
+ok("c2_ambiguous_day_never", rg(ROW + [("ward", "Zoea Testwell")]).find("Zoaa Testwell", room="512") == (None, None)
+   and rg(ROW + [("roster", "Zoaa Testwell"), ("roster", "Zoua Testwell")]).find("Zoaa Testwell", room="512") == (None, None)
+   and rg(ROW + [("service list", "Zoia Testwell")]).find("Zoaa Testwell", room="512") == (None, None))
+ok("c2_taken_never", rg(ROW).find("Zoaa Testwell", room="512", taken={"P0004"}) == (None, None))
+TWO = match.DayNames() if hasattr(match, "DayNames") else None
 two = _Reg({"patients": {"P0004": {"name": "Zoua Testwell", "aliases": [], "synth": {"_room": "512"}},
-                                   "P0005": {"name": "Zoui Testwell", "aliases": [], "synth": {"_room": "512"}}}})
-ok("c2_two_fits_none", two.find("Zoaa Testwell", room="512") == (None, None) and any("fits" in f for f in two.flags), two.flags)
-ok("c2_taken_never", rg().find("Zoaa Testwell", room="512", taken={"P0004"}) == (None, None))
+                         "P0005": {"name": "Zoui Testwell", "aliases": [], "synth": {"_room": "512"}}}})
+if TWO:
+    TWO.add("registry", "Zoua Testwell", "P0004"); TWO.add("registry", "Zoui Testwell", "P0005"); two.day = TWO
+ok("c2_another_record_with_the_surname_never", two.find("Zoaa Testwell", room="512") == (None, None))
+AMS = [{"name": "Zoaa Testwell", "last_date": "2026-09-09"}]
+ok("c2_ams_found_by_both_spellings", match.ams_lookup(AMS, "Zoaa Testwell", None, "2026-09-10")[0] is AMS[0]
+   and match.ams_lookup(AMS, "Zoua Testwell", None, "2026-09-10")[0] is None
+   and (lambda: match.ams_lookup(AMS, "Zoua Testwell", None, "2026-09-10", aliases=["Zoaa Testwell"])[0] is AMS[0])()
+   and (lambda: match.ams_lookup([{"name": "Zoua Testwell", "last_date": "2026-09-09"}], "Zoaa Testwell", None, "2026-09-10",
+                                 aliases=["Zoua Testwell"])[0] is not None)())
 
 D0 = "2026-09-10"
 
@@ -167,50 +193,99 @@ def ward(name, room, text, consult=True, mrn=None):
 
 KEEP = {"P0001": rec("Alpha Keeper", "900001", "501", "60M")}
 KEEP_ROW = ward("Alpha Keeper", "501", "(10/09) ok", consult=False)
+AMS_BLOCKS = [{"name": "Zoaa Testwell", "mrn": "", "last_date": "2026-09-09", "fellow": "CH"}]
 
 
-def run_match(tag, patients, roster, wards):
+def run_match(tag, patients, roster, wards, ams=None):
     d = os.path.join(W, tag)
     os.makedirs(d)
     J(os.path.join(d, "state.json"), {"version": 2, "date": "2026-09-09", "next_pid": 40, "observations": [], "roster_last": None,
                                       "patients": dict(KEEP, **patients)})
     J(os.path.join(d, "wards.json"), [KEEP_ROW] + wards)
+    if ams is not None:
+        J(os.path.join(d, "ams.json"), ams)
     open(os.path.join(d, "roster.txt"), "w").write("501 Alpha Keeper CH\n" + roster)
     r = subprocess.run([PY, os.path.join(I, "match.py"), os.path.join(d, "state.json"), "MISSING", os.path.join(d, "wards.json"),
-                        "MISSING", os.path.join(d, "o"), "--date", "10.09.2026", "--roster", os.path.join(d, "roster.txt"),
-                        "--allow-orphans"], capture_output=True, text=True)
+                        os.path.join(d, "ams.json") if ams is not None else "MISSING", os.path.join(d, "o"), "--date", "10.09.2026",
+                        "--roster", os.path.join(d, "roster.txt"), "--allow-orphans"], capture_output=True, text=True)
     ok("c_runs_" + tag, r.returncode == 0, r.stdout + r.stderr)
     o = os.path.join(d, "o")
     c = J(os.path.join(o, "census.json"))
-    return {"census": {p["pid"]: p for p in c["patients"]}, "offlist": c.get("cs_id_offlist") or [],
+    wr = J(os.path.join(o, "ward_rows.json")) if os.path.exists(os.path.join(o, "ward_rows.json")) else {}
+    return {"census": {p["pid"]: dict(p, ward_rows=wr.get(p["pid"]) or []) for p in c["patients"]}, "offlist": c.get("cs_id_offlist") or [],
             "state": J(os.path.join(o, "state_matched.json"))["patients"], "flags": open(os.path.join(o, "flags.txt")).read()}
 
 
-# C3: the service list spelling on the census, the other spelling on a fresh Cs ID handoff row in the same room
-o = run_match("c3", {"P0004": rec("Zoua Testwell")}, "512 Zoua Testwell CH\n", [ward("Zoaa Testwell", "512", "(10/09) 70F, CAP, ID consulted")])
+# C3: the single patient: the service list spelling on the census, the other spelling on a fresh Cs ID row in the same
+# room and nowhere else in the day's names: linked, the spelling a tagged alias, the AMS block found under it
+o = run_match("c3", {"P0004": rec("Zoua Testwell")}, "512 Zoua Testwell CH\n", [ward("Zoaa Testwell", "512", "(10/09) 70F, CAP, ID consulted")],
+              ams=AMS_BLOCKS)
 p4 = o["census"].get("P0004") or {}
-ok("c3_handoff_spelling_links_no_duplicate", sorted(o["state"]) == ["P0001", "P0004"] and not o["offlist"] and p4.get("orphan") is False
+ok("c3_single_patient_links_no_duplicate", sorted(o["state"]) == ["P0001", "P0004"] and not o["offlist"] and p4.get("orphan") is False
    and p4.get("name") == "Zoua Testwell" and o["state"]["P0004"]["name"] == "Zoua Testwell"
-   and "Zoaa Testwell" in o["state"]["P0004"]["aliases"] and "name variant" in o["flags"],
-   (sorted(o["state"]), o["offlist"], p4.get("orphan"), o["state"].get("P0004", {}).get("aliases"), o["flags"][-600:]))
-# C4: the two-spelling roster case: yesterday's record in one spelling, today's service list in the other (same room)
-o = run_match("c4", {"P0004": rec("Zoaa Testwell")}, "512 Zoua Testwell CH\n", [ward("Zoaa Testwell", "512", "(10/09) 70F, CAP", consult=False)])
-ok("c4_two_spellings_one_record_service_list_name", sorted(o["state"]) == ["P0001", "P0004"]
-   and o["census"]["P0004"]["name"] == "Zoua Testwell" and o["state"]["P0004"]["name"] == "Zoua Testwell"
-   and o["state"]["P0004"]["aliases"] == ["Zoaa Testwell"] and o["census"]["P0004"]["orphan"] is False,
+   and o["state"]["P0004"]["aliases"] == ["Zoaa Testwell"] and o["state"]["P0004"].get("variant_aliases") == ["Zoaa Testwell"]
+   and "name variant" in o["flags"] and p4.get("ams_status") == "present",
+   (sorted(o["state"]), o["offlist"], p4.get("orphan"), o["state"].get("P0004"), p4.get("ams_status"), o["flags"][-600:]))
+# C4: the two-spelling roster case: yesterday's record in one spelling, today's service list in the other (same room):
+# one record, never renamed, the service list's spelling a tagged alias; the AMS block (in the record's spelling) found
+o = run_match("c4", {"P0004": rec("Zoaa Testwell")}, "512 Zoua Testwell CH\n", [ward("Zoaa Testwell", "512", "(10/09) 70F, CAP", consult=False)],
+              ams=AMS_BLOCKS)
+ok("c4_two_spellings_one_record_never_renamed", sorted(o["state"]) == ["P0001", "P0004"]
+   and o["census"]["P0004"]["name"] == "Zoaa Testwell" and o["state"]["P0004"]["name"] == "Zoaa Testwell"
+   and o["state"]["P0004"]["aliases"] == ["Zoua Testwell"] and o["state"]["P0004"].get("variant_aliases") == ["Zoua Testwell"]
+   and o["census"]["P0004"]["orphan"] is False and o["census"]["P0004"].get("ams_status") == "present",
    (sorted(o["state"]), o["state"].get("P0004"), o["flags"][-600:]))
-# C5: two roster lines in the two spellings stay two records (another room; the same room: never onto a taken record)
+# C5: two roster lines in two spellings stay two records (another room; the same room)
 o = run_match("c5", {}, "512 Zoua Testwell CH\n514 Zoaa Testwell CH\n", [])
 o2 = run_match("c5_same_room", {}, "512 Zoua Testwell CH\n512 Zoaa Testwell CH\n", [])
 ok("c5_two_lines_two_records", len(o["census"]) == 3 and len(o2["census"]) == 3
    and {p["name"] for p in o2["census"].values()} >= {"Zoua Testwell", "Zoaa Testwell"}, (o["census"], o2["census"]))
-# C6: another room, an age a decade off, two different MRNs: kept apart (main's outcome: an off-list record)
+# C6: another room, an age a decade off, two different MRNs, a third spelling in the day's names: kept apart
 o = run_match("c6_room", {"P0004": rec("Zoua Testwell")}, "512 Zoua Testwell CH\n", [ward("Zoaa Testwell", "514", "(10/09) 70F, ID consulted")])
 oa = run_match("c6_age", {"P0004": rec("Zoua Testwell")}, "512 Zoua Testwell CH\n", [ward("Zoaa Testwell", "512", "(10/09) 31-yo F, ID consulted")])
 om = run_match("c6_mrn", {"P0004": rec("Zoua Testwell", "800004")}, "512 Zoua Testwell CH\n",
                [ward("Zoaa Testwell", "512", "(10/09) 70F, ID consulted", mrn="800099")])
+o3 = run_match("c6_third", {"P0004": rec("Zoua Testwell")}, "512 Zoua Testwell CH\n",
+               [ward("Zoaa Testwell", "512", "(10/09) 70F, ID consulted"), dict(ward("Zoea Testwell", "?", "(10/09) seen", consult=False), doc="cardio")])
 ok("c6_contradictions_never_link", all(x["census"]["P0004"]["orphan"] and x["offlist"] and "Zoaa Testwell" not in x["state"]["P0004"]["aliases"]
-                                       for x in (o, oa, om)), [(x["census"]["P0004"]["orphan"], x["offlist"]) for x in (o, oa, om)])
+                                       for x in (o, oa, om, o3)), [(x["census"]["P0004"]["orphan"], x["offlist"]) for x in (o, oa, om, o3)])
+
+# C7-C9 (review of PR 63): siblings and twins in one room, every order of the roster lines and the rows. Pairs: names the
+# predicate never calls variants (Rami / Rima, Dana / Dina, Maya / Maha) and a pair it does (Zoua / Zoaa). Rania / Rana
+# is left out: main's close match (common.translit_key, OVERLAY_6 4o: Raniya / Rania) already reads them as one name.
+import itertools  # noqa: E402
+PAIRS = [("Rami", "Rima"), ("Dana", "Dina"), ("Maya", "Maha"), ("Zoua", "Zoaa")]
+bad, n = [], 0
+for x, y in PAIRS:
+    X, Y = x + " Testwell", y + " Testwell"
+    for a_, b_ in ((X, Y), (Y, X)):
+        # C7 (a): a record in one spelling; the roster names both, in either order: two people, the record keeps its own
+        for order in itertools.permutations(["512 %s CH" % a_, "512 %s CH" % b_]):
+            n += 1
+            o = run_match("c7_%d" % n, {"P0004": rec(a_)}, "\n".join(order) + "\n", [])
+            names = sorted(p["name"] for p in o["census"].values())
+            if names != sorted(["Alpha Keeper", X, Y]) or o["state"]["P0004"]["name"] != a_ or o["state"]["P0004"]["aliases"]:
+                bad.append(("a", order, names, o["state"]["P0004"]))
+    # C8 (b): both on the census and the roster, each with its own row, every order: each record gets only its own row
+    for rorder in itertools.permutations(["512 %s CH" % X, "512 %s CH" % Y]):
+        for worder in itertools.permutations([(X, "on cefepime"), (Y, "on meropenem")]):
+            n += 1
+            o = run_match("c8_%d" % n, {"P0004": rec(X), "P0005": rec(Y)}, "\n".join(rorder) + "\n",
+                          [ward(nm, "512", "(10/09) 70F, %s" % t, consult=False) for nm, t in worder])
+            for pid, own in (("P0004", X), ("P0005", Y)):
+                rows = [r["name"] for r in o["census"][pid].get("ward_rows") or []]
+                if rows != [own] or o["state"][pid]["aliases"]:
+                    bad.append(("b", rorder, worder, pid, rows, o["state"][pid]["aliases"]))
+    # C9 (c): one sibling on the census, the other a fresh Cs ID row in the same room: a new off-list record, never an
+    # alias (the transliteration pair is the single-patient case, C3: it links)
+    if (x, y) != ("Zoua", "Zoaa"):
+        for a_, b_ in ((X, Y), (Y, X)):
+            n += 1
+            o = run_match("c9_%d" % n, {"P0004": rec(a_)}, "512 %s CH\n" % a_, [ward(b_, "512", "(10/09) 70F, ID consulted")])
+            if not o["offlist"] or o["state"]["P0004"]["aliases"] or len(o["state"]) != 3:
+                bad.append(("c", a_, b_, o["offlist"], o["state"]["P0004"]["aliases"]))
+print("C7-C9: %d sibling and twin runs" % n)
+ok("c7_c9_siblings_and_twins_never_merge_in_any_order", not bad, bad[:6])
 
 # ======================================================================= D room '?'
 S = os.path.join(W, "d_stage")
@@ -245,6 +320,36 @@ AL = "*UNKNOWN Alpha Tester One (UC)* ?"   # build passes --state: Alpha was fir
 ok("d3_wa_cards_under_unknown", "Room unknown:" in "\n".join(wa) and len(cards.get(AL, [])) >= 2
    and len(cards.get("*UNKNOWN* Lima Tester Ten (new) CH", [])) >= 2 and "On: Mero" in "\n".join(cards.get(AL, [])),
    list(cards)[:14])
+
+# D4 the ID list read back (review of PR 63): its UNKNOWN lines read as room '?' by email_roster.parse_line, roster_block,
+# match.parse_roster, email_roster.py (--yday) and match.py the next day (as the roster and as an update email's full
+# roster block): nobody is left out of the block, archived or OFF
+import email_roster  # noqa: E402
+ILP = os.path.join(S, "out", "id_list_email.txt")
+ILT = open(ILP, encoding="utf-8").read()
+UL = [l for l in ILT.splitlines() if l.startswith("*UNKNOWN")]
+pl = [email_roster.parse_line(l) for l in UL]
+blk = {p["name"]: p["room"] for p in match.roster_block(ILT)}
+pr = {r["name"]: r["room"] for r in match.parse_roster(ILP)}
+ok("d4_unknown_lines_read_back_as_room_unknown", len(UL) == 2 and all(p and p["room"] == "?" for p in pl)
+   and all(blk.get(n) == "?" and pr.get(n) == "?" for n in UNK) and len(blk) == len([l for l in ILT.splitlines() if l and not l.endswith(":")]),
+   (UL, pl, blk, pr))
+ER = os.path.join(W, "d4_roster.txt")
+r = subprocess.run([PY, os.path.join(I, "email_roster.py"), ILP, ER, "--yday", ILP], capture_output=True, text=True)
+rt = open(ER, encoding="utf-8").read() if os.path.exists(ER) else ""
+ok("d4_email_roster_round_trip", r.returncode == 0 and all(n in rt for n in UNK) and "OFF today" not in r.stdout, r.stdout[-800:] + rt)
+D4 = os.path.join(W, "d4_match")
+os.makedirs(D4)
+open(os.path.join(D4, "email.txt"), "w", encoding="utf-8").write("=== 2026-09-08T07:00:00Z\n" + ILT)
+r = subprocess.run([PY, os.path.join(I, "match.py"), os.path.join(S, "out", "state_new.json"), "MISSING", "MISSING", "MISSING",
+                    os.path.join(D4, "o"), "--date", "08.09.2026", "--roster", ILP, "--update-text", os.path.join(D4, "email.txt"),
+                    "--allow-orphans"], capture_output=True, text=True)
+c4 = {p["name"]: p for p in J(os.path.join(D4, "o", "census.json"))["patients"]} if r.returncode == 0 else {}
+fl4 = open(os.path.join(D4, "o", "flags.txt"), encoding="utf-8").read() if r.returncode == 0 else ""
+ok("d4_next_day_keeps_unknown_room_patients", r.returncode == 0 and all(n in c4 and c4[n]["room"] == "?" for n in UNK)
+   and not any(n in l for n in UNK for l in fl4.splitlines() if l.startswith("removed:")),
+   (r.stdout[-600:], r.stderr[-600:], {n: (c4.get(n) or {}).get("room") for n in UNK}, fl4[-800:]))
+ok("d4_census_and_feed_room_stay_unknown", all(p["room"] == "?" for p in J(cp)["patients"] if p["name"] in UNK))
 
 # ======================================================================= E recover.py
 R = os.path.join(W, "projects")

@@ -14,7 +14,7 @@ roster_out.txt, replies); run.py only runs the local steps, in order, and stops 
   run.py coalesce <ops.json> <out.json> [--max-chars N] [--max-gap N]   merge adjacent ranges of one tab (post does it)
   run.py sendcheck <sent_message.json> <field=file>...   a sent email (Gmail get_message) against its files, per field
   run.py sendcheck <readback.json> --recipient-only       the recipient rule alone on a parsed or RAW readback
-                                                    EXACT / EQ_mod_trailing_ws / DIFF; SENDCHECK OK
+                                                    EXACT / EQ_mod_trailing_ws / EQ_mod_transport / DIFF; SENDCHECK OK
   run.py chaincheck <chain.txt> --date YYYY-MM-DD [--state in/state.json] [--accept-chain]
                                                     CHAIN CHECK OK / WARN / FAIL (the check prep runs on in/chain.txt)
 
@@ -1651,8 +1651,8 @@ def cmd_sendcheck(argv):
     """T7: run.py sendcheck <sent_message.json> <field=file>... : the sent email (a Gmail get_message result) against the
     files it was built from. One line per field; then the recipient rule (sent_recipient_check: the configured
     recipient and nobody else; 'SENDCHECK FAIL: recipient ...' otherwise, fail closed when the readback carries no
-    recipient field or no recipient is configured); SENDCHECK OK when every field is EXACT or EQ_mod_trailing_ws and
-    the recipient rule holds.
+    recipient field or no recipient is configured); SENDCHECK OK when every field is EXACT, EQ_mod_trailing_ws or
+    EQ_mod_transport and the recipient rule holds.
     run.py sendcheck <readback.json> --recipient-only : the recipient rule alone (parsed or RAW readback, no field
     arguments): 'SENDCHECK OK: recipient' (exit 0) or 'SENDCHECK FAIL: recipient <why>' (exit 1)."""
     import recipient
