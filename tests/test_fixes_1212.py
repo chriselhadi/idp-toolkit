@@ -4,10 +4,6 @@
 Usage: test_fixes_1212.py <toolkit idp/idp dir> <workdir> <stage dir of test_stages.py>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FIXES 1212 TESTS OK" at the end.
 
-  A1-A4  match.text_age, strictly additive over main: an explicit form first ('71-yo M', '83 yo', 'n y/o', 'n yrs',
-         'nyo', 'n-year-old', 'n-yr-old'; under a year 'n d/o', 'n w/o', 'n m/o', 'n days/weeks/months old': no year
-         count, None), else main's rule unchanged; ward_lookup links the '71-yo M ... 4 m of fluco' row to a patient
-         aged 71 (main: age 4, kept apart); A4 a corpus of 300+ strings differs from main only by an explicit form
   B1-B4  parse_as keeps the AS list's age unit column (Day/Month/Year): '28' with 'D' reads '28d' ('3w', '5mo'), a paeds
          age; 'Y' or no unit leaves the age exactly as before (no new key); downstream: age_int None, census age None
          with as_age '28d', the AMS Age cell '28d', the Feed Age '28d'
@@ -63,66 +59,6 @@ def J(p, o=None):
         return json.load(open(p, encoding="utf-8"))
     json.dump(o, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
 
-
-# ======================================================================= A text_age
-TA = match.text_age
-_MAIN_AGE_RE = re.compile(r"\b(\d{1,3})\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b|year[- ]old\b|[MF]\b)", re.I)   # main, verbatim
-
-
-def main_age(text):
-    """text_age as it was before 12.12.2026 (commit f4c684e), verbatim."""
-    m = _MAIN_AGE_RE.search(text or "")
-    if m and 0 < int(m.group(1)) < 120:
-        return int(m.group(1))
-    return None
-
-
-YEARS = {"71-yo M, 4 m of fluco then stopped": 71, "83-yo F": 83, "83 yo": 83, "64 y/o F": 64, "58 yrs": 58, "81yo": 81,
-         "72-year-old man": 72, "72-yr-old F": 72, "69 years old": 69, "75F, DM2": 75, "40 Yo": 40, "80 yo man": 80, "75f": 75,
-         "80m, CAP": 80, "70 M of age": 70, "4 m of fluco, 68 yo M": 68}
-ok("a1_handoff_year_forms", {t: TA(t) for t in YEARS} == YEARS, {t: TA(t) for t in YEARS})
-NONE = ["3 m/o", "10 d/o", "2 w/o", "28-day-old", "5 months old", "3 m/o F", "OTHER: Age at admission: 0 yo"]
-ok("a2_explicit_infant_ages_never_years", [t for t in NONE if TA(t) is not None] == [], {t: TA(t) for t in NONE})
-ok("a2_infant_units_read", [getattr(match, "text_age_unit", lambda t: None)(t) for t in ("3 m/o", "10 d/o", "2 w/o", "28-day-old", "5 months old")]
-   == [(3, "m"), (10, "d"), (2, "w"), (28, "d"), (5, "m")])
-ROW = {"doc": "floors", "section": "", "room": "512", "name": "Kilo Sample", "doa": None, "mrn": None,
-       "text": "HDR: Kilo Sample 71-yo M, CAP, 4 m of fluco for candida (stopped)", "cells": {}, "dated_lines": []}
-ok("a3_row_links_by_its_real_age", match.ward_lookup([ROW], "Kilo Sample", age=71) == [ROW]
-   and match.ward_lookup([ROW], "Kilo Sample", age=40) == [], match.text_age(ROW["text"]))
-# A4 strictly additive over main (third review of PR 63): on a corpus of real-style age strings, text_age differs from
-# main only where an explicit age form applies, and is None where main reads an age only for an explicit age under a year
-REVIEW = ["71-yo M", "72-year-old F", "70 M of age", "75f", "80m", "75F, DM", "28d M", "John Hendrix 70 M CAP", "Alex 45 M",
-          "Max 70 yo, CAP", "Felix 66F UTI", "Dx 70 M sepsis", "PMHx 62 M DM HTN", "Rx 60F", "admitted for 70 M?",
-          "cefazolin 7d F/U cx, 66 M", "6m F/U, 70 M", "4 m of fluco, 68 yo M", "s/p 3 m of abx; 74F", "6 M ATT", "PICC 4F",
-          "3 m/o F", "2 m F", "77-yo M, 6 m of vanco", "88-yo M", "x 6 M", "for 6 M", "6 m of vanco, 70M", "3mo F", "28d M, sepsis",
-          "on fluco x6 weeks", "Bed 2 F, 70 yo", "OTHER: Age at admission: 0 yo", "HDR: 58 yo, CAP", "61M, pyelo", "40 Yo F", "45 y/o"]
-FORMS = ["{a} M", "{a}M", "{a} F", "{a}F", "{a}f", "{a}m", "{a} yo", "{a}yo", "{a}-yo M", "{a} y/o F", "{a} yrs", "{a} yr old",
-         "{a}-year-old man", "{a} years old", "{a}-yr-old F", "{a} Yo", "Pt {a} M with CAP", "HDR: {a} yo, sepsis",
-         "John Testrow {a} M CAP", "{s} m/o F", "{s} d/o M", "{s} w/o", "{s}-day-old", "{s} months old", "{s}d M", "{s}mo F",
-         "on mero x{s} days, {a} M", "{s} m of fluco, {a}F", "s/p {s} m of abx; {a} yo F", "PICC {s}F, {a} yo"]
-CORPUS = list(REVIEW)
-for i, (age, sub) in enumerate([(18, 1), (33, 2), (45, 3), (58, 4), (66, 6), (71, 9), (79, 10), (84, 11), (90, 28), (101, 3)]):
-    CORPUS += [f.format(a=age, s=sub) for f in FORMS]
-CORPUS = list(dict.fromkeys(CORPUS))
-EX = getattr(match, "_EXPLICIT_AGE_RE", None)
-diffs, bad = [], []
-for t in CORPUS:
-    new, old = TA(t), main_age(t)
-    if new == old:
-        continue
-    m = EX.search(t) if EX else None
-    diffs.append((t, old, new, m.group(0) if m else "-"))
-    if not m or (new is None and not m.group("sub")):
-        bad.append((t, old, new))
-print("A4 corpus: %d strings, %d differ from main (each by an explicit age form):" % (len(CORPUS), len(diffs)))
-print("  %-40s | %-4s | %-4s | explicit form" % ("text", "main", "now"))
-for t, old, new, f in diffs:
-    print("  %-40s | %-4s | %-4s | %s" % (t, old, new, f))
-ok("a4_corpus_size", len(CORPUS) >= 300, len(CORPUS))
-ok("a4_differs_from_main_only_by_an_explicit_form", not bad, bad)
-ok("a4_review_strings_as_main_unless_explicit", all(TA(t) == main_age(t) for t in ("John Hendrix 70 M CAP", "Alex 45 M", "Felix 66F UTI",
-   "Dx 70 M sepsis", "PMHx 62 M DM HTN", "Rx 60F", "admitted for 70 M?", "cefazolin 7d F/U cx, 66 M", "6m F/U, 70 M", "75f", "80m",
-   "70 M of age", "6 M ATT", "PICC 4F", "2 m F")) and TA("Max 70 yo, CAP") == 70)
 
 # ======================================================================= B AS list age unit
 HDR = ["MRN", "Ordering Physician Name", "Patient Name", "Age/(Day-Month-Year)", "Day/Month/Year", "Patient Weight",

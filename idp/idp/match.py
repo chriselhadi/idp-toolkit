@@ -190,30 +190,13 @@ def peds_row_newest(row, today):
 
 
 _AGE_RE = re.compile(r"\b(\d{1,3})\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b|year[- ]old\b|[MF]\b)", re.I)
-# 12.12.2026, strictly additive over the rule above: an EXPLICIT age form is read first ('71-yo M', '83 yo', '70 y/o',
-# '65 yrs', '81yo', '72-year-old', '72-yr-old'; under a year: '10 d/o', '2 w/o', '3 m/o', '28-day-old', '5 months old',
-# never as years); with none, _AGE_RE exactly as before.
-_EXPLICIT_AGE_RE = re.compile(r"\b(\d{1,3})[-\s]*(?:(?P<y>years?[- ]old|yrs?[- ]old|y/o|yo|yrs?)"
-                              r"|(?P<sub>[dwm]/o|(?:days?|weeks?|months?)[- ]old))(?![\w/])", re.I)
-
-
-def text_age_unit(text):
-    """(n, unit) of a handoff row's or one-liner's age: the first explicit form (unit 'y' for years, 'd', 'w' or 'm'
-    under a year); else the rule before 12.12.2026 (_AGE_RE) with unit 'y'; (None, None) when neither reads."""
-    m = _EXPLICIT_AGE_RE.search(text or "")
-    if m:
-        sub = m.group("sub")
-        return int(m.group(1)), ("y" if not sub else sub[0].lower())
-    m = _AGE_RE.search(text or "")
-    return (int(m.group(1)), "y") if m else (None, None)
 
 
 def text_age(text):
-    """Age in years stated in a handoff row or one-liner ('40 Yo', '75F', '80 yo man', '71-yo M'), else None. An
-    explicit age in days, weeks or months (a neonate or an infant) is no year count: None, never the number as years."""
-    n, unit = text_age_unit(text)
-    if unit == "y" and 0 < n < 120:
-        return n
+    """Age stated in a handoff row or one-liner ('40 Yo', '75F', '80 yo man'), else None."""
+    m = _AGE_RE.search(text or "")
+    if m and 0 < int(m.group(1)) < 120:
+        return int(m.group(1))
     return None
 
 

@@ -770,11 +770,6 @@ in the AMS style (the drug text is the head: drug, route, first frequency); the 
 
 ## Toolkit fixes (12.12.2026)
 
-- **Handoff ages (`match.text_age`), strictly additive over the rule before.** An explicit age form is read first: `71-yo M`,
-  `83 yo`, `70 y/o`, `65 yrs`, `81yo`, `72-year-old`, `72-yr-old`; under a year `10 d/o`, `2 w/o`, `3 m/o`, `28-day-old`,
-  `5 months old`, which are no year count (`text_age` None, `text_age_unit` the number and unit), so a neonate's age
-  never becomes years. With no explicit form, the rule before (a number before yo, y/o, yrs, years old or a lone M or F)
-  reads exactly as it did. So `4 m of fluco, 68 yo M` reads 68 (before: 4), and `6 m of vanco` alone still reads 6.
 - **AS list age unit (`parse_as`).** The unit column (`Day/Month/Year`, or a header `Age unit`) is kept: an age in days,
   weeks or months is written the way a one-liner writes it (`28` with `D` is `28d`, `3w`, `5mo`), the row carries
   `age_unit` and the `paeds age` flag. An age in years (`Y` or no unit) is exactly as before (no new key). Downstream
