@@ -386,6 +386,9 @@ python3 "$T/tests/test_short_courses.py" "$I" "$W/short_courses" "$W/stages/stag
 # ---------------- App removals stick (10.12.2026): every service list file, exact matching, one question per run ----------------
 python3 "$T/tests/test_app_removals.py" "$I" "$W/app_removals" || fail app_removals "tests/test_app_removals.py failed"
 
+# ---------------- Absence drop (Chris 10.12.2026): 2 complete runs absent from every source; pause, seeding, re-run ----------------
+python3 "$T/tests/test_absence.py" "$I" "$W/absence" || fail absence "tests/test_absence.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
