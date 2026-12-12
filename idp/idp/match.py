@@ -1236,12 +1236,14 @@ def main():
     # the app final notes, from the start of the last run's day (Beirut); each entry names at most one record
     extra = resolve_removals(load_removals(a.service_lists, a.edits, state.get("date") if isinstance(state.get("date"), str) else "",
                                            today, svc), reg.p)
-    # dropped for absence on an earlier run and removed in the app since: an app removal like any other (it sticks)
+    # dropped for absence on an earlier run and removed in the app since: an app removal like any other (it sticks); the
+    # archive date stays the drop day (off the list since then), and today's sources treat it as removed today
+    abs_app = set()
     for pid, rec in reg.p.items():
         if not rec.get("active") and rec.get("archived_reason") == ABSENT_REASON and (rec.get("archived") or "") < today:
             last = latest_removal(pid, extra)
             if last and not any(_after(q.get("updated_at"), last[0]) for q in extra.get("listed_by", {}).get(pid, [])):
-                rec["archived"] = today; rec["removed_at"] = last[0]
+                rec["removed_at"] = last[0]; abs_app.add(pid)
                 rec["archived_reason"] = ("removed by a fellow in the service list (%s)" if last[1] == "svc" else
                                           "removed by a fellow in the app (final note %s)") % _local_date(last[0])
                 flags.append("removed: %s (%s): %s (after the absence drop)" % (rec["name"], pid, rec["archived_reason"]))
@@ -1269,9 +1271,11 @@ def main():
                          prev.get("_fellow", ""), prev.get("_tags", [])))
     if not roster and not cold:
         flags.append("no ID Active Patients email today: yesterday's list carried forward as today's list (%d patients)" % len(cand))
-    removed_today = set()
+    removed_today = set(abs_app)
     for (pid, name, mrn, room, grp, prov, fellow, tags) in cand:
         rec = reg.p[pid]
+        if pid in abs_app:   # removed in the app after an absence drop: settled above, one line
+            continue
         if app_removed(rec) and rec["archived"] < today and pid not in readded:
             # removed in the app on an earlier day and on today's roster: kept off, one question (below)
             evidence.setdefault(pid, []).append({"kind": "roster", "room": room or "?", "date": removal_date(rec),

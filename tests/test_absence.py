@@ -549,6 +549,24 @@ for k, kw in (("roster", dict(roster=RO + "702 Golf Will CH\n")),
     ok("app_removal_after_drop_sticks_" + k, "P0002" not in o["census"] and not any(f.startswith("re-entered: P0002") for f in o["flags"])
        and [q["kind"] for q in o["q"] if q.get("pid") == "P0002"] == ["readd"], (o["flags"], o["q"]))
 
+# the removal read on the same run as a source naming the patient: one 'removed:' line, the archive date stays the drop day,
+# not 'off the list today'; the same as for an active patient (a roster line: nothing more; new on the AS list: kept off,
+# no question); an app final note likewise; a same-day re-run gives the same
+RMV = svc(2, removed=[{"pid": "P0002", "name": GW, "mrn": "900002", "removed_at": at(3, 7)}])
+FN = {"edits": [{"kind": "plan", "pid": "P0002", "at": at(3, 7), "fields": {"Plan": "Final note on leaving the ID list 13/09/26"}}]}
+for k, kw in (("A_roster", dict(roster=RO + "702 Golf Will CH\n", today_svc=RMV)),
+              ("A3_as_new", dict(asl=[AK, as_pt(GW, "900002", "702", ["Vanco"], 3)], today_svc=RMV)),
+              ("F_final_note_roster", dict(roster=RO + "702 Golf Will CH\n", edits=FN))):
+    o = run_match("same_run_" + k, "c_day2", 3, **kw)
+    r2 = o["state"]["patients"]["P0002"]
+    rml = [f for f in o["flags"] if f.startswith("removed: Golf Will (P0002)")]
+    ok("app_after_drop_same_run_" + k, len(rml) == 1 and rml[0].endswith("(after the absence drop)") and r2["archived"] == iso(2)
+       and match.app_removed(r2) and r2.get("removed_at") == at(3, 7) and not o["archived_today"] and "P0002" not in o["census"]
+       and not o["q"] and not any(f.startswith(("not re-entered:", "asked:", "re-entered:")) for f in o["flags"])
+       and (k != "A3_as_new" or any(f.startswith("removed today (P0002) and new on today's AS list: kept off") for f in o["flags"])),
+       (o["flags"], o["q"], o["archived_today"], r2.get("archived")))
+    ok("app_after_drop_same_run_rerun_" + k, same_result(o, rerun("same_run_" + k, 3)))
+
 # ---------------------------------------------------------------- 4. interplay with app removals
 APPRM = svc(1, removed=[{"pid": "P0002", "name": GW, "mrn": "900002", "removed_at": at(1, 7)}])
 a1 = run_match("app_removed_today", "c_day1", 2, today_svc=APPRM)
