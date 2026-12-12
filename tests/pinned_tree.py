@@ -227,18 +227,21 @@ def without_listed_since(outputs):
 
 
 APP_REMOVAL_KEYS = ("removed_at", "run_prev")   # and every asked_* question memo
+ABSENCE_KEYS = ("absent_runs", "absent_slots")   # top-level state keys of the absence count (Chris 10.12.2026)
 
 
 def without_app_removal_keys(outputs):
     """{relpath: bytes} with the record fields the app removals change (10.12.2026) adds taken out of the state files
-    (removed_at, run_prev, the asked_* question memos), for a differential against a commit before it: membership
-    itself must stay byte-identical."""
+    (removed_at, run_prev, the asked_* question memos), and the absence count's top-level keys (absent_runs,
+    absent_slots), for a differential against a commit before them: membership itself must stay byte-identical."""
     import json
     res = {}
     for k, v in outputs.items():
         if os.path.basename(k) in ("state_matched.json", "state_new.json"):
             try:
                 o = json.loads(v)
+                for f in ABSENCE_KEYS:
+                    o.pop(f, None)
                 for r in (o.get("patients") or {}).values():
                     for f in [f for f in r if f in APP_REMOVAL_KEYS or f.startswith("asked_")]:
                         r.pop(f)

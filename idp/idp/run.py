@@ -51,7 +51,9 @@ prep (after the morning gather; inputs under in/):
                  in/service_lists/*.json (every other service list file since the last run, when the folder exists) and
                  --edits in/edits.json (app 'Final note on leaving the ID list' edits): app removals stick; out/membership_q.json
                  -> one [membership] run item per app-removed patient named again today (re-add?) and a [note] for removal
-                 entries read as absent (Chris 10.12.2026)
+                 entries read as absent (Chris 10.12.2026); a [note] "Dropped from the ID list (settled)" per patient
+                 dropped after 2 complete runs absent from every patient source, and a [note] when a short or missing
+                 source paused that count (Chris 10.12.2026)
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt
   fellow edits   in/service_list.json + out/census.json -> out/fellow_edits.txt/.json: fellow-edited write-ups of census
                  patients (pid, else MRN), the text as written (ASCII folded), Plan block first, labelled "Service list,
@@ -369,6 +371,9 @@ def _membership_item(x):
     """An app-removed patient named again today (kept off, re-add?) or a [note] for removal entries read as absent."""
     if x.get("kind") == "note":
         return "[note] " + str(x.get("text") or "")
+    if x.get("kind") == "dropped":   # settled, a membership fact only (its "removed:" flag line goes to out/fixed.txt)
+        return "[note] Dropped from the ID list (settled): %s %s (MRN %s): absent %d runs from every patient source since %s" % (
+            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("runs") or 2, _dm(x.get("since")))
     if x.get("kind") == "plan_note":
         return "[membership] %s %s (MRN %s): %s: discharged or signed off? remove from the list?" % (
             x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("detail") or "?")
