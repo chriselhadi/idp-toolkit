@@ -380,6 +380,9 @@ python3 "$T/tests/test_segments.py" "$I" "$W/segments" "$W/stages/stage" "$D2" |
 python3 "$T/tests/test_phonetic.py" "$I" "$W/phonetic" "$W/stages/stage" || fail phonetic "tests/test_phonetic.py failed"
 python3 "$T/tests/test_year_boundary.py" "$I" "$W/year_boundary" "$W/stages/stage" || fail year_boundary "tests/test_year_boundary.py failed"
 
+# ---------------- App removals stick (10.12.2026): every service list file, exact matching, one question per run ----------------
+python3 "$T/tests/test_app_removals.py" "$I" "$W/app_removals" || fail app_removals "tests/test_app_removals.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 

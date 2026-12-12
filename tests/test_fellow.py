@@ -287,7 +287,7 @@ if STAGE and os.path.isdir(STAGE):
                 shutil.copytree(STAGE, d)
                 setup(d)
                 r = subprocess.run([PY, os.path.join(tk, "run.py"), "prep", "--date", "2026-09-07", "--work", d], capture_output=True, text=True)
-                res[(v, who)] = (r.returncode, outputs(d))
+                res[(v, who)] = (r.returncode, pinned_tree.without_app_removal_keys(outputs(d)))   # the new state fields left out
         bad = []
         for v in variants:
             m1, m2, b = res[(v, "main1")], res[(v, "main2")], res[(v, "branch")]

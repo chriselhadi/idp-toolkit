@@ -18,7 +18,7 @@ BEFORE_SENDCHECK_RECIPIENT = "8d53b121e0b2c05cd751f9268ffe4a1b19be95fc"  # befor
 BEFORE_PHONETIC = "ee97b5b"                                    # before phonetic name keys (Chris 08.12.2026)
 BEFORE_FREQUENCY = "ccad0f9"                                   # before the frequency module (stage 1, Chris 07.12.2026)
 BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the culture alerts change (Chris 07.12.2026)
-BEFORE_SEGMENTS = "0a2eb08"                                     # before segments with a frequency (stage 2, Chris 10.12.2026): main after PR 55 and PR 54
+BEFORE_SEGMENTS = "09042c5"                                     # before segments with a frequency (stage 2, Chris 10.12.2026): main after PRs 54, 55, 59, 60
 BEFORE_YEAR_BOUNDARY = "ee97b5b"                                # before the year boundary fix for course segments (08.12.2026)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
@@ -78,5 +78,28 @@ def without_culture_alerts(outputs):
             continue
         if os.path.basename(k) in ("whatsapp.txt", "recap_email.txt", "wa_handout.txt", "recap_email.html"):
             v = b"\n".join(l for l in v.split(b"\n") if not CULTURE_CARD_LINE.match(l))
+        res[k] = v
+    return res
+
+
+APP_REMOVAL_KEYS = ("removed_at", "run_prev")   # and every asked_* question memo
+
+
+def without_app_removal_keys(outputs):
+    """{relpath: bytes} with the record fields the app removals change (10.12.2026) adds taken out of the state files
+    (removed_at, run_prev, the asked_* question memos), for a differential against a commit before it: membership
+    itself must stay byte-identical."""
+    import json
+    res = {}
+    for k, v in outputs.items():
+        if os.path.basename(k) in ("state_matched.json", "state_new.json"):
+            try:
+                o = json.loads(v)
+                for r in (o.get("patients") or {}).values():
+                    for f in [f for f in r if f in APP_REMOVAL_KEYS or f.startswith("asked_")]:
+                        r.pop(f)
+                v = json.dumps(o, sort_keys=True).encode()
+            except Exception:
+                pass
         res[k] = v
     return res
