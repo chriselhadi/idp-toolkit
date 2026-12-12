@@ -931,16 +931,16 @@ def slot_ok(st, hist, floor=0):
     return rows >= SLOT_KEEP * max(h + [floor or 0])
 
 
-def ward_complete(wstats, hist=None, ref=None, floors=None, retired=()):
+def ward_complete(wstats, hist=None, ref=None, floors=None):
     """{slot: read?} for the absence count; `hist`: each doc's good reads (absent_slots); `floors`: census patients last
-    seen per doc; `ref`: the largest adult-docs total known, which gates the adult docs together (the retired ones left
-    out) while any of them has fewer than SLOT_SEED good reads (a truncated doc in the seeding window does not pass)."""
+    seen per doc (and a reset doc's recent size); `ref`: the largest adult-docs total known, which gates the adult docs
+    together while any of them has fewer than SLOT_SEED good reads (a truncated doc in the seeding window does not pass)."""
     if not isinstance(wstats, dict) or not wstats:
         return {}
     hist = hist if isinstance(hist, dict) else {}
     floors = floors or {}
     ok = {s: slot_ok(_slot(wstats, s), hist.get(s) if isinstance(hist.get(s), list) else None, floors.get(s, 0)) for s in SLOTS}
-    adult = [s for s in ADULT_SLOTS if s not in retired]
+    adult = list(ADULT_SLOTS)
     if isinstance(ref, int) and not isinstance(ref, bool) and ref and any(len(hist.get(s) or []) < SLOT_SEED for s in adult):
         tot = sum(_slot(wstats, s)["rows"] for s in adult if _slot(wstats, s)["status"] == "read")
         if tot < SLOT_KEEP * ref:   # the docs not read take the blame, else all of them
@@ -1241,6 +1241,9 @@ def main():
         reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""; reg.p[pid].pop("removed_at", None)
     evidence = {}   # app-removed pid -> what names them today (handoff row, AS order, update email, roster line)
     prior_active = [pid for pid, rec in reg.p.items() if rec.get("active")]
+    # dropped for absence on an earlier run: back on any source (below), with one settled 're-entered:' line
+    abs_back = {pid for pid, rec in reg.p.items() if not rec.get("active") and rec.get("archived_reason") == ABSENT_REASON
+                and (rec.get("archived") or "") < today}
     cand = []   # (pid, room, group, prov, fellow, tags)
     if roster:
         for r in roster:
@@ -1295,6 +1298,12 @@ def main():
             touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
         census[pid]["reentered"] = "re-added in the app (service list %s)" % _local_date(readded[pid].get("updated_at"))
         flags.append("re-entered: %s %s" % (pid, census[pid]["reentered"]))
+    # dropped for absence: a service list patients[] entry read this run brings them back, as a roster line does
+    for pid in sorted(abs_back):
+        if pid not in census and pid in (extra.get("listed_by") or {}) and not reg.p[pid].get("active"):
+            rec = reg.p[pid]; prev = rec.get("synth", {})
+            rec["archived"] = None; rec["archived_reason"] = ""
+            touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
     # A removed patient re-enters (no longer frozen) when a source dated after the removal names them for ID:
     # an update email here, the AS list and the handoff Cs ID / UC ID rows below (an app removal: a question instead).
     for pid, rec in reg.p.items():
@@ -1670,10 +1679,10 @@ def main():
              if isinstance(v, list)}
     lists0 = {k: v for k, v in (m0.get("_lists") if isinstance(m0.get("_lists"), dict) else {}).items() if _int(v)}
     short0 = {k: v for k, v in (m0.get("_short") if isinstance(m0.get("_short"), dict) else {}).items()
-              if isinstance(v, list) and len(v) == 2 and _int(v[0]) and isinstance(v[1], str)}
+              if isinstance(v, list) and len(v) == 3 and _int(v[0]) and isinstance(v[1], str) and isinstance(v[2], list)}
     ref0 = m0["_ref"] if _int(m0.get("_ref")) else (was.get("adult") if _int(was.get("adult")) else None)
-    # docs no longer required (run.py absence-reset); a retired doc is required again after SLOT_SEED good reads
-    retired0 = sorted({x for x in (m0.get("_retired") if isinstance(m0.get("_retired"), list) else []) if x in SLOTS})
+    # a doc reset by run.py absence-reset: its recent (short) size is its floor until it has SLOT_SEED good reads again
+    reset0 = {k: v for k, v in (m0.get("_reset") if isinstance(m0.get("_reset"), dict) else {}).items() if k in SLOTS and _int(v)}
     raw_abs = was.get("runs")
     abs0 = raw_abs if isinstance(raw_abs, dict) else {}
     floors = {}   # census patients last seen in each doc, those already counted absent left out
@@ -1681,7 +1690,9 @@ def main():
         if pid0 in census and not (_ok_abs(abs0.get(pid0)) and abs0[pid0][0] >= 1):
             for sl in dl:
                 floors[sl] = floors.get(sl, 0) + 1
-    w_ok = ward_complete(wst0, base0, ref0, floors, retired0)
+    for sl, v in reset0.items():
+        floors[sl] = max(floors.get(sl, 0), v)
+    w_ok = ward_complete(wst0, base0, ref0, floors)
     # the last list: --as-yday as given; with none, the state's baseline as it stood in the morning (a finalized state
     # of today already holds today's list as its baseline)
     as_y = as_y_now if a.as_yday else (was.get("as") if isinstance(was.get("as"), list) and len(was["as"]) == 2 else [None, 0])
@@ -1702,20 +1713,20 @@ def main():
     listed = set(extra.get("listed_by") or {})
     paused, dropped_today, docs1, gone_today = set(), set(), {}, 0
     for pid, rec in list(census.items()):
-        fresh = [w for w in rec.get("ward_rows") or [] if row_is_fresh(w, today)]
-        seen_docs = sorted({slot_of(w.get("doc")) for w in fresh} - {None})
+        rows = rec.get("ward_rows") or []   # any row in any handoff doc, dated or not (any mention is presence)
+        seen_docs = sorted({slot_of(w.get("doc")) for w in rows} - {None})
         docs1[pid] = seen_docs or docs0.get(pid)
         if rec.get("first_seen_today") or reg.p[pid].get("first_seen") == today:
             continue
         on_as = bool(rec.get("as_orders")) or any((m and m == rec.get("mrn")) or name_sim(n, rec["name"]) >= 0.67 for m, n in as_names)
         in_mail = email_names(emails, rec["name"], rec.get("mrn"), today)
         on_list = "roster" in (rec.get("provenance") or []) or pid in listed
-        if on_as or fresh or in_mail or on_list:
+        if on_as or rows or in_mail or on_list:
             absent.pop(pid, None)
             continue
         gone_today += 1
         paed = "paeds" in (rec.get("tags") or []) or str(rec.get("room") or "").upper().startswith(("NICU", "PICU"))
-        need = (set(ADULT_SLOTS) | set(docs0.get(pid) or []) | ({"peds"} if paed or docs0.get(pid) is None else set())) - set(retired0)
+        need = (set(ADULT_SLOTS) | set(docs0.get(pid) or []) | ({"peds"} if paed or docs0.get(pid) is None else set()))
         docs_ok = bool(w_ok) and all(w_ok.get(sl) for sl in need)
         if as_ok and ro_ok and sv_ok and docs_ok:
             seeding = any(len(base0.get(sl) or []) < SLOT_SEED for sl in need)
@@ -1739,6 +1750,15 @@ def main():
             paused |= {sl for sl in need if not w_ok.get(sl)} if w_ok else {"handoff stats"}
         rec["possibly_gone"] = True
         flags.append("possibly gone: %s absent from AS list, handoffs and emails" % pid)
+    for pid in sorted(abs_back & set(census)):   # back after an absence drop: one settled line, a membership fact only
+        reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""
+        k = next((i for i, f in enumerate(flags) if f.startswith("re-entered: %s " % pid)), None)
+        if k is not None:
+            flags[k] += " (back after absence drop)"
+        else:
+            how = "on today's roster" if "roster" in (census[pid].get("provenance") or []) else \
+                "in the service list" if pid in (extra.get("listed_by") or {}) else "on today's sources"
+            flags.append("re-entered: %s %s (back after absence drop)" % (pid, how))
     if dropped_today:   # the drop is settled: no question about the same patient's departure on the same run
         gone_q = [q for q in member_q if q.get("kind") == "plan_note" and q.get("pid") in dropped_today]
         member_q[:] = [q for q in member_q if q not in gone_q]
@@ -1774,8 +1794,8 @@ def main():
     for sl, good in (w_ok or {}).items():
         if good:
             nb[sl] = (nb.get(sl, []) + [_slot(wst0, sl)["rows"]])[-SLOT_RUNS:]
-    ad = [sl for sl in ADULT_SLOTS if sl not in retired0]
-    if w_ok and ad and all(w_ok.get(sl) for sl in ad):
+    ad = list(ADULT_SLOTS)
+    if w_ok and all(w_ok.get(sl) for sl in ad):
         tot = sum(_slot(wst0, sl)["rows"] for sl in ad)
         nb["_ref"] = max(tot, ref0 or 0)
     elif ref0:
@@ -1790,17 +1810,15 @@ def main():
         li["svc"] = n_sv
     if li:
         nb["_lists"] = li
-    ret = [sl for sl in retired0 if len(nb.get(sl) or []) < SLOT_SEED]   # back after SLOT_SEED good reads
-    if ret:
-        nb["_retired"] = ret
-    # sources that paused the count on consecutive runs (read short, or missing, failed or empty): after SHORT_NOTE runs,
-    # one settled [note] per run naming the reset while a census patient is absent from every source; a retired doc is
-    # not tracked; with no read stats, the docs' streaks stand
+    rs = {sl: v for sl, v in reset0.items() if len(nb.get(sl) or []) < SLOT_SEED}   # until SLOT_SEED good reads again
+    if rs:
+        nb["_reset"] = rs
+    # sources that paused the count on consecutive runs (read short, or missing, failed or empty), with the rows of the
+    # short reads (the size a reset takes as the doc's floor): after SHORT_NOTE runs, one settled [note] per run while a
+    # census patient is absent from every source; with no read stats, the docs' streaks stand
     sh = {}
     cur = {}
     for sl in (SLOTS if w_ok else ()):
-        if sl in ret:
-            continue
         st0 = _slot(wst0, sl)
         if not w_ok.get(sl):
             cur[sl] = ("the %s doc at %d vs baseline %s" % (sl, st0["rows"], base_of(sl) or "none")) if st0["status"] == "read" and st0["rows"] > 0 \
@@ -1812,14 +1830,17 @@ def main():
                                               else "the service list missing or empty")
     for src in set(short0) | set(cur):
         if src not in cur:
-            if src in SLOTS and src not in ret and src not in retired0:
+            if src in SLOTS:
                 sh[src] = short0[src]    # not read today (no stats): the streak stands
         elif cur[src]:
-            n0, since = short0.get(src, [0, today])
-            sh[src] = [n0 + 1, since]
+            n0, since, rows0 = short0.get(src, [0, today, []])
+            st0 = _slot(wst0, src) if src in SLOTS else {"status": "read", "rows": n_ro if src == "roster" else n_sv}
+            got = [st0["rows"]] if st0["status"] == "read" and st0["rows"] > 0 else []
+            sh[src] = [n0 + 1, since, ([x for x in rows0 if _int(x)] + got)[-SLOT_RUNS:]]
             if n0 + 1 >= SHORT_NOTE and gone_today:   # only while a census patient is absent from every source
-                member_q.append({"kind": "note", "text": "Absence count paused: %s for %d runs (since %s); if it is smaller for good or "
-                                 "retired: run.py absence-reset --doc %s" % (cur[src], n0 + 1, ddmm(since), "svc" if src == "service list" else src)})
+                member_q.append({"kind": "note", "text": "Absence count paused: %s for %d runs (since %s); fix the source or edit the "
+                                 "roster; if it is smaller for good: run.py absence-reset --doc %s" % (cur[src], n0 + 1, ddmm(since),
+                                                                                                       "svc" if src == "service list" else src)})
     if sh:
         nb["_short"] = sh
     if nb or absent or abs0 or raw_abs is not None:

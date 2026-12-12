@@ -404,9 +404,9 @@ ok("long_pause_note_route", recon.run_item_route(item)[0] == "note", recon.run_i
 stp = os.path.join(W, "long_6", "o", "state_matched.json")
 rr = subprocess.run([PY, os.path.join(I, "run.py"), "absence-reset", "--doc", "floors", "--state", stp], capture_output=True, text=True)
 sr = J(stp)["absent_slots"]
-ok("absence_reset_cmd", rr.returncode == 0 and "ABSENCE RESET OK" in rr.stdout and "floors" not in sr and "floors" not in sr["_was"]["sl"]
-   and sr["_retired"] == ["floors"] and sr["_was"]["sl"]["_retired"] == ["floors"] and "_ref" not in sr
-   and "floors" not in sr.get("_short", {}) and sr["icu"] == [20] * 5, (rr.stdout, rr.stderr, sr))
+ok("absence_reset_cmd", rr.returncode == 0 and "ABSENCE RESET OK" in rr.stdout and "floor 12" in rr.stdout and "floors" not in sr
+   and "floors" not in sr["_was"]["sl"] and sr["_reset"] == {"floors": 12} and sr["_was"]["sl"]["_reset"] == {"floors": 12}
+   and "_ref" not in sr and "floors" not in sr.get("_short", {}) and sr["icu"] == [20] * 5 and "_retired" not in sr, (rr.stdout, rr.stderr, sr))
 for bad, txt in (("ward9", None), ("floors", "[]"), ("floors", "{\"absent_slots\": [1]}"), ("floors", "not json")):
     bp = stp if txt is None else os.path.join(W, "bad_state.json")
     if txt is not None:
@@ -414,30 +414,46 @@ for bad, txt in (("ward9", None), ("floors", "[]"), ("floors", "{\"absent_slots\
     rr = subprocess.run([PY, os.path.join(I, "run.py"), "absence-reset", "--doc", bad, "--state", bp], capture_output=True, text=True)
     ok("absence_reset_bad_%s_%s" % (bad, (txt or "doc")[:6].strip("[{\" ")), rr.returncode != 0 and "Traceback" not in rr.stderr
        and ("ABSENCE RESET FAIL" in rr.stdout or txt is None), rr.stdout + rr.stderr)
-# after the reset the doc is not required: the count goes on with the other docs; the doc is required again (at its new
-# size) after 3 good reads
-o = run_match("reset_1", "long_6", 7, ws=wst(floors=12))
-ok("reset_doc_not_required", "P0002" not in o["census"] and dropped(o) and o["state"]["absent_slots"]["_retired"] == ["floors"]
-   and not any(f.startswith("absence count paused") for f in o["flags"]), (o["flags"], o["state"]["absent_slots"].get("_retired")))
-for n in (8, 9):
-    o = run_match("reset_%d" % (n - 6), "reset_%d" % (n - 7), n, ws=wst(floors=12))
-ok("reset_doc_back_after_3_reads", "_retired" not in o["state"]["absent_slots"] and o["state"]["absent_slots"]["floors"] == [12] * 3,
-   o["state"]["absent_slots"])
-o = run_match("reset_4", "reset_3", 10, ws=wst(floors=5))
-ok("reset_doc_new_baseline", o["state"]["absent_slots"]["_short"]["floors"] == [1, iso(10)], o["state"]["absent_slots"].get("_short"))
+# after the reset the doc seeds again: the patients who need it wait for 3 good reads at its new size, then count
+shutil.copytree(os.path.join(W, "long_6"), os.path.join(W, "long_6b"))   # the reset state, for the misuse branch below
+prev = "long_6"
+for n in (7, 8, 9):
+    o = run_match("reset_%d" % n, prev, n, ws=wst(floors=12))
+    prev = "reset_%d" % n
+    ok("reset_seeds_%d" % n, "P0002" in o["census"] and ab(o)[0] == 1 and not dropped(o), (ab(o), o["flags"]))
+ok("reset_new_baseline", o["state"]["absent_slots"]["floors"] == [12] * 3 and "_reset" not in o["state"]["absent_slots"], o["state"]["absent_slots"])
+o = run_match("reset_10", prev, 10, ws=wst(floors=12))
+ok("reset_then_counts", "P0002" not in o["census"] and dropped(o), (o["flags"], ab(o)))
+# a 3-row read right after the reset never becomes the baseline (the recent size, 12, is its floor)
+o = run_match("reset_short_7", "long_6b", 7, ws=wst(floors=3))
+ok("reset_short_read_not_baseline", "P0002" in o["census"] and "floors" not in o["state"]["absent_slots"]
+   and o["state"]["absent_slots"]["_reset"] == {"floors": 12}, o["state"]["absent_slots"])
+# misuse: a reset of a doc that is fine only delays the count (3 good reads), never drops early
+r1 = run_match("misuse_1", P0(), 1, extra_state=S_HIST)
+subprocess.run([PY, os.path.join(I, "run.py"), "absence-reset", "--doc", "icu", "--state", os.path.join(W, "misuse_1", "o", "state_matched.json")], capture_output=True)
+prev = "misuse_1"
+for n in (2, 3, 4):
+    o = run_match("misuse_%d" % n, prev, n)
+    prev = "misuse_%d" % n
+    ok("misuse_reset_delays_%d" % n, "P0002" in o["census"] and ab(o)[0] == 1, (ab(o), o["flags"]))
+o = run_match("misuse_5", prev, 5)
+ok("misuse_reset_then_drops", "P0002" not in o["census"] and dropped(o), o["flags"])
 
-# a doc missing (or failed) on every run: no drop, and after 5 runs one [note] a day naming the reset; the reset retires it
+# a doc missing (or failed) on every run: no drop, ever; after 5 runs one [note] a day (fix the source or edit the roster);
+# a reset does not help a doc that is not read
 prev = run_match("gone_0", P0(), 0, extra_state=S_HIST)
 for n in range(1, 7):
     o = run_match("gone_%d" % n, "gone_%d" % (n - 1), n, ws=wst(cardio=None) if n % 2 else dict(wst(), cardio={"status": "failed", "rows": 3}))
     nt = [q["text"] for q in o["q"] if q.get("kind") == "note" and q["text"].startswith("Absence count paused: the cardio doc")]
     ok("doc_gone_%d" % n, "P0002" in o["census"] and not dropped(o) and len(nt) == (1 if n >= 5 else 0)
-       and (n < 5 or ("run.py absence-reset --doc cardio" in nt[0] and "for %d runs" % n in nt[0] and GW not in nt[0])), (nt, o["flags"]))
+       and (n < 5 or ("fix the source or edit the roster" in nt[0] and "for %d runs" % n in nt[0] and GW not in nt[0])), (nt, o["flags"]))
 rr = subprocess.run([PY, os.path.join(I, "run.py"), "absence-reset", "--doc", "cardio", "--state", os.path.join(W, "gone_6", "o", "state_matched.json")],
                     capture_output=True, text=True)
-o = run_match("gone_7", "gone_6", 7, ws=wst(cardio=None))
-ok("doc_gone_reset_drops", rr.returncode == 0 and "P0002" not in o["census"] and dropped(o) and not any(
-    q.get("text", "").startswith("Absence count paused: the cardio doc") for q in o["q"]), (rr.stdout, o["flags"], o["q"]))
+prev = "gone_6"
+for n in range(7, 11):
+    o = run_match("gone_%d" % n, prev, n, ws=wst(cardio=None))
+    prev = "gone_%d" % n
+ok("doc_gone_reset_no_drop", rr.returncode == 0 and "P0002" in o["census"] and not dropped(o), (rr.stdout, o["flags"]))
 
 # the service list missing, unreadable or empty pauses the count (the repro: present only in patients[] on day 1)
 SL1 = svc(0, patients=[{"pid": "P0002", "name": GW, "mrn": "900002", "updated_at": at(0, 8)}])
@@ -471,10 +487,52 @@ for n in range(1, 4):
 ok("small_doc_60pct_leave_pauses", all(p in o["census"] for p in sorted(NE)[2:]), o["flags"])
 subprocess.run([PY, os.path.join(I, "run.py"), "absence-reset", "--doc", "neuro", "--state", os.path.join(W, prev, "o", "state_matched.json")], capture_output=True)
 sr = J(os.path.join(W, prev, "o", "state_matched.json"))["absent_slots"]
-ok("small_doc_reset_clears_floor", all("neuro" not in v for v in sr["_docs"].values()), sr["_docs"])
-o = run_match("neuro3_4", prev, 4, roster=RK, wards=NEW(4, keep), ws=wst(neuro=2))
-o = run_match("neuro3_5", "neuro3_4", 5, roster=RK, wards=NEW(5, keep), ws=wst(neuro=2))
+ok("small_doc_reset_clears_floor", all("neuro" not in v for v in sr["_docs"].values()) and sr["_reset"] == {"neuro": 2}, sr)
+for n in range(4, 9):
+    o = run_match("neuro3_%d" % n, prev, n, roster=RK, wards=NEW(n, keep), ws=wst(neuro=2))
+    prev = "neuro3_%d" % n
+    if n == 6:
+        ok("small_doc_reset_seeds", all(p in o["census"] for p in sorted(NE)[2:]), o["flags"])
 ok("small_doc_reset_then_drop", all(p not in o["census"] for p in sorted(NE)[2:]), o["flags"])
+
+# any mention is presence: an undated row, a row of a doc not updated for 6 days, a row dated 31/12 read on 2 January
+ROWS = {"undated_cardio": [ward(GW, "702", "septic shock, on pressors", doc="cardio")],
+        "undated_peds": [ward(GW, "702", "afebrile", doc="Pediatrics")],
+        "six_days_old": [ward(GW, "702", "(%s) afebrile" % dm(-5), doc="icu")]}
+for k, extra_rows in ROWS.items():
+    o = run_match("anyrow_" + k, "c_day1", 2, wards=fill(2) + extra_rows)
+    ok("any_row_present_" + k, "P0002" in o["census"] and ab(o) is None and not any(f.startswith("possibly gone: P0002") for f in o["flags"]),
+       (o["flags"], ab(o)))
+NY = dt.date(2027, 1, 2)
+ny = lambda n: (NY + dt.timedelta(days=n)).strftime("%d.%m.%Y")
+st_ny = {"version": 2, "date": "2027-01-01", "next_pid": 40, "observations": [], "roster_last": None, "run_stats": {"ward_rows": 105},
+         "patients": P0(), "absent_slots": dict(HIST)}
+d = os.path.join(W, "newyear"); os.makedirs(d)
+J(os.path.join(d, "state.json"), st_ny)
+J(os.path.join(d, "as.json"), {"list_date": "2027-01-02", "patients": [AK]}); J(os.path.join(d, "as_yday.json"), {"list_date": "2027-01-01", "patients": [AK]})
+J(os.path.join(d, "wards.json"), [ward("Alpha Keeper", "701", "(02/01) ok"), ward("Nora Kettle", "705", "(02/01) ok"),
+                                  ward(GW, "702", "(31/12) afebrile, plan per primary", doc="icu")])
+J(os.path.join(d, "ams.json"), []); J(os.path.join(d, "wst.json"), wst()); J(os.path.join(d, "svc.json"), svc(-1))
+open(os.path.join(d, "roster.txt"), "w").write(RO); open(os.path.join(d, "email.txt"), "w").write("")
+r = subprocess.run([PY, os.path.join(I, "match.py"), *(os.path.join(d, f) for f in ("state.json", "as.json", "wards.json", "ams.json")),
+                    os.path.join(d, "o"), "--date", "02.01.2027", "--as-yday", os.path.join(d, "as_yday.json"), "--allow-orphans",
+                    "--roster", os.path.join(d, "roster.txt"), "--ward-stats", os.path.join(d, "wst.json"),
+                    "--update-text", os.path.join(d, "email.txt"), os.path.join(d, "svc.json")], capture_output=True, text=True)
+o = out("newyear")
+ok("any_row_present_new_year", r.returncode == 0 and "P0002" in o["census"] and "absent_runs" not in o["state"], (r.stderr[-300:], o["flags"]))
+
+# back after an absence drop: a roster line or a service list patients[] entry brings the patient back, with one settled line
+for k, kw in (("roster", dict(roster=RO + "702 Golf Will CH\n")),
+              ("svc_pid", dict(today_svc=svc(2, patients=[{"pid": "P0002", "updated_at": at(3, 6)}]))),
+              ("svc_name", dict(today_svc=svc(2, patients=[{"name": GW, "mrn": "900002", "updated_at": at(3, 6)}]))),
+              ("handoff_cs_id", dict(wards=fill(3) + [ward(GW, "702", "Cs ID (%s) febrile" % dm(3), consult=True)]))):
+    o = run_match("return_" + k, "c_day2", 3, **kw)
+    rf = [f for f in o["flags"] if f.startswith("re-entered: P0002")]
+    ok("return_after_drop_" + k, "P0002" in o["census"] and len(rf) == 1 and rf[0].endswith("(back after absence drop)")
+       and not DOSE_RE.search(rf[0]) and not any(q.get("kind") == "readd" for q in o["q"])
+       and o["state"]["patients"]["P0002"]["archived"] is None and o["state"]["patients"]["P0002"]["archived_reason"] == "", (rf, o["flags"]))
+o = run_match("return_rerun_check", "return_roster", 4, roster=RO + "702 Golf Will CH\n")
+ok("return_flag_once", not any(f.startswith("re-entered: P0002") for f in o["flags"]), o["flags"])
 
 # ---------------------------------------------------------------- 4. interplay with app removals
 APPRM = svc(1, removed=[{"pid": "P0002", "name": GW, "mrn": "900002", "removed_at": at(1, 7)}])
@@ -511,16 +569,16 @@ o = run_match("back_svc_patients_no_question", "c_day2", 3, today_svc=svc(2, pat
 ok("back_svc_patients_no_question", not any(q.get("kind") == "readd" for q in o["q"]), o["q"])
 
 # ---------------------------------------------------------------- 5. five days, finalize and state parts between days
-SYN = os.path.join(W, "synth_min.py")
 
 
 def carry(tag, n):
     """finalize the run's state_matched (a minimal synthesis), pack it into parts and unpack them: tomorrow's state."""
     o = os.path.join(W, tag, "o")
     pids = [p["pid"] for p in J(os.path.join(o, "census.json"))["patients"]]
-    open(SYN, "w").write("E = {'pendings': [], 'issues': [], 'abx_other': []}\nSYNTH = {p: dict(E) for p in %r}\nSIGNED_OFF = {}\n" % pids)
+    syn = os.path.join(W, tag, "synth_min.py")   # one file per run: a module loaded once is not read again
+    open(syn, "w").write("E = {'pendings': [], 'issues': [], 'abx_other': []}\nSYNTH = {p: dict(E) for p in %r}\nSIGNED_OFF = {}\n" % pids)
     new = os.path.join(W, tag, "state_new.json")
-    state_io.finalize(os.path.join(o, "state_matched.json"), SYN, os.path.join(o, "census.json"), "MISSING", iso(n), new)
+    state_io.finalize(os.path.join(o, "state_matched.json"), syn, os.path.join(o, "census.json"), "MISSING", iso(n), new)
     pdir = os.path.join(W, tag, "parts")
     state_io.pack(new, pdir)
     mails = os.path.join(W, tag, "mails")
@@ -590,7 +648,7 @@ def fz_gen(rnd, day, dead=None):
     sv_mode = rnd.choice(["ok"] * 8 + ["trunc", "missing", "empty"])
     pres = {}
     for pid in CANDS:
-        srcs = ["as", "roster", "handoff", "email", "svc", "email_quoted", "email_old", "email_dc"] + (["peds_row"] if pid == "P0006" else [])
+        srcs = ["as", "roster", "handoff", "old_row", "email", "svc", "email_quoted", "email_old", "email_dc"] + (["peds_row"] if pid == "P0006" else [])
         pres[pid] = rnd.choice([None] * 6 + srcs)
     asl, roster, email, wards = [AK], RO, "", fill(day)
     pts = list(FILL_SVC) if sv_mode == "ok" else []
@@ -605,6 +663,8 @@ def fz_gen(rnd, day, dead=None):
             roster += "%s %s CH\n" % (room, nm)
         elif src == "handoff":
             wards.append(ward(nm, room, "(%s) afebrile" % dm(day), doc="icu"))
+        elif src == "old_row":   # any mention is presence: a row of a doc not updated for 6 days
+            wards.append(ward(nm, room, "(%s) afebrile" % dm(day - 6), doc="icu"))
         elif src == "peds_row":
             wards.append(ward(nm, room, "(%s) afebrile" % dm(day), doc="Pediatrics"))
         elif src == "email":
@@ -632,7 +692,7 @@ def fz_gen(rnd, day, dead=None):
     sv = {"missing": "none", "empty": dict(svc(day - 1), patients=[])}.get(sv_mode, dict(svc(day - 1), patients=pts))
     kw = dict(roster={"ok": roster, "none": None, "empty": "", "trunc": roster}[ro_mode], wards=wards, asl=asl, yday=yday,
               today_svc=sv, email=email, ws=None if ws_mode == "nows" else ws, as_missing=(as_mode == "missing"))
-    rows_src = {pid: {"handoff": "icu", "peds_row": "peds"}.get(src) for pid, src in pres.items()}
+    rows_src = {pid: {"handoff": "icu", "old_row": "icu", "peds_row": "peds"}.get(src) for pid, src in pres.items()}
     return kw, {"lists_ok": as_mode == "ok" and ro_mode == "ok" and sv_mode == "ok", "bad": sl, "dead": dead, "pres": pres, "rows": rows_src}
 
 

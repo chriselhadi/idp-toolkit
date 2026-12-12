@@ -18,7 +18,7 @@ roster_out.txt, replies); run.py only runs the local steps, in order, and stops 
   run.py chaincheck <chain.txt> --date YYYY-MM-DD [--state in/state.json] [--accept-chain]
                                                     CHAIN CHECK OK / WARN / FAIL (the check prep runs on in/chain.txt)
   run.py absence-reset --doc floors|icu|cardio|neuro|peds|roster|svc [--state in/state.json]
-                                                    a source smaller for good or retired: a fresh absence baseline
+                                                    a source smaller for good: a fresh absence baseline (it seeds again)
 
 Round 2 (28.11.2026): prep and post stop (STAGE FAIL: feed reads: ...) unless every in/feed_now/<tab>.json of
 patients antimicrobials micro labcx dailyreport changes evolution review rules answered exists, parses and has a header
@@ -1706,11 +1706,12 @@ ABSENCE_SOURCES = ("floors", "icu", "cardio", "neuro", "peds", "roster", "svc")
 
 
 def cmd_absence_reset(argv):
-    """run.py absence-reset --doc X [--state in/state.json]: a source that pauses the absence count run after run
-    (read under 0.6 of its baseline, or missing or failed: smaller for good, or retired) gets a fresh start. A handoff
-    doc is no longer required (absent_slots _retired) and its history and the census patients' memory of it are
-    cleared; it is required again, against its new size, after 3 good reads. The roster or the service list gets its
-    last count cleared. Both in the state and in the same-day snapshot."""
+    """run.py absence-reset --doc X [--state in/state.json]: a source smaller for good (read under 0.6 of its baseline run
+    after run) gets a fresh baseline. A handoff doc: its good reads and the census patients' memory of it are cleared,
+    its recent short size becomes its floor, and it seeds again: absence runs of the patients who need it count only
+    after 3 good reads of it (the adult docs together against the last run's rows, as on a first run). The roster or the
+    service list: its last count is cleared. A doc that is missing or failed is not helped by a reset: it pauses the
+    count until it is read again (fix the source, or edit the roster). Both in the state and in the same-day snapshot."""
     ap = argparse.ArgumentParser(prog="run.py absence-reset")
     ap.add_argument("--doc", required=True, choices=ABSENCE_SOURCES)
     ap.add_argument("--state", default=os.path.join("in", "state.json"))
@@ -1728,29 +1729,41 @@ def cmd_absence_reset(argv):
         print("ABSENCE RESET FAIL: %s: absent_slots is not an object" % a.state); return 1
     src = "service list" if a.doc == "svc" else a.doc
     was = sl.get("_was") if isinstance(sl.get("_was"), dict) else None
+    floor = None
     for m in [sl] + ([was["sl"]] if was and isinstance(was.get("sl"), dict) else []):
+        sh = m.get("_short") if isinstance(m.get("_short"), dict) else {}
+        e = sh.pop(src, None)
         if a.doc in ("roster", "svc"):
             if isinstance(m.get("_lists"), dict):
                 m["_lists"].pop(a.doc, None)
+            continue
+        m.pop(a.doc, None)
+        rows = [x for x in (e[2] if isinstance(e, list) and len(e) == 3 and isinstance(e[2], list) else [])
+                if isinstance(x, int) and not isinstance(x, bool) and x > 0]
+        if m is sl:
+            floor = max(rows) if rows else None
+        rs = m.get("_reset") if isinstance(m.get("_reset"), dict) else {}
+        if rows:
+            rs[a.doc] = max(rows)
         else:
-            m.pop(a.doc, None)
-            m["_retired"] = sorted(set(x for x in (m.get("_retired") if isinstance(m.get("_retired"), list) else [])
-                                       if isinstance(x, str)) | {a.doc})
-            if isinstance(m.get("_docs"), dict):
-                m["_docs"] = {k: [x for x in v if x != a.doc] for k, v in m["_docs"].items() if isinstance(v, list)}
-            if a.doc != "peds":
-                m.pop("_ref", None)   # the adult total of the old size gates nothing any more
-        if isinstance(m.get("_short"), dict):
-            m["_short"].pop(src, None)
+            rs.pop(a.doc, None)
+        if rs:
+            m["_reset"] = rs
+        else:
+            m.pop("_reset", None)
+        if isinstance(m.get("_docs"), dict):
+            m["_docs"] = {k: [x for x in v if x != a.doc] for k, v in m["_docs"].items() if isinstance(v, list)}
+        if a.doc != "peds":
+            m.pop("_ref", None)   # the adult docs together are gated against the last run's rows, as on a first run
     if was and a.doc not in ("peds", "roster", "svc"):
-        was["adult"] = None
+        was["adult"] = st.get("run_stats", {}).get("ward_rows") if isinstance(st.get("run_stats"), dict) else None
     with open(a.state, "w", encoding="utf-8") as f:
         json.dump(st, f, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
     if a.doc in ("roster", "svc"):
         print("ABSENCE RESET OK: the %s count cleared in %s; the next good read is its new baseline" % (src, a.state))
     else:
-        print("ABSENCE RESET OK: the %s doc is no longer required in %s; it is required again, at its new size, after 3 "
-              "good reads" % (a.doc, a.state))
+        print("ABSENCE RESET OK: the %s doc seeds again in %s (floor %s); absence runs of the patients who need it count after "
+              "3 good reads" % (a.doc, a.state, floor if floor is not None else "none: no recent read"))
     return 0
 
 
