@@ -931,19 +931,20 @@ def slot_ok(st, hist, floor=0):
     return rows >= SLOT_KEEP * max(h + [floor or 0])
 
 
-def ward_complete(wstats, hist=None, ref=None, floors=None):
+def ward_complete(wstats, hist=None, ref=None, floors=None, retired=()):
     """{slot: read?} for the absence count; `hist`: each doc's good reads (absent_slots); `floors`: census patients last
-    seen per doc; `ref`: the largest adult-docs total known, which gates the adult docs together while any of them has
-    fewer than SLOT_SEED good reads (a truncated doc in the seeding window does not pass)."""
+    seen per doc; `ref`: the largest adult-docs total known, which gates the adult docs together (the retired ones left
+    out) while any of them has fewer than SLOT_SEED good reads (a truncated doc in the seeding window does not pass)."""
     if not isinstance(wstats, dict) or not wstats:
         return {}
     hist = hist if isinstance(hist, dict) else {}
     floors = floors or {}
     ok = {s: slot_ok(_slot(wstats, s), hist.get(s) if isinstance(hist.get(s), list) else None, floors.get(s, 0)) for s in SLOTS}
-    if isinstance(ref, int) and not isinstance(ref, bool) and ref and any(len(hist.get(s) or []) < SLOT_SEED for s in ADULT_SLOTS):
-        tot = sum(_slot(wstats, s)["rows"] for s in ADULT_SLOTS if _slot(wstats, s)["status"] == "read")
-        if tot < SLOT_KEEP * ref:   # the docs not read take the blame, else all four
-            bad = [s for s in ADULT_SLOTS if _slot(wstats, s)["status"] != "read"] or list(ADULT_SLOTS)
+    adult = [s for s in ADULT_SLOTS if s not in retired]
+    if isinstance(ref, int) and not isinstance(ref, bool) and ref and any(len(hist.get(s) or []) < SLOT_SEED for s in adult):
+        tot = sum(_slot(wstats, s)["rows"] for s in adult if _slot(wstats, s)["status"] == "read")
+        if tot < SLOT_KEEP * ref:   # the docs not read take the blame, else all of them
+            bad = [s for s in adult if _slot(wstats, s)["status"] != "read"] or adult
             ok.update({s: False for s in bad})
     return ok
 
@@ -1671,12 +1672,16 @@ def main():
     short0 = {k: v for k, v in (m0.get("_short") if isinstance(m0.get("_short"), dict) else {}).items()
               if isinstance(v, list) and len(v) == 2 and _int(v[0]) and isinstance(v[1], str)}
     ref0 = m0["_ref"] if _int(m0.get("_ref")) else (was.get("adult") if _int(was.get("adult")) else None)
-    floors = {}
+    # docs no longer required (run.py absence-reset); a retired doc is required again after SLOT_SEED good reads
+    retired0 = sorted({x for x in (m0.get("_retired") if isinstance(m0.get("_retired"), list) else []) if x in SLOTS})
+    raw_abs = was.get("runs")
+    abs0 = raw_abs if isinstance(raw_abs, dict) else {}
+    floors = {}   # census patients last seen in each doc, those already counted absent left out
     for pid0, dl in docs0.items():
-        if pid0 in census:
+        if pid0 in census and not (_ok_abs(abs0.get(pid0)) and abs0[pid0][0] >= 1):
             for sl in dl:
                 floors[sl] = floors.get(sl, 0) + 1
-    w_ok = ward_complete(wst0, base0, ref0, floors)
+    w_ok = ward_complete(wst0, base0, ref0, floors, retired0)
     # the last list: --as-yday as given; with none, the state's baseline as it stood in the morning (a finalized state
     # of today already holds today's list as its baseline)
     as_y = as_y_now if a.as_yday else (was.get("as") if isinstance(was.get("as"), list) and len(was["as"]) == 2 else [None, 0])
@@ -1687,17 +1692,15 @@ def main():
     n_ro = len(roster or [])
     ro_ok = n_ro > 0 and (not lists0.get("roster") or n_ro >= SLOT_KEEP * lists0["roster"])
     sv_pts = (svc or {}).get("patients") if isinstance((svc or {}).get("patients"), list) else None
-    n_sv = len([q for q in sv_pts if isinstance(q, dict)]) if sv_pts is not None else None
-    sv_ok = n_sv is None or not lists0.get("svc") or n_sv >= SLOT_KEEP * lists0["svc"]
-    raw_abs = was.get("runs")
-    abs0 = raw_abs if isinstance(raw_abs, dict) else {}
+    n_sv = len([q for q in sv_pts if isinstance(q, dict)]) if sv_pts is not None else 0   # missing or unreadable: 0
+    sv_ok = n_sv > 0 and (not lists0.get("svc") or n_sv >= SLOT_KEEP * lists0["svc"])
     absent = {k: list(v) for k, v in abs0.items() if k in census and _ok_abs(v)}
     bad_abs = sorted(str(k) for k, v in abs0.items() if not _ok_abs(v))
     if bad_abs or (raw_abs is not None and not isinstance(raw_abs, dict)):
         member_q.append({"kind": "note", "text": "State absent_runs had %d malformed entr%s (%s): read as not counted"
                          % (len(bad_abs) or 1, "y" if len(bad_abs) <= 1 else "ies", ", ".join(bad_abs[:5]) or "not a dict")})
     listed = set(extra.get("listed_by") or {})
-    paused, dropped_today, docs1 = set(), set(), {}
+    paused, dropped_today, docs1, gone_today = set(), set(), {}, 0
     for pid, rec in list(census.items()):
         fresh = [w for w in rec.get("ward_rows") or [] if row_is_fresh(w, today)]
         seen_docs = sorted({slot_of(w.get("doc")) for w in fresh} - {None})
@@ -1710,8 +1713,9 @@ def main():
         if on_as or fresh or in_mail or on_list:
             absent.pop(pid, None)
             continue
+        gone_today += 1
         paed = "paeds" in (rec.get("tags") or []) or str(rec.get("room") or "").upper().startswith(("NICU", "PICU"))
-        need = set(ADULT_SLOTS) | set(docs0.get(pid) or []) | ({"peds"} if paed or docs0.get(pid) is None else set())
+        need = (set(ADULT_SLOTS) | set(docs0.get(pid) or []) | ({"peds"} if paed or docs0.get(pid) is None else set())) - set(retired0)
         docs_ok = bool(w_ok) and all(w_ok.get(sl) for sl in need)
         if as_ok and ro_ok and sv_ok and docs_ok:
             seeding = any(len(base0.get(sl) or []) < SLOT_SEED for sl in need)
@@ -1754,7 +1758,7 @@ def main():
             elif sl == "roster":
                 why.append("the roster (%d lines; the last one %s)" % (n_ro, lists0.get("roster") or "none") if n_ro else "no roster")
             elif sl == "service list":
-                why.append("the service list (%d patients; the last one %s)" % (n_sv or 0, lists0.get("svc")))
+                why.append("the service list (%d patients; the last one %s)" % (n_sv, lists0.get("svc") or "none") if n_sv else "no service list patients")
             else:
                 why.append("no handoff read stats")
         flags.append("absence count paused: " + "; ".join(why))
@@ -1770,8 +1774,9 @@ def main():
     for sl, good in (w_ok or {}).items():
         if good:
             nb[sl] = (nb.get(sl, []) + [_slot(wst0, sl)["rows"]])[-SLOT_RUNS:]
-    if w_ok and all(w_ok.get(sl) for sl in ADULT_SLOTS):
-        tot = sum(_slot(wst0, sl)["rows"] for sl in ADULT_SLOTS)
+    ad = [sl for sl in ADULT_SLOTS if sl not in retired0]
+    if w_ok and ad and all(w_ok.get(sl) for sl in ad):
+        tot = sum(_slot(wst0, sl)["rows"] for sl in ad)
         nb["_ref"] = max(tot, ref0 or 0)
     elif ref0:
         nb["_ref"] = ref0
@@ -1781,26 +1786,40 @@ def main():
     li = dict(lists0)
     if ro_ok:
         li["roster"] = n_ro
-    if n_sv is not None and sv_ok:
+    if sv_ok:
         li["svc"] = n_sv
     if li:
         nb["_lists"] = li
+    ret = [sl for sl in retired0 if len(nb.get(sl) or []) < SLOT_SEED]   # back after SLOT_SEED good reads
+    if ret:
+        nb["_retired"] = ret
+    # sources that paused the count on consecutive runs (read short, or missing, failed or empty): after SHORT_NOTE runs,
+    # one settled [note] per run naming the reset while a census patient is absent from every source; a retired doc is
+    # not tracked; with no read stats, the docs' streaks stand
     sh = {}
-    cur = {sl: (_slot(wst0, sl)["status"] == "read" and _slot(wst0, sl)["rows"] > 0 and not w_ok.get(sl), _slot(wst0, sl)["rows"], base_of(sl))
-           for sl in SLOTS} if w_ok else {}
-    cur["roster"] = (n_ro > 0 and not ro_ok, n_ro, lists0.get("roster"))
-    if n_sv is not None:
-        cur["service list"] = (n_sv > 0 and not sv_ok, n_sv, lists0.get("svc"))
+    cur = {}
+    for sl in (SLOTS if w_ok else ()):
+        if sl in ret:
+            continue
+        st0 = _slot(wst0, sl)
+        if not w_ok.get(sl):
+            cur[sl] = ("the %s doc at %d vs baseline %s" % (sl, st0["rows"], base_of(sl) or "none")) if st0["status"] == "read" and st0["rows"] > 0 \
+                else "the %s doc %s" % (sl, "missing" if st0["status"] == "missing" else "failed or empty")
+        else:
+            cur[sl] = None
+    cur["roster"] = None if ro_ok else ("the roster at %d vs baseline %s" % (n_ro, lists0.get("roster")) if n_ro else "the roster missing or empty")
+    cur["service list"] = None if sv_ok else ("the service list at %d vs baseline %s" % (n_sv, lists0.get("svc")) if n_sv
+                                              else "the service list missing or empty")
     for src in set(short0) | set(cur):
         if src not in cur:
-            sh[src] = short0[src]    # not read today (no stats): the streak stands
-        elif cur[src][0]:
+            if src in SLOTS and src not in ret and src not in retired0:
+                sh[src] = short0[src]    # not read today (no stats): the streak stands
+        elif cur[src]:
             n0, since = short0.get(src, [0, today])
             sh[src] = [n0 + 1, since]
-            if n0 + 1 >= SHORT_NOTE:
-                member_q.append({"kind": "note", "text": "Absence count paused: the %s at %d vs baseline %s for %d runs (since %s); if it is "
-                                 "smaller for good: run.py absence-reset --doc %s" % (src if src in ("roster", "service list") else src + " doc",
-                                 cur[src][1], cur[src][2], n0 + 1, ddmm(since), "svc" if src == "service list" else src)})
+            if n0 + 1 >= SHORT_NOTE and gone_today:   # only while a census patient is absent from every source
+                member_q.append({"kind": "note", "text": "Absence count paused: %s for %d runs (since %s); if it is smaller for good or "
+                                 "retired: run.py absence-reset --doc %s" % (cur[src], n0 + 1, ddmm(since), "svc" if src == "service list" else src)})
     if sh:
         nb["_short"] = sh
     if nb or absent or abs0 or raw_abs is not None:
