@@ -84,7 +84,7 @@ def wst(**rows):
     return {k: ({"status": "read", "rows": v} if v is not None else {"status": "missing"}) for k, v in base.items()}
 
 
-HIST = {"floors": [60], "icu": [20], "cardio": [15], "neuro": [10], "peds": [12]}   # a doc history: not seeding
+HIST = {"floors": [60] * 3, "icu": [20] * 3, "cardio": [15] * 3, "neuro": [10] * 3, "peds": [12] * 3}   # SLOT_SEED good reads: not seeding
 AK = as_pt("Alpha Keeper", "900001", "701", ["Mero"], -5)
 GW = "Golf Will"   # P0002: on no source; carried forward (not on today's roster, no removal source names them)
 P0 = lambda: {"P0001": rec("Alpha Keeper", "900001", "701"), "P0002": rec(GW, "900002", "702"),
@@ -209,7 +209,7 @@ ok("drop_not_app_removed", not match.app_removed(st2) and not any(k.startswith("
 c3 = run_match("c_day3", "c_day2", 3)
 ok("dropped_stays_off", "P0002" not in c3["census"] and not c3["state"].get("absent_runs") and not c3["q"]
    and not any("P0002" in f for f in c3["flags"]), (c3["flags"], c3["q"], c3["state"].get("absent_runs")))
-ok("slots_kept_when_nobody_absent", c3["state"]["absent_slots"]["floors"] == [60, 60, 60, 60] and c3["state"]["absent_slots"]["_on"] == iso(3),
+ok("slots_kept_when_nobody_absent", c3["state"]["absent_slots"]["floors"] == [60] * 5 and c3["state"]["absent_slots"]["_on"] == iso(3),
    c3["state"].get("absent_slots"))
 
 # presence in any one source resets the count (and is never counted)
@@ -232,10 +232,22 @@ ok("never_counted_on_roster", ab(o) is None and "absent_runs" not in o["state"],
 s0 = run_match("seed_day0", P0(), 0)
 ok("seed_day0_zero", "P0002" in s0["census"] and ab(s0) == [0, iso(0), iso(0)]
    and s0["state"]["absent_slots"]["floors"] == [60] and s0["state"]["absent_slots"]["_on"] == iso(0), s0["state"].get("absent_slots"))
-s1 = run_match("seed_day1", "seed_day0", 1)
-ok("seed_day1_one", "P0002" in s1["census"] and ab(s1) == [1, iso(1), iso(0)] and not dropped(s1), s1["state"].get("absent_runs"))
-s2 = run_match("seed_day2", "seed_day1", 2)
-ok("seed_day2_dropped", "P0002" not in s2["census"] and len(dropped(s2)) == 1 and dropped(s2)[0]["since"] == iso(0), s2["q"])
+# seeding needs SLOT_SEED (3) good reads of every doc: the patient stays at 0 until then, counts on the 4th run
+for n in (1, 2):
+    s1 = run_match("seed_day%d" % n, "seed_day%d" % (n - 1), n)
+    ok("seed_day%d_zero" % n, "P0002" in s1["census"] and ab(s1) == [0, iso(n), iso(0)] and not dropped(s1), s1["state"].get("absent_runs"))
+s1 = run_match("seed_day3", "seed_day2", 3)
+ok("seed_day3_one", "P0002" in s1["census"] and ab(s1) == [1, iso(3), iso(0)] and not dropped(s1), s1["state"].get("absent_runs"))
+s2 = run_match("seed_day4", "seed_day3", 4)
+ok("seed_day4_dropped", "P0002" not in s2["census"] and len(dropped(s2)) == 1 and dropped(s2)[0]["since"] == iso(0), s2["q"])
+# the repro: a short doc on the first run after the change (no history, run_stats 105) never becomes its own baseline
+prev = None
+for n in range(6):
+    o = run_match("seed_short_%d" % n, prev or P0(), n, ws=wst(floors=20 if n == 0 else 13))
+    prev = "seed_short_%d" % n
+    ok("seed_short_doc_never_counts_%d" % n, "P0002" in o["census"] and (ab(o) or [0])[0] == 0 and not dropped(o), (ab(o), o["flags"]))
+ok("seed_census_floor", match.ward_complete(wst(floors=13), dict(HIST, floors=[13, 13, 13]), None, {"floors": 30})["floors"] is False
+   and match.ward_complete(wst(floors=20), dict(HIST, floors=[13, 13, 13]), None, {"floors": 30})["floors"] is True)
 
 # ---------------------------------------------------------------- 2. pause
 PAUSE = {
@@ -261,8 +273,23 @@ for k, kw in PAUSE.items():
        (o["flags"], o["q"], o["state"].get("absent_runs")))
 p = run_match("pause_floors_truncated_then_complete", "pause_floors_truncated", 3)
 ok("pause_then_drop", "P0002" not in p["census"] and dropped(p) and dropped(p)[0]["since"] == iso(1), (p["flags"], p["q"]))
-o = run_match("pause_paeds_doc_adult_counts", "c_day1", 2, ws=wst(peds=None))
-ok("pause_paeds_doc_adult_counts", "P0002" not in o["census"] and dropped(o), o["flags"])
+# the docs a patient needs: the adult docs, the docs of the patient's last rows, the Pediatrics Handoff when not known
+o = run_match("pause_peds_doc_docs_unknown", "c_day1", 2, ws=wst(peds=None))
+ok("pause_peds_doc_docs_unknown", "P0002" in o["census"] and ab(o) == [1, iso(1), iso(1)] and "the peds doc" in " ".join(o["flags"]), o["flags"])
+DOCS = lambda d: {"absent_slots": dict(HIST, _docs={"P0002": d})}
+o1 = run_match("docs_floors_d1", P0(), 1, extra_state=DOCS(["floors"]))
+o = run_match("docs_floors_peds_missing", "docs_floors_d1", 2, ws=wst(peds=None))
+ok("docs_known_adult_peds_missing_counts", "P0002" not in o["census"] and dropped(o), o["flags"])
+PED = lambda: dict(P0(), P0006=rec("Papa Small", "900006", "312"))
+o1 = run_match("ped312_d0", PED(), 0, extra_state={"absent_slots": dict(HIST)},
+               wards=fill(0) + [ward("Papa Small", "312", "(%s) ok" % dm(0), doc="Pediatrics")])
+ok("ped312_docs_remembered", o1["state"]["absent_slots"]["_docs"].get("P0006") == ["peds"], o1["state"]["absent_slots"].get("_docs"))
+o = run_match("ped312_d1", "ped312_d0", 1, ws=wst(peds=None))
+o = run_match("ped312_d2", "ped312_d1", 2, ws=wst(peds=None))
+ok("ped312_peds_missing_pauses", "P0006" in o["census"] and ab(o, "P0006") is None and not dropped(o, "P0006"), (o["flags"], o["state"].get("absent_runs")))
+o = run_match("ped312_d3", "ped312_d2", 3)
+o = run_match("ped312_d4", "ped312_d3", 4)
+ok("ped312_counts_when_read", "P0006" not in o["census"] and dropped(o, "P0006"), o["flags"])
 o = run_match("pause_note_only_when_counting", P0(), 1, ws=wst(floors=20), extra_state=S_HIST)
 ok("pause_note_only_when_counting", ab(o) is None and not o["q"] and not any(f.startswith("absence count paused") for f in o["flags"]), (o["flags"], o["q"]))
 # a truncated first absent run with no doc history: the adult rows against the last run's (run_stats) do not pass
@@ -307,21 +334,81 @@ r1 = run_match("chg_next_day", "chg_asmissing_after_complete", 2)
 ok("rerun_changed_no_early_drop", "P0002" in r1["census"] and not dropped(r1) and ab(r1) == [1, iso(2), iso(2)], (r1["flags"], ab(r1)))
 
 # the doc history is kept whoever is absent: a patient absent after a day with nobody absent drops on the 2nd run
-h0 = run_match("hist_nobody_absent", P0(), 0, roster=RO + "702 Golf Will CH\n")
-h1 = run_match("hist_absent_1", "hist_nobody_absent", 1)
-h2 = run_match("hist_absent_2", "hist_absent_1", 2)
-ok("hist_kept_whoever_absent", h0["state"]["absent_slots"]["floors"] == [60] and ab(h1) == [1, iso(1), iso(1)]
+prev = P0()
+for n in range(3):
+    h0 = run_match("hist_nobody_absent_%d" % n, prev, n, roster=RO + "702 Golf Will CH\n")
+    prev = "hist_nobody_absent_%d" % n
+h1 = run_match("hist_absent_1", prev, 3)
+h2 = run_match("hist_absent_2", "hist_absent_1", 4)
+ok("hist_kept_whoever_absent", h0["state"]["absent_slots"]["floors"] == [60] * 3 and ab(h1) == [1, iso(3), iso(3)]
    and "P0002" not in h2["census"] and dropped(h2), (h0["state"].get("absent_slots"), ab(h1), h2["flags"]))
 # a doc that stays short never becomes its own baseline (the baseline: the largest of the last good reads)
 prev = run_match("short_0", P0(), 0, extra_state=S_HIST)
 for d in range(1, 6):
     o = run_match("short_%d" % d, "short_%d" % (d - 1), d, ws=wst(floors=12))
     ok("short_doc_keeps_pausing_%d" % d, "P0002" in o["census"] and ab(o) == [1, iso(0), iso(0)] and not dropped(o)
-       and o["state"]["absent_slots"]["floors"] == [60, 60], (ab(o), o["state"]["absent_slots"].get("floors")))
+       and o["state"]["absent_slots"]["floors"] == [60] * 4, (ab(o), o["state"]["absent_slots"].get("floors")))
 o = run_match("short_back", "short_5", 6)
 ok("short_doc_back_counts", "P0002" not in o["census"] and dropped(o), o["flags"])
 ok("baseline_is_max", match.slot_ok({"status": "read", "rows": 40}, [70, 30, 30]) is False
    and match.slot_ok({"status": "read", "rows": 42}, [70, 30, 30]) is True and match.slot_ok({"status": "failed", "rows": 70}, [70]) is False)
+
+# the roster and the service list patients[] against their last good counts (the repro: a roster cut to 1 of 3 lines)
+RO3 = RO + "703 Hotel Rest CH\n"
+P3 = lambda: dict(P0(), P0003=rec("Hotel Rest", "900003", "703"))
+r0 = run_match("ro_full", P3(), 0, roster=RO3, extra_state=S_HIST)
+for n in (1, 2, 3):
+    o = run_match("ro_cut_%d" % n, "ro_full" if n == 1 else "ro_cut_%d" % (n - 1), n, roster="701 Alpha Keeper CH\n")
+    ok("roster_cut_pauses_%d" % n, {"P0002", "P0003", "P0005"} <= set(o["census"]) and not o["state"].get("absent_runs", {}).get("P0003")
+       and (ab(o) or [0])[0] == 1 and any("the roster (1 lines; the last one 3)" in f for f in o["flags"]), (o["flags"], o["state"].get("absent_runs")))
+ok("roster_cut_no_note_before_5_runs", any(q.get("kind") == "note" and q["text"].startswith("Absence count paused: the roster at 1 vs baseline 3")
+                               for q in run_match("ro_cut_4", "ro_cut_3", 4, roster="701 Alpha Keeper CH\n")["q"]) is False)
+SVP = lambda n: [{"name": "Filler %s Person" % chr(65 + i), "mrn": "95000%d" % i} for i in range(n)]
+v0 = run_match("svc_full", P0(), 0, today_svc=svc(-1, patients=SVP(5)), extra_state=S_HIST)
+v1 = run_match("svc_cut", "svc_full", 1, today_svc=svc(0, patients=SVP(1)))
+ok("svc_cut_pauses", (ab(v1) or [0])[0] == 1 and any("the service list (1 patients; the last one 5)" in f for f in v1["flags"]), (v1["flags"], ab(v1)))
+v2 = run_match("svc_back", "svc_cut", 2, today_svc=svc(1, patients=SVP(5)))
+ok("svc_back_counts", "P0002" not in v2["census"] and dropped(v2), v2["flags"])
+
+# update email evidence: an unquoted line of an email of the last 4 days that is not a sign-off or discharge line
+EMAILS = {"old_email": ("=== %sT07:00:00Z\nGolf Will stable\n" % iso(-5), False),
+          "quoted_line": ("=== %sT07:00:00Z\nsee below\n> Golf Will stable\n" % iso(2), False),
+          "quoted_html": ("=== %sT07:00:00Z\nsee below\n&gt; Golf Will stable\n" % iso(2), False),
+          "discharge_line": ("=== %sT07:00:00Z\nGolf Will discharged home\n" % iso(2), False),
+
+          "recent_plain": ("=== %sT07:00:00Z\nGolf Will stable on day 5\n" % iso(-2), True),
+          "undated_plain": ("Golf Will stable\n", True)}
+o = run_match("email_signoff_line", "c_day1", 2, email="=== %sT07:00:00Z\nGolf Will: ID signed off\n" % iso(2))
+ok("email_signoff_line_removal_rule", "P0002" not in o["census"] and not dropped(o) and ab(o) is None
+   and any(f.startswith("removed: Golf Will (P0002): update email") for f in o["flags"]), o["flags"])
+for k, (em, present) in EMAILS.items():
+    o = run_match("email_" + k, "c_day1", 2, email=em)
+    ok("email_" + k, ("P0002" in o["census"] and ab(o) is None) if present else ("P0002" not in o["census"] and dropped(o)),
+       (o["flags"], ab(o)))
+
+# a doc short on 5 runs in a row: one [note] a day naming the reset command (no patient name); the reset seeds again
+prev = run_match("long_0", P0(), 0, extra_state=S_HIST)
+notes_by_day = {}
+for n in range(1, 7):
+    o = run_match("long_%d" % n, "long_%d" % (n - 1), n, ws=wst(floors=12))
+    notes_by_day[n] = [q["text"] for q in o["q"] if q.get("kind") == "note" and q["text"].startswith("Absence count paused: the floors doc")]
+ok("long_pause_note_from_5th_run", [len(notes_by_day[n]) for n in range(1, 7)] == [0, 0, 0, 0, 1, 1]
+   and "the floors doc at 12 vs baseline 60 for 5 runs (since %s)" % dm(1) in notes_by_day[5][0]
+   and "run.py absence-reset --doc floors" in notes_by_day[5][0] and GW not in notes_by_day[5][0], notes_by_day)
+item = runmod.membership_item({"kind": "note", "text": notes_by_day[6][0]})
+ok("long_pause_note_route", recon.run_item_route(item)[0] == "note", recon.run_item_route(item))
+stp = os.path.join(W, "long_6", "o", "state_matched.json")
+rr = subprocess.run([PY, os.path.join(I, "run.py"), "absence-reset", "--doc", "floors", "--state", stp], capture_output=True, text=True)
+sr = J(stp)["absent_slots"]
+ok("absence_reset_cmd", rr.returncode == 0 and "ABSENCE RESET OK" in rr.stdout and "floors" not in sr and "floors" not in sr["_was"]["sl"]
+   and "_ref" not in sr and "floors" not in sr.get("_short", {}) and sr["icu"] == [20] * 5, (rr.stdout, rr.stderr, sr))
+rr = subprocess.run([PY, os.path.join(I, "run.py"), "absence-reset", "--doc", "ward9", "--state", stp], capture_output=True, text=True)
+ok("absence_reset_bad_doc", rr.returncode != 0, rr.stdout + rr.stderr)
+for n in (7, 8, 9):
+    o = run_match("reset_seed_%d" % n, "long_%d" % (n - 1) if n == 7 else "reset_seed_%d" % (n - 1), n, ws=wst(floors=12))
+    ok("reset_seeds_%d" % n, "P0002" in o["census"] and ab(o)[0] == 1 and not any(f.startswith("absence count paused") for f in o["flags"]), (ab(o), o["flags"]))
+o = run_match("reset_counts", "reset_seed_9", 10, ws=wst(floors=12))
+ok("reset_counts_after_seeding", "P0002" not in o["census"] and dropped(o), (o["flags"], ab(o)))
 
 # ---------------------------------------------------------------- 4. interplay with app removals
 APPRM = svc(1, removed=[{"pid": "P0002", "name": GW, "mrn": "900002", "removed_at": at(1, 7)}])
@@ -382,7 +469,8 @@ def carry(tag, n):
 
 FIVE = {"P0001": rec("Alpha Keeper", "900001", "701"), "P0002": rec(GW, "900002", "702"), "P0003": rec("Hotel Rest", "900003", "703"),
         "P0004": rec("Mike Member", "800004", "704"), "P0005": rec("Nora Kettle", "800005", "705")}
-st = {"version": 2, "date": iso(-1), "next_pid": 40, "observations": [], "roster_last": None, "patients": FIVE, "run_stats": {"ward_rows": 105}}
+st = {"version": 2, "date": iso(-1), "next_pid": 40, "observations": [], "roster_last": None, "patients": FIVE, "run_stats": {"ward_rows": 105},
+      "absent_slots": {k: v[:2] for k, v in HIST.items()}}   # 2 good reads: the first day is still seeding
 R5 = RO + "703 Hotel Rest CH\n704 Mike Member CH\n"
 plan = [   # day: roster, ward stats, wards extra, service list, what to check
     (0, R5, wst(), [ward("Hotel Rest", "703", "(%s) ok" % dm(0))], None),
@@ -411,26 +499,35 @@ ok("five_d4_finalize_clears_archive", st["patients"]["P0002"]["archived"] is Non
    and st["patients"]["P0003"]["archived_reason"] == "absent 2 runs", (st["patients"]["P0002"], st["patients"]["P0003"]))
 
 # ---------------------------------------------------------------- 6. fuzz: random sources, pauses and re-runs
-# Each day draws the ward stats, the AS list, the roster and each candidate's one source at random; some days are re-run
-# from state_matched with the same inputs (same result) or with other inputs (the same as a fresh run on those inputs
-# from the morning state). The oracle: never dropped while present or on a paused run, never before 2 complete absent
-# runs, always by the 4th; the state parts carry the keys unchanged.
+# Each day draws the ward stats, the AS list, the roster, the service list and each candidate's one source at random
+# (a paediatric patient in a numbered room seen only in the Pediatrics Handoff among them; quoted, old or discharge
+# email lines that are no evidence); some days are re-run from state_matched with the same inputs (same result) or with
+# other inputs (the same as a fresh run on those inputs from the morning state). The oracle: never dropped while present
+# or on a run with any source short or missing, never before 2 complete absent runs, always by the 4th (when the docs'
+# history is established at the start); the state parts carry the keys unchanged.
 import random  # noqa: E402
-CANDS = {"P0002": (GW, "900002", "702"), "P0003": ("Hotel Rest", "900003", "703")}
+CANDS = {"P0002": (GW, "900002", "702"), "P0003": ("Hotel Rest", "900003", "703"), "P0006": ("Papa Small", "900006", "312")}
 NORMAL = dict(floors=60, icu=20, cardio=15, neuro=10, peds=12)
+FILL_SVC = [{"name": "Filler %s Person" % c, "mrn": "95000%d" % i} for i, c in enumerate("ABC")]
 
 
 def fz_gen(rnd, day):
     ws_mode = rnd.choice(["normal"] * 6 + ["trunc", "zero", "missing", "failed", "nows"])
     ws = {k: {"status": "read", "rows": v} for k, v in NORMAL.items()}
+    sl = {"normal": None, "nows": "all"}.get(ws_mode)
     if ws_mode in ("trunc", "zero", "missing", "failed"):
-        sl = rnd.choice(["floors", "icu", "cardio", "neuro"])
+        sl = rnd.choice(["floors", "icu", "cardio", "neuro", "peds"])
         ws[sl] = {"trunc": {"status": "read", "rows": int(NORMAL[sl] * 0.3)}, "zero": {"status": "read", "rows": 0},
                   "missing": {"status": "missing"}, "failed": {"status": "failed", "rows": NORMAL[sl]}}[ws_mode]
     as_mode = rnd.choice(["ok"] * 6 + ["trunc", "empty", "missing", "stale"])
-    ro_mode = rnd.choice(["ok"] * 7 + ["none", "empty"])
-    pres = {pid: rnd.choice([None] * 6 + ["as", "roster", "handoff", "email", "svc"]) for pid in CANDS}
-    asl, roster, email, pts, wards = [AK], RO, "", [], fill(day)
+    ro_mode = rnd.choice(["ok"] * 7 + ["none", "empty", "trunc"])
+    sv_mode = rnd.choice(["ok"] * 8 + ["trunc"])
+    pres = {}
+    for pid in CANDS:
+        srcs = ["as", "roster", "handoff", "email", "svc", "email_quoted", "email_old", "email_dc"] + (["peds_row"] if pid == "P0006" else [])
+        pres[pid] = rnd.choice([None] * 6 + srcs)
+    asl, roster, email, wards = [AK], RO, "", fill(day)
+    pts = list(FILL_SVC) if sv_mode == "ok" else []
     yday = {"list_date": iso(day - 1), "patients": [AK]}
     if as_mode == "trunc":
         yday["patients"] = [AK] + [as_pt("Kilo %d" % i, "91000%d" % i, "71%d" % i, ["Vanco"], -2) for i in range(4)]
@@ -442,31 +539,51 @@ def fz_gen(rnd, day):
             roster += "%s %s CH\n" % (room, nm)
         elif src == "handoff":
             wards.append(ward(nm, room, "(%s) afebrile" % dm(day), doc="icu"))
+        elif src == "peds_row":
+            wards.append(ward(nm, room, "(%s) afebrile" % dm(day), doc="Pediatrics"))
         elif src == "email":
             email += "=== %sT07:00:00Z\n%s stable, plan per primary\n" % (iso(day), nm)
+        elif src == "email_quoted":
+            email += "=== %sT07:00:00Z\nnoted\n> %s stable, plan per primary\n" % (iso(day), nm)
+        elif src == "email_old":
+            email += "=== %sT07:00:00Z\n%s stable, plan per primary\n" % (iso(day - 6), nm)
+        elif src == "email_dc":
+            email += "=== %sT07:00:00Z\n%s discharged home\n" % (iso(day), nm)
         elif src == "svc":
             pts.append({"pid": pid, "name": nm, "mrn": mrn, "updated_at": at(day - 1, 8)})
     if as_mode == "empty":
         asl = []
     if as_mode == "stale":
         yday = {"list_date": iso(day), "patients": [AK]}
-    for pid, src in list(pres.items()):   # a source not delivered shows nobody
-        if (src == "roster" and ro_mode != "ok") or (src == "as" and as_mode in ("empty", "missing")):
+    if ro_mode == "trunc":
+        roster = "701 Alpha Keeper CH\n"
+    for pid, src in list(pres.items()):   # a source not delivered, or no evidence, shows nobody
+        if (src in ("roster",) and ro_mode != "ok") or (src == "as" and as_mode in ("empty", "missing")) \
+                or src in ("email_quoted", "email_old", "email_dc") or (src == "svc" and sv_mode != "ok"):
             pres[pid] = None
-    kw = dict(roster={"ok": roster, "none": None, "empty": ""}[ro_mode], wards=wards, asl=asl, yday=yday,
+    kw = dict(roster={"ok": roster, "none": None, "empty": "", "trunc": roster}[ro_mode], wards=wards, asl=asl, yday=yday,
               today_svc=dict(svc(day - 1), patients=pts), email=email, ws=None if ws_mode == "nows" else ws,
               as_missing=(as_mode == "missing"))
-    return kw, {"complete": ws_mode == "normal" and as_mode == "ok" and ro_mode == "ok", "pres": pres}
+    rows_src = {pid: {"handoff": "icu", "peds_row": "peds"}.get(src) for pid, src in pres.items()}
+    return kw, {"lists_ok": as_mode == "ok" and ro_mode == "ok" and sv_mode == "ok", "bad": sl, "pres": pres, "rows": rows_src}
 
 
-for seed in (2, 4, 5, 6, 7, 11, 12):
+def fz_complete(info, last_doc):
+    """The oracle's complete run for one patient: the lists whole, and no damaged doc among the ones the patient needs
+    (the adult docs, the doc of the patient's last row, the Pediatrics Handoff when that is not known)."""
+    need = {"floors", "icu", "cardio", "neuro"} | ({last_doc} if last_doc else {"peds"})
+    return info["lists_ok"] and info["bad"] != "all" and info["bad"] not in need
+
+
+for seed in ([int(x) for x in os.environ["ABS_FUZZ_SEEDS"].split(",")] if os.environ.get("ABS_FUZZ_SEEDS") else (2, 4, 5, 6, 7, 11, 12, 13)):
     rnd = random.Random(seed)
     st = {"version": 2, "date": iso(-1), "next_pid": 40, "observations": [], "roster_last": None, "run_stats": {"ward_rows": 105},
-          "patients": dict(P0(), P0003=rec("Hotel Rest", "900003", "703"))}
-    if rnd.random() < 0.5:
-        st["absent_slots"] = {k: [v] for k, v in NORMAL.items()}
-    seen, alive, problems = {pid: 0 for pid in CANDS}, set(CANDS), []
-    for day in range(8):
+          "patients": dict(sorted(dict(P0(), P0003=rec("Hotel Rest", "900003", "703"), P0006=rec("Papa Small", "900006", "312")).items()))}
+    established = rnd.random() < 0.6
+    # the roster and service list baselines as a run before would leave them (2 roster lines, 3 service list patients)
+    st["absent_slots"] = dict(HIST if established else {}, _lists={"roster": 2, "svc": 3})
+    seen, alive, problems, last_doc = {pid: 0 for pid in CANDS}, set(CANDS), [], {}
+    for day in range(9):
         kw, info = fz_gen(rnd, day)
         tag = "fz%d_d%d" % (seed, day)
         o = run_match(tag, st, day, **kw)
@@ -483,17 +600,20 @@ for seed in (2, 4, 5, 6, 7, 11, 12):
             o, info, tag = o2, info2, tag + "_new"
         for pid in sorted(alive):
             gone = bool(dropped(o, pid))
+            complete = fz_complete(info, last_doc.get(pid))
+            if info["rows"][pid]:
+                last_doc[pid] = info["rows"][pid]
             if info["pres"][pid] is not None:
                 seen[pid] = 0
                 if gone:
                     problems.append("day %d: %s dropped while present" % (day, pid))
                 continue
-            seen[pid] += 1 if info["complete"] else 0
+            seen[pid] += 1 if complete else 0
             if gone:
-                if not info["complete"] or seen[pid] < 2:
-                    problems.append("day %d: %s dropped after %d complete absent run(s), today complete=%s" % (day, pid, seen[pid], info["complete"]))
+                if not complete or seen[pid] < 2:
+                    problems.append("day %d: %s dropped after %d complete absent run(s), today complete=%s" % (day, pid, seen[pid], complete))
                 alive.discard(pid)
-            elif seen[pid] >= 4:
+            elif seen[pid] >= 4 and established:
                 problems.append("day %d: %s still on after %d complete absent runs" % (day, pid, seen[pid]))
         st = carry(tag, day)
         if st.get("absent_runs") != o["state"].get("absent_runs") or st.get("absent_slots") != o["state"].get("absent_slots"):

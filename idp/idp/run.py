@@ -17,6 +17,8 @@ roster_out.txt, replies); run.py only runs the local steps, in order, and stops 
                                                     EXACT / EQ_mod_trailing_ws / DIFF; SENDCHECK OK
   run.py chaincheck <chain.txt> --date YYYY-MM-DD [--state in/state.json] [--accept-chain]
                                                     CHAIN CHECK OK / WARN / FAIL (the check prep runs on in/chain.txt)
+  run.py absence-reset --doc floors|icu|cardio|neuro|peds|roster|svc [--state in/state.json]
+                                                    a source smaller for good: clear its absence baseline (it seeds again)
 
 Round 2 (28.11.2026): prep and post stop (STAGE FAIL: feed reads: ...) unless every in/feed_now/<tab>.json of
 patients antimicrobials micro labcx dailyreport changes evolution review rules answered exists, parses and has a header
@@ -1700,8 +1702,45 @@ def cmd_chaincheck(argv):
     return 0
 
 
+ABSENCE_SOURCES = ("floors", "icu", "cardio", "neuro", "peds", "roster", "svc")
+
+
+def cmd_absence_reset(argv):
+    """run.py absence-reset --doc X [--state in/state.json]: a source that is smaller for good (a doc, the roster or the
+    service list read under 0.6 of its baseline run after run) gets a new baseline: its history is cleared (in the state
+    and in the same-day snapshot), so it seeds again (3 good reads) before it counts absence runs."""
+    ap = argparse.ArgumentParser(prog="run.py absence-reset")
+    ap.add_argument("--doc", required=True, choices=ABSENCE_SOURCES)
+    ap.add_argument("--state", default=os.path.join("in", "state.json"))
+    a = ap.parse_args(argv)
+    try:
+        st = json.load(open(a.state, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print("ABSENCE RESET FAIL: %s: %s" % (a.state, e)); return 1
+    sl = st.get("absent_slots") if isinstance(st.get("absent_slots"), dict) else None
+    if sl is None:
+        print("ABSENCE RESET OK: %s has no absence history (nothing to clear)" % a.state); return 0
+    short = "service list" if a.doc == "svc" else a.doc
+    for m in [sl] + ([sl["_was"]["sl"]] if isinstance(sl.get("_was"), dict) and isinstance(sl["_was"].get("sl"), dict) else []):
+        if a.doc in ("roster", "svc"):
+            if isinstance(m.get("_lists"), dict):
+                m["_lists"].pop(a.doc, None)
+        else:
+            m.pop(a.doc, None)
+            if a.doc != "peds":
+                m.pop("_ref", None)   # the adult total of the old size gates nothing any more
+        if isinstance(m.get("_short"), dict):
+            m["_short"].pop(short, None)
+    if isinstance(sl.get("_was"), dict) and a.doc != "peds" and a.doc not in ("roster", "svc"):
+        sl["_was"]["adult"] = None
+    with open(a.state, "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    print("ABSENCE RESET OK: %s history cleared in %s; it seeds again (3 good reads) before absence runs count" % (a.doc, a.state))
+    return 0
+
+
 def main():
-    cmds = {"op": cmd_op, "chkw": cmd_chkw, "chkw-range": cmd_chkw_range, "coalesce": cmd_coalesce,
+    cmds = {"absence-reset": cmd_absence_reset, "op": cmd_op, "chkw": cmd_chkw, "chkw-range": cmd_chkw_range, "coalesce": cmd_coalesce,
             "sendcheck": cmd_sendcheck, "chaincheck": cmd_chaincheck}
     if len(sys.argv) > 1 and sys.argv[1] in cmds:
         return cmds[sys.argv[1]](sys.argv[2:])

@@ -914,33 +914,60 @@ def _slot(wstats, s):
             "rows": rows if isinstance(rows, int) and not isinstance(rows, bool) else 0}
 
 
-def slot_ok(st, hist):
+SLOT_SEED = 3     # good reads of a doc before it can count a run (until then an absent patient is recorded at 0)
+SHORT_NOTE = 5    # consecutive short reads of one source before the daily [note] that names the reset command
+EMAIL_DAYS = 4    # an update email older than this is no evidence of presence (as a handoff row's dates)
+
+
+def slot_ok(st, hist, floor=0):
     """One handoff doc counts as read for the absence count: status 'read' (a failed read is a missing doc) with rows,
-    and at least SLOT_KEEP of its baseline, the largest row count of its last SLOT_RUNS good reads (with no history,
-    any rows). A short read never enters the history, so a doc that stays short keeps pausing the count."""
+    and at least SLOT_KEEP of its baseline: the largest row count of its last SLOT_RUNS good reads, or `floor` (the
+    census patients last seen in that doc) when larger. A short read never enters the history, so a doc that stays short
+    keeps pausing the count."""
     rows = st["rows"]
     if st["status"] != "read" or rows <= 0:
         return False
     h = [x for x in (hist or []) if isinstance(x, int) and not isinstance(x, bool)]
-    return not h or rows >= SLOT_KEEP * max(h)
+    return rows >= SLOT_KEEP * max(h + [floor or 0])
 
 
-def ward_complete(wstats, hist=None, prev_adult=None):
-    """({slot: read?}, adult docs all read, Pediatrics Handoff read too) for a complete run; `hist`: rows per slot on
-    the last good reads (absent_slots); `prev_adult`: the adult docs' rows on the last run (run_stats), which gates a run
-    with no adult history (a truncated doc on the first run does not pass). An adult patient needs the four adult docs,
-    a paediatric patient the Pediatrics Handoff too."""
+def ward_complete(wstats, hist=None, ref=None, floors=None):
+    """{slot: read?} for the absence count; `hist`: each doc's good reads (absent_slots); `floors`: census patients last
+    seen per doc; `ref`: the largest adult-docs total known, which gates the adult docs together while any of them has
+    fewer than SLOT_SEED good reads (a truncated doc in the seeding window does not pass)."""
     if not isinstance(wstats, dict) or not wstats:
-        return {}, False, False
+        return {}
     hist = hist if isinstance(hist, dict) else {}
-    ok = {s: slot_ok(_slot(wstats, s), hist.get(s) if isinstance(hist.get(s), list) else None) for s in SLOTS}
-    if isinstance(prev_adult, int) and not isinstance(prev_adult, bool) and prev_adult and not any(hist.get(s) for s in ADULT_SLOTS):
-        tot = sum(_slot(wstats, s)["rows"] for s in ADULT_SLOTS)
-        if tot < SLOT_KEEP * prev_adult:   # the docs not read take the blame, else all four
+    floors = floors or {}
+    ok = {s: slot_ok(_slot(wstats, s), hist.get(s) if isinstance(hist.get(s), list) else None, floors.get(s, 0)) for s in SLOTS}
+    if isinstance(ref, int) and not isinstance(ref, bool) and ref and any(len(hist.get(s) or []) < SLOT_SEED for s in ADULT_SLOTS):
+        tot = sum(_slot(wstats, s)["rows"] for s in ADULT_SLOTS if _slot(wstats, s)["status"] == "read")
+        if tot < SLOT_KEEP * ref:   # the docs not read take the blame, else all four
             bad = [s for s in ADULT_SLOTS if _slot(wstats, s)["status"] != "read"] or list(ADULT_SLOTS)
             ok.update({s: False for s in bad})
-    adult = all(ok[s] for s in ADULT_SLOTS)
-    return ok, adult, adult and ok["peds"]
+    return ok
+
+
+def slot_of(doc):
+    """The parse_wards slot of a handoff row's doc ('Pediatrics' is the peds slot)."""
+    return "peds" if doc == PEDS_DOC else doc if doc in SLOTS else None
+
+
+def email_names(emails, name, mrn, today):
+    """An update email is evidence that a patient is followed: an unquoted line naming them, in an email of the last
+    EMAIL_DAYS days, that is not a sign-off or discharge line (those are settled by the removal rules)."""
+    lo = (dt.date.fromisoformat(today) - dt.timedelta(days=EMAIL_DAYS)).isoformat()
+    for e in emails:
+        d = str(e.get("ts") or "")[:10]
+        if not d or d < lo or d > today:
+            continue
+        for ln in str(e.get("text") or "").splitlines():
+            t = ln.strip()
+            if not t or t.startswith((">", "&gt;")) or SIGNOFF.search(t) or PLAN_DEPARTURE.search(t):
+                continue
+            if names_line(t.lower(), name, mrn):
+                return True
+    return False
 
 
 def _ok_abs(v):
@@ -1610,40 +1637,58 @@ def main():
     # 3b. Rule B: absence from every source is reported ("possibly gone") and the patient stays on, until the absence
     # lasts ABSENT_K complete runs in a row (Chris 10.12.2026: "drop every patient dropped from the app. Otherwise, yes,
     # 2 runs"): then the patient is dropped on that run (archived ABSENT_REASON). Present = on today's AS list, on today's
-    # roster or in a service list patients[] entry read this run, in a fresh row of any handoff doc, or named in an update
-    # email. A run counts only when its sources look complete: today's AS list (a new list: dated after the last one, at
-    # least SLOT_KEEP of its patients), today's roster, and every handoff doc the patient needs read with at least
-    # SLOT_KEEP of its baseline (ward_complete). A short, failed or missing source pauses the count (neither counts nor
-    # resets it). The state keeps the count (absent_runs) and each doc's good reads (absent_slots, kept whoever is absent),
-    # with a snapshot of both as they stood before the day's first run (_on, _was): a same-day re-run, with the same or
-    # other inputs, recomputes from that snapshot. With no doc history yet (seeding) the first absent run records the
-    # patient at 0, so the drop comes on the third run. An app-removed patient is off the census: never counted.
-    mail_all = "\n".join(e["text"] for e in emails).lower()
+    # roster or in a service list patients[] entry read this run, in a fresh row of any handoff doc, or on an unquoted
+    # line of an update email of the last EMAIL_DAYS days that is not a sign-off or discharge line. A run counts only
+    # when its sources look complete (each at least SLOT_KEEP of its baseline): today's AS list (dated after the last
+    # one), the roster and the service list patients[] (against their last good counts), and every handoff doc the
+    # patient needs (the four adult docs, the docs of the patient's last rows, the Pediatrics Handoff for a paediatric
+    # patient or one whose docs are not known); a doc's baseline is the larger of its last good reads and the census
+    # patients last seen in it. A short, failed or missing source pauses the count (neither counts nor resets it). A
+    # doc with fewer than SLOT_SEED good reads is seeding: the patient is recorded at 0, and the adult docs together must
+    # reach SLOT_KEEP of the largest total known (_ref). The state keeps the count (absent_runs) and the sources' memory
+    # (absent_slots), with a snapshot of both as they stood before the day's first run (_on, _was): a same-day re-run,
+    # with the same or other inputs, recomputes from that snapshot. An app-removed patient is off the census.
     as_names = [(q.get("mrn"), q.get("name") or "") for q in ((as_today or {}).get("patients") or [])]
     try:
         wst0 = load_opt(a.ward_stats) if a.ward_stats else None
     except Exception:
         wst0 = None
+    wst0 = wst0 if isinstance(wst0, dict) else None
     raw_sl = state.get("absent_slots") if isinstance(state.get("absent_slots"), dict) else {}
     was = raw_sl.get("_was") if raw_sl.get("_on") == today and isinstance(raw_sl.get("_was"), dict) else None
     n_today = len([q for q in ((as_today or {}).get("patients") or []) if isinstance(q, dict)])
     as_y_now = [(as_yday or {}).get("list_date"), len([q for q in ((as_yday or {}).get("patients") or []) if isinstance(q, dict)])]
     if was is None:   # the first run of the day: the state as it stands is the morning's
-        was = {"slots": {k: v for k, v in raw_sl.items() if not k.startswith("_")}, "runs": state.get("absent_runs"),
+        was = {"sl": {k: v for k, v in raw_sl.items() if k not in ("_on", "_was")}, "runs": state.get("absent_runs"),
                "adult": (state.get("run_stats") or {}).get("ward_rows"), "as": as_y_now}
-    base0 = {k: [x for x in v if isinstance(x, int) and not isinstance(x, bool)][-SLOT_RUNS:]
-             for k, v in (was.get("slots") if isinstance(was.get("slots"), dict) else {}).items() if k in SLOTS and isinstance(v, list)}
+    m0 = was.get("sl") if isinstance(was.get("sl"), dict) else {}
+    _int = lambda x: isinstance(x, int) and not isinstance(x, bool)
+    base0 = {k: [x for x in v if _int(x)][-SLOT_RUNS:] for k, v in m0.items() if k in SLOTS and isinstance(v, list)}
     base0 = {k: v for k, v in base0.items() if v}
-    prev_adult = was.get("adult")
-    w_ok, w_adult, w_peds = ward_complete(wst0, base0, prev_adult)
-    seeding = not any(base0.get(s0) for s0 in ADULT_SLOTS)
+    docs0 = {k: [x for x in v if x in SLOTS] for k, v in (m0.get("_docs") if isinstance(m0.get("_docs"), dict) else {}).items()
+             if isinstance(v, list)}
+    lists0 = {k: v for k, v in (m0.get("_lists") if isinstance(m0.get("_lists"), dict) else {}).items() if _int(v)}
+    short0 = {k: v for k, v in (m0.get("_short") if isinstance(m0.get("_short"), dict) else {}).items()
+              if isinstance(v, list) and len(v) == 2 and _int(v[0]) and isinstance(v[1], str)}
+    ref0 = m0["_ref"] if _int(m0.get("_ref")) else (was.get("adult") if _int(was.get("adult")) else None)
+    floors = {}
+    for pid0, dl in docs0.items():
+        if pid0 in census:
+            for sl in dl:
+                floors[sl] = floors.get(sl, 0) + 1
+    w_ok = ward_complete(wst0, base0, ref0, floors)
     # the last list: --as-yday as given; with none, the state's baseline as it stood in the morning (a finalized state
     # of today already holds today's list as its baseline)
     as_y = as_y_now if a.as_yday else (was.get("as") if isinstance(was.get("as"), list) and len(was["as"]) == 2 else [None, 0])
-    y_date, n_prev = (as_y[0] if isinstance(as_y[0], str) else None), (as_y[1] if isinstance(as_y[1], int) else 0)
+    y_date, n_prev = (as_y[0] if isinstance(as_y[0], str) else None), (as_y[1] if _int(as_y[1]) else 0)
     t_date = (as_today or {}).get("list_date") if isinstance((as_today or {}).get("list_date"), str) else None
     as_new = bool(t_date) and (not y_date or t_date > y_date)   # the same list again (or an older one) is no new evidence
     as_ok = bool(as_today) and not a.as_missing and n_today > 0 and as_new and (not n_prev or n_today >= SLOT_KEEP * n_prev)
+    n_ro = len(roster or [])
+    ro_ok = n_ro > 0 and (not lists0.get("roster") or n_ro >= SLOT_KEEP * lists0["roster"])
+    sv_pts = (svc or {}).get("patients") if isinstance((svc or {}).get("patients"), list) else None
+    n_sv = len([q for q in sv_pts if isinstance(q, dict)]) if sv_pts is not None else None
+    sv_ok = n_sv is None or not lists0.get("svc") or n_sv >= SLOT_KEEP * lists0["svc"]
     raw_abs = was.get("runs")
     abs0 = raw_abs if isinstance(raw_abs, dict) else {}
     absent = {k: list(v) for k, v in abs0.items() if k in census and _ok_abs(v)}
@@ -1652,19 +1697,24 @@ def main():
         member_q.append({"kind": "note", "text": "State absent_runs had %d malformed entr%s (%s): read as not counted"
                          % (len(bad_abs) or 1, "y" if len(bad_abs) <= 1 else "ies", ", ".join(bad_abs[:5]) or "not a dict")})
     listed = set(extra.get("listed_by") or {})
-    paused, dropped_today = set(), set()
+    paused, dropped_today, docs1 = set(), set(), {}
     for pid, rec in list(census.items()):
+        fresh = [w for w in rec.get("ward_rows") or [] if row_is_fresh(w, today)]
+        seen_docs = sorted({slot_of(w.get("doc")) for w in fresh} - {None})
+        docs1[pid] = seen_docs or docs0.get(pid)
         if rec.get("first_seen_today") or reg.p[pid].get("first_seen") == today:
             continue
         on_as = bool(rec.get("as_orders")) or any((m and m == rec.get("mrn")) or name_sim(n, rec["name"]) >= 0.67 for m, n in as_names)
-        in_ho = any(row_is_fresh(w, today) for w in rec.get("ward_rows") or [])
-        in_mail = any(names_line(ln, rec["name"], rec.get("mrn")) for ln in mail_all.splitlines() if ln.strip())
+        in_mail = email_names(emails, rec["name"], rec.get("mrn"), today)
         on_list = "roster" in (rec.get("provenance") or []) or pid in listed
-        if on_as or in_ho or in_mail or on_list:
+        if on_as or fresh or in_mail or on_list:
             absent.pop(pid, None)
             continue
         paed = "paeds" in (rec.get("tags") or []) or str(rec.get("room") or "").upper().startswith(("NICU", "PICU"))
-        if as_ok and roster and (w_peds if paed else w_adult):
+        need = set(ADULT_SLOTS) | set(docs0.get(pid) or []) | ({"peds"} if paed or docs0.get(pid) is None else set())
+        docs_ok = bool(w_ok) and all(w_ok.get(sl) for sl in need)
+        if as_ok and ro_ok and sv_ok and docs_ok:
+            seeding = any(len(base0.get(sl) or []) < SLOT_SEED for sl in need)
             e = absent.get(pid) or [0, "", today]
             if e[1] != today:   # counted once per day (the morning snapshot never holds today's count)
                 e = [e[0] + (0 if seeding else 1), today, e[2] or today]
@@ -1678,14 +1728,11 @@ def main():
                              "update emails (since %s)" % (r0["name"], pid, ABSENT_REASON, ddmm(e[2])))
                 member_q.append({"kind": "dropped", "pid": pid, "name": r0["name"], "mrn": r0.get("mrn") or "",
                                  "room": rec.get("room") or "?", "since": e[2], "runs": ABSENT_K})
-                del census[pid]; absent.pop(pid, None)
+                del census[pid]; absent.pop(pid, None); docs1.pop(pid, None)
                 continue
         elif pid in absent:   # the count is paused today: say which source
-            if not as_ok:
-                paused.add("AS list")
-            if not roster:
-                paused.add("roster")
-            paused |= {s for s, v in w_ok.items() if not v and (paed or s != "peds")} if w_ok else {"handoff stats"}
+            paused |= ({"AS list"} if not as_ok else set()) | ({"roster"} if not ro_ok else set()) | ({"service list"} if not sv_ok else set())
+            paused |= {sl for sl in need if not w_ok.get(sl)} if w_ok else {"handoff stats"}
         rec["possibly_gone"] = True
         flags.append("possibly gone: %s absent from AS list, handoffs and emails" % pid)
     if dropped_today:   # the drop is settled: no question about the same patient's departure on the same run
@@ -1693,29 +1740,69 @@ def main():
         member_q[:] = [q for q in member_q if q not in gone_q]
         flags[:] = [f for f in flags if not any(f.startswith("asked: %s (%s) app plan note" % (reg.p[q["pid"]]["name"], q["pid"]))
                                                  for q in gone_q)]
+    def base_of(sl):
+        return max((base0.get(sl) or []) + [floors.get(sl, 0)])
     if paused:
         why = []
         for sl in sorted(paused):
             if sl in SLOTS:
                 st0 = _slot(wst0, sl)
-                why.append("the %s doc (%s, %d rows; baseline %s)" % (sl, st0["status"], st0["rows"], max(base0[sl]) if base0.get(sl) else "none"))
+                why.append("the %s doc (%s, %d rows; baseline %s)" % (sl, st0["status"], st0["rows"], base_of(sl) or "none"))
             elif sl == "AS list":
                 why.append(("the AS list (%d patients dated %s; the last one %d dated %s)" % (n_today, t_date or "?", n_prev, y_date or "?"))
                            if as_today and not a.as_missing else "no AS list")
+            elif sl == "roster":
+                why.append("the roster (%d lines; the last one %s)" % (n_ro, lists0.get("roster") or "none") if n_ro else "no roster")
+            elif sl == "service list":
+                why.append("the service list (%d patients; the last one %s)" % (n_sv or 0, lists0.get("svc")))
             else:
-                why.append("no roster" if sl == "roster" else "no handoff read stats")
+                why.append("no handoff read stats")
         flags.append("absence count paused: " + "; ".join(why))
         member_q.append({"kind": "note", "text": "Absence count paused today: " + "; ".join(why)})
     if absent:
         state["absent_runs"] = {k: absent[k] for k in sorted(absent)}
     else:
         state.pop("absent_runs", None)
-    # each doc's good reads (status read, not short), the last SLOT_RUNS, kept whoever is absent; the snapshot of the
-    # morning (_was) for a same-day re-run
+    # the sources' memory, kept whoever is absent: each doc's good reads (status read, not short), the last SLOT_RUNS;
+    # the largest adult total (_ref); the docs of each census patient's last rows (_docs); the last good roster and
+    # service list counts (_lists); the sources read short on consecutive runs (_short); the morning snapshot (_was)
     nb = {k: list(v) for k, v in base0.items()}
     for sl, good in (w_ok or {}).items():
         if good:
             nb[sl] = (nb.get(sl, []) + [_slot(wst0, sl)["rows"]])[-SLOT_RUNS:]
+    if w_ok and all(w_ok.get(sl) for sl in ADULT_SLOTS):
+        tot = sum(_slot(wst0, sl)["rows"] for sl in ADULT_SLOTS)
+        nb["_ref"] = max(tot, ref0 or 0)
+    elif ref0:
+        nb["_ref"] = ref0
+    dk = {k: v for k, v in docs1.items() if k in census and v}
+    if dk:
+        nb["_docs"] = {k: dk[k] for k in sorted(dk)}
+    li = dict(lists0)
+    if ro_ok:
+        li["roster"] = n_ro
+    if n_sv is not None and sv_ok:
+        li["svc"] = n_sv
+    if li:
+        nb["_lists"] = li
+    sh = {}
+    cur = {sl: (_slot(wst0, sl)["status"] == "read" and _slot(wst0, sl)["rows"] > 0 and not w_ok.get(sl), _slot(wst0, sl)["rows"], base_of(sl))
+           for sl in SLOTS} if w_ok else {}
+    cur["roster"] = (n_ro > 0 and not ro_ok, n_ro, lists0.get("roster"))
+    if n_sv is not None:
+        cur["service list"] = (n_sv > 0 and not sv_ok, n_sv, lists0.get("svc"))
+    for src in set(short0) | set(cur):
+        if src not in cur:
+            sh[src] = short0[src]    # not read today (no stats): the streak stands
+        elif cur[src][0]:
+            n0, since = short0.get(src, [0, today])
+            sh[src] = [n0 + 1, since]
+            if n0 + 1 >= SHORT_NOTE:
+                member_q.append({"kind": "note", "text": "Absence count paused: the %s at %d vs baseline %s for %d runs (since %s); if it is "
+                                 "smaller for good: run.py absence-reset --doc %s" % (src if src in ("roster", "service list") else src + " doc",
+                                 cur[src][1], cur[src][2], n0 + 1, ddmm(since), "svc" if src == "service list" else src)})
+    if sh:
+        nb["_short"] = sh
     if nb or absent or abs0 or raw_abs is not None:
         nb.update({"_on": today, "_was": was})
         state["absent_slots"] = nb
