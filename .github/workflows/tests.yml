@@ -19,6 +19,8 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # full history: the differential tests check out their pinned commits (tests/pinned_tree.py)
       - uses: actions/setup-python@v5
         with:
           # 3.13, the interpreter the run's container uses. Not 3.11: there idp_upload.py's argparse rejects

@@ -97,7 +97,7 @@ def fill(day):
 
 
 def run_match(tag, state, day, roster=RO, wards=None, asl=None, yday=None, today_svc=None, svcs=(), email="", ws="default",
-              as_missing=False, extra_state=None):
+              as_missing=False, extra_state=None, edits=None):
     """match.py on one day: `state` is a dict of records, a whole state dict ({"patients": ...}) or the tag of an earlier
     run (its state_matched.json). `ws`: the ward stats (None: no --ward-stats)."""
     d = os.path.join(W, tag)
@@ -130,6 +130,9 @@ def run_match(tag, state, day, roster=RO, wards=None, asl=None, yday=None, today
         ex += ["--service-lists"] + [os.path.join(d, "sl%d.json" % i) for i in range(len(svcs))]
     if as_missing:
         ex += ["--as-missing"]
+    if edits is not None:
+        J(os.path.join(d, "edits.json"), edits)
+        ex += ["--edits", os.path.join(d, "edits.json")]
     open(os.path.join(d, "args.json"), "w").write(json.dumps([arg(day)] + ex))
     return _match(tag, d, day, ex)
 
@@ -206,7 +209,8 @@ ok("drop_not_app_removed", not match.app_removed(st2) and not any(k.startswith("
 c3 = run_match("c_day3", "c_day2", 3)
 ok("dropped_stays_off", "P0002" not in c3["census"] and not c3["state"].get("absent_runs") and not c3["q"]
    and not any("P0002" in f for f in c3["flags"]), (c3["flags"], c3["q"], c3["state"].get("absent_runs")))
-ok("slots_cleared_when_nobody_absent", "absent_slots" not in c3["state"], c3["state"].get("absent_slots"))
+ok("slots_kept_when_nobody_absent", c3["state"]["absent_slots"]["floors"] == [60, 60, 60, 60] and c3["state"]["absent_slots"]["_on"] == iso(3),
+   c3["state"].get("absent_slots"))
 
 # presence in any one source resets the count (and is never counted)
 PRESENT = {
@@ -222,7 +226,7 @@ for k, kw in PRESENT.items():
     ok("reset_" + k, "P0002" in o["census"] and ab(o) is None and not dropped(o)
        and not any(f.startswith("possibly gone: P0002") for f in o["flags"]), (o["flags"], o["state"].get("absent_runs")))
 o = run_match("never_counted_on_roster", P0(), 1, roster=RO + "702 Golf Will CH\n", extra_state=S_HIST)
-ok("never_counted_on_roster", ab(o) is None and "absent_runs" not in o["state"] and "absent_slots" not in o["state"], o["state"].get("absent_runs"))
+ok("never_counted_on_roster", ab(o) is None and "absent_runs" not in o["state"], o["state"].get("absent_runs"))
 
 # seeding: no doc history yet: the first absent run records the docs' rows and the patient at 0; the drop on the third
 s0 = run_match("seed_day0", P0(), 0)
@@ -243,6 +247,9 @@ PAUSE = {
                                                                           as_pt("Kilo Two", "910002", "712", ["Vanco"], -2)]}),
     "as_missing": dict(as_missing=True),
     "as_empty": dict(asl=[]),
+    "as_stale": dict(yday={"list_date": iso(2), "patients": [AK]}),   # today's list dated as the last one: no new list
+    "as_older": dict(yday={"list_date": iso(3), "patients": [AK]}),
+    "floors_failed": dict(ws=dict(wst(), floors={"status": "failed", "rows": 60})),   # a failed read is a missing doc
     "no_roster": dict(roster=None),
     "empty_roster": dict(roster=""),
 }
@@ -282,6 +289,40 @@ o = run_match("rerun_hist_a", P0(), 1, ws=wst(floors=50), extra_state={"absent_s
 ok("rerun_hist_paused", ab(o) is None and "P0002" in o["census"], o["state"].get("absent_runs"))
 ok("rerun_hist_same", same_result(o, rerun("rerun_hist_a", 1)))
 
+# a re-run with other inputs recomputes from the morning snapshot: the same as a fresh run on those inputs
+CHANGED = [("asmissing_after_complete", "c_day1", 1, dict(extra_state=S_HIST), dict(as_missing=True)),
+           ("present_after_absent", "c_day1", 1, dict(extra_state=S_HIST), dict(roster=RO + "702 Golf Will CH\n")),
+           ("absent_after_present", "reset_roster", 2, dict(roster=RO + "702 Golf Will CH\n"), {}),
+           ("truncated_after_drop", "c_day2", 2, {}, dict(ws=wst(floors=10))),
+           ("complete_after_paused", "pause_floors_truncated", 2, dict(ws=wst(floors=20)), {})]
+for name, tag, day, kw1, kw2 in CHANGED:
+    morning = J(os.path.join(W, tag, "state.json"))
+    x2 = run_match("chg_" + name, tag, day, **kw2)                                  # from the first run's state_matched
+    f2 = run_match("chg_" + name + "_fresh", morning, day, **kw2)                   # from the morning state
+    ok("rerun_changed_" + name, x2["census"] == f2["census"] and x2["archived_today"] == f2["archived_today"]
+       and x2["state"].get("absent_runs") == f2["state"].get("absent_runs") and x2["q"] == f2["q"] and x2["flags"] == f2["flags"],
+       (x2["state"].get("absent_runs"), f2["state"].get("absent_runs"), x2["flags"], f2["flags"]))
+# the repro: a complete first run, then a re-run with no AS list; the next complete day is the first counted run
+r1 = run_match("chg_next_day", "chg_asmissing_after_complete", 2)
+ok("rerun_changed_no_early_drop", "P0002" in r1["census"] and not dropped(r1) and ab(r1) == [1, iso(2), iso(2)], (r1["flags"], ab(r1)))
+
+# the doc history is kept whoever is absent: a patient absent after a day with nobody absent drops on the 2nd run
+h0 = run_match("hist_nobody_absent", P0(), 0, roster=RO + "702 Golf Will CH\n")
+h1 = run_match("hist_absent_1", "hist_nobody_absent", 1)
+h2 = run_match("hist_absent_2", "hist_absent_1", 2)
+ok("hist_kept_whoever_absent", h0["state"]["absent_slots"]["floors"] == [60] and ab(h1) == [1, iso(1), iso(1)]
+   and "P0002" not in h2["census"] and dropped(h2), (h0["state"].get("absent_slots"), ab(h1), h2["flags"]))
+# a doc that stays short never becomes its own baseline (the baseline: the largest of the last good reads)
+prev = run_match("short_0", P0(), 0, extra_state=S_HIST)
+for d in range(1, 6):
+    o = run_match("short_%d" % d, "short_%d" % (d - 1), d, ws=wst(floors=12))
+    ok("short_doc_keeps_pausing_%d" % d, "P0002" in o["census"] and ab(o) == [1, iso(0), iso(0)] and not dropped(o)
+       and o["state"]["absent_slots"]["floors"] == [60, 60], (ab(o), o["state"]["absent_slots"].get("floors")))
+o = run_match("short_back", "short_5", 6)
+ok("short_doc_back_counts", "P0002" not in o["census"] and dropped(o), o["flags"])
+ok("baseline_is_max", match.slot_ok({"status": "read", "rows": 40}, [70, 30, 30]) is False
+   and match.slot_ok({"status": "read", "rows": 42}, [70, 30, 30]) is True and match.slot_ok({"status": "failed", "rows": 70}, [70]) is False)
+
 # ---------------------------------------------------------------- 4. interplay with app removals
 APPRM = svc(1, removed=[{"pid": "P0002", "name": GW, "mrn": "900002", "removed_at": at(1, 7)}])
 a1 = run_match("app_removed_today", "c_day1", 2, today_svc=APPRM)
@@ -305,6 +346,14 @@ for k, (kw, fl) in BACK.items():
     ok("back_" + k, "P0002" in o["census"] and not any(q.get("kind") == "readd" for q in o["q"])
        and not any(f.startswith(("asked:", "not re-entered:")) for f in o["flags"]) and (fl is None or any(f.startswith(fl) for f in o["flags"])),
        (o["census"], o["flags"], o["q"]))
+# an app plan note saying discharged on the drop run: the settled drop only, no 'remove?' question
+DC = {"edits": [{"kind": "plan", "pid": "P0002", "at": at(2, 7), "fields": {"Plan": "Discharged home today"}}]}
+o = run_match("plan_on_drop", "c_day1", 2, edits=DC)
+ok("plan_note_on_drop_run", [(q["kind"], q.get("pid")) for q in o["q"]] == [("dropped", "P0002")]
+   and not any(f.startswith("asked:") for f in o["flags"]) and "asked_plan" not in o["state"]["patients"]["P0002"], (o["q"], o["flags"]))
+o = run_match("plan_on_paused", "c_day1", 2, edits=DC, ws=wst(floors=10))
+ok("plan_note_asked_when_not_dropped", "P0002" in o["census"] and [q["kind"] for q in o["q"] if q.get("pid") == "P0002"] == ["plan_note"]
+   and o["state"]["patients"]["P0002"].get("asked_plan") == at(2, 7), (o["q"], o["flags"]))
 o = run_match("back_svc_patients_no_question", "c_day2", 3, today_svc=svc(2, patients=[{"pid": "P0002", "name": GW, "updated_at": at(3, 6)}]))
 ok("back_svc_patients_no_question", not any(q.get("kind") == "readd" for q in o["q"]), o["q"])
 
@@ -360,6 +409,96 @@ ok("five_d4_reenters_no_question", "P0002" in res[4]["census"] and "P0003" not i
    (res[4]["flags"], res[4]["q"]))
 ok("five_d4_finalize_clears_archive", st["patients"]["P0002"]["archived"] is None and st["patients"]["P0002"]["active"] is True
    and st["patients"]["P0003"]["archived_reason"] == "absent 2 runs", (st["patients"]["P0002"], st["patients"]["P0003"]))
+
+# ---------------------------------------------------------------- 6. fuzz: random sources, pauses and re-runs
+# Each day draws the ward stats, the AS list, the roster and each candidate's one source at random; some days are re-run
+# from state_matched with the same inputs (same result) or with other inputs (the same as a fresh run on those inputs
+# from the morning state). The oracle: never dropped while present or on a paused run, never before 2 complete absent
+# runs, always by the 4th; the state parts carry the keys unchanged.
+import random  # noqa: E402
+CANDS = {"P0002": (GW, "900002", "702"), "P0003": ("Hotel Rest", "900003", "703")}
+NORMAL = dict(floors=60, icu=20, cardio=15, neuro=10, peds=12)
+
+
+def fz_gen(rnd, day):
+    ws_mode = rnd.choice(["normal"] * 6 + ["trunc", "zero", "missing", "failed", "nows"])
+    ws = {k: {"status": "read", "rows": v} for k, v in NORMAL.items()}
+    if ws_mode in ("trunc", "zero", "missing", "failed"):
+        sl = rnd.choice(["floors", "icu", "cardio", "neuro"])
+        ws[sl] = {"trunc": {"status": "read", "rows": int(NORMAL[sl] * 0.3)}, "zero": {"status": "read", "rows": 0},
+                  "missing": {"status": "missing"}, "failed": {"status": "failed", "rows": NORMAL[sl]}}[ws_mode]
+    as_mode = rnd.choice(["ok"] * 6 + ["trunc", "empty", "missing", "stale"])
+    ro_mode = rnd.choice(["ok"] * 7 + ["none", "empty"])
+    pres = {pid: rnd.choice([None] * 6 + ["as", "roster", "handoff", "email", "svc"]) for pid in CANDS}
+    asl, roster, email, pts, wards = [AK], RO, "", [], fill(day)
+    yday = {"list_date": iso(day - 1), "patients": [AK]}
+    if as_mode == "trunc":
+        yday["patients"] = [AK] + [as_pt("Kilo %d" % i, "91000%d" % i, "71%d" % i, ["Vanco"], -2) for i in range(4)]
+    for pid, src in pres.items():
+        nm, mrn, room = CANDS[pid]
+        if src == "as":
+            asl.append(as_pt(nm, mrn, room, ["Cefe"], day - 3))
+        elif src == "roster":
+            roster += "%s %s CH\n" % (room, nm)
+        elif src == "handoff":
+            wards.append(ward(nm, room, "(%s) afebrile" % dm(day), doc="icu"))
+        elif src == "email":
+            email += "=== %sT07:00:00Z\n%s stable, plan per primary\n" % (iso(day), nm)
+        elif src == "svc":
+            pts.append({"pid": pid, "name": nm, "mrn": mrn, "updated_at": at(day - 1, 8)})
+    if as_mode == "empty":
+        asl = []
+    if as_mode == "stale":
+        yday = {"list_date": iso(day), "patients": [AK]}
+    for pid, src in list(pres.items()):   # a source not delivered shows nobody
+        if (src == "roster" and ro_mode != "ok") or (src == "as" and as_mode in ("empty", "missing")):
+            pres[pid] = None
+    kw = dict(roster={"ok": roster, "none": None, "empty": ""}[ro_mode], wards=wards, asl=asl, yday=yday,
+              today_svc=dict(svc(day - 1), patients=pts), email=email, ws=None if ws_mode == "nows" else ws,
+              as_missing=(as_mode == "missing"))
+    return kw, {"complete": ws_mode == "normal" and as_mode == "ok" and ro_mode == "ok", "pres": pres}
+
+
+for seed in (2, 4, 5, 6, 7, 11, 12):
+    rnd = random.Random(seed)
+    st = {"version": 2, "date": iso(-1), "next_pid": 40, "observations": [], "roster_last": None, "run_stats": {"ward_rows": 105},
+          "patients": dict(P0(), P0003=rec("Hotel Rest", "900003", "703"))}
+    if rnd.random() < 0.5:
+        st["absent_slots"] = {k: [v] for k, v in NORMAL.items()}
+    seen, alive, problems = {pid: 0 for pid in CANDS}, set(CANDS), []
+    for day in range(8):
+        kw, info = fz_gen(rnd, day)
+        tag = "fz%d_d%d" % (seed, day)
+        o = run_match(tag, st, day, **kw)
+        if rnd.random() < 0.35 and not same_result(o, rerun(tag, day)):
+            problems.append("day %d: a same-input re-run differs" % day)
+        if rnd.random() < 0.35:
+            kw2, info2 = fz_gen(rnd, day)
+            o2 = run_match(tag + "_new", tag, day, **kw2)
+            f2 = run_match(tag + "_fresh", st, day, **kw2)
+            if (o2["census"], o2["archived_today"], o2["q"], o2["state"].get("absent_runs")) != \
+                    (f2["census"], f2["archived_today"], f2["q"], f2["state"].get("absent_runs")):
+                problems.append("day %d: a re-run with other inputs differs from a fresh run: %s vs %s"
+                                % (day, o2["state"].get("absent_runs"), f2["state"].get("absent_runs")))
+            o, info, tag = o2, info2, tag + "_new"
+        for pid in sorted(alive):
+            gone = bool(dropped(o, pid))
+            if info["pres"][pid] is not None:
+                seen[pid] = 0
+                if gone:
+                    problems.append("day %d: %s dropped while present" % (day, pid))
+                continue
+            seen[pid] += 1 if info["complete"] else 0
+            if gone:
+                if not info["complete"] or seen[pid] < 2:
+                    problems.append("day %d: %s dropped after %d complete absent run(s), today complete=%s" % (day, pid, seen[pid], info["complete"]))
+                alive.discard(pid)
+            elif seen[pid] >= 4:
+                problems.append("day %d: %s still on after %d complete absent runs" % (day, pid, seen[pid]))
+        st = carry(tag, day)
+        if st.get("absent_runs") != o["state"].get("absent_runs") or st.get("absent_slots") != o["state"].get("absent_slots"):
+            problems.append("day %d: the state parts changed the absence keys" % day)
+    ok("fuzz_seed_%d" % seed, not problems, problems)
 
 # the differential filter takes the two state keys out (membership itself stays byte-identical)
 sys.path.insert(0, os.path.join(_REPO, "tests"))

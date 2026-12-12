@@ -217,15 +217,19 @@ list `patients[]` entry read this run, a fresh row of any handoff doc, an update
 in a row is dropped on the second: archived `absent 2 runs`, `removed: <name> (<pid>): absent 2 runs ... (since
 <dd/mm>)` in `out/flags.txt` (copied to `out/fixed.txt` like every `removed:` line) and one run item
 `[note] Dropped from the ID list (settled): <room> <name> (MRN <mrn>): absent 2 runs from every patient source
-since <dd/mm>`. A run counts only when its sources look complete: today's AS list (not missing, at least 0.6
-of the last list's patients), a roster, and every handoff doc the patient needs (the four adult docs; the
-Pediatrics Handoff too for a paediatric patient) read with at least 0.6 of the median of its rows on the last
-3 counted runs (with no history, the adult docs' total against the last run's `run_stats.ward_rows`). A short,
-empty or missing source pauses the count (`absence count paused: ...` flag and `[note]`); presence in any
-source resets it. With no doc history yet (seeding) the first absent run records the rows and the patient at
-0, so the drop comes on the third run. State: `absent_runs` {pid: [n, last counted day, first absent day]} and
-`absent_slots` {slot: rows on the last 3 runs, `_on`, `_was`, `_adult`: the day and the history before it, so a
-same-day re-run counts nothing twice}. An app-removed patient is off the census and never counted; a patient
+since <dd/mm>`. A run counts only when its sources look complete: today's AS list (not missing, dated after
+the last list, at least 0.6 of its patients), a roster, and every handoff doc the patient needs (the four adult
+docs; the Pediatrics Handoff too for a paediatric patient) read (a failed read counts as missing) with at least
+0.6 of its baseline, the largest row count of its last 5 good reads (with no history, the adult docs' total
+against the last run's `run_stats.ward_rows`); a short read never enters the history, so a doc that stays short
+keeps pausing. A short, empty, stale or missing source pauses the count (`absence count paused: ...` flag and
+`[note]`, while someone is being counted); presence in any source resets it. With no doc history yet (seeding)
+the first absent run records the patient at 0, so the drop comes on the third run. An app plan note saying
+discharged for a patient dropped on the same run asks nothing (the settled drop wins). State: `absent_runs`
+{pid: [n, last counted day, first absent day]} and `absent_slots` {slot: rows of the last 5 good reads, kept
+whoever is absent; `_on`: the day; `_was`: the count, the doc history, the last run's rows and the last AS list as
+they stood before the day's first run}. A same-day re-run, with the same or other inputs, recomputes from `_was`,
+so it gives what a first run on its inputs would. An app-removed patient is off the census and never counted; a patient
 dropped for absence asks no re-add question and re-enters by the rules above (roster, AS standing therapy new
 since, a fresh Cs ID / UC ID row dated after, an update email naming them for ID).
 
