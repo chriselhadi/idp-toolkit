@@ -22,6 +22,7 @@ BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the cul
 BEFORE_SEGMENTS = "09042c5"                                     # before segments with a frequency (stage 2, Chris 10.12.2026): main after PRs 54, 55, 59, 60
 BEFORE_YEAR_BOUNDARY = "ee97b5b"                                # before the year boundary fix for course segments (08.12.2026)
 BEFORE_SHORT_COURSES = "ba50e4b"                                # before antimicrobials under 24 hours (Chris 10.12.2026)
+BEFORE_TOOLKIT_FIXES_1212 = "f4c684e"                           # before the toolkit fixes of 12.12.2026 (ages, names, room '?', recover, sendcheck)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 

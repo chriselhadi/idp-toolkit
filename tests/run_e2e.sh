@@ -386,6 +386,9 @@ python3 "$T/tests/test_short_courses.py" "$I" "$W/short_courses" "$W/stages/stag
 # ---------------- App removals stick (10.12.2026): every service list file, exact matching, one question per run ----------------
 python3 "$T/tests/test_app_removals.py" "$I" "$W/app_removals" || fail app_removals "tests/test_app_removals.py failed"
 
+# ---------------- Toolkit fixes (12.12.2026): handoff ages, AS age unit, first-name variants, room '?', recover, sendcheck ----------------
+python3 "$T/tests/test_fixes_1212.py" "$I" "$W/fixes_1212" "$W/stages/stage" || fail fixes_1212 "tests/test_fixes_1212.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 

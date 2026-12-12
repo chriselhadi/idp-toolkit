@@ -3,7 +3,8 @@
 Usage: python3 id_list.py <roster lines file> [--state <state.json> --date <YYYY-MM-DD>] [--email <email.txt>]
        > out/id_list_email.txt
 Order: 2nd floor, SCT, NICU, PICU, 3rd floor, 4th floor, (5th, 6th floor), 7th floor, ICU B, ICU D,
-CCU/CSU, then ER and unknown rooms. Rooms sorted within a group; lines kept verbatim, except (4c):
+CCU/CSU, then ER and unknown rooms. Rooms sorted within a group; lines kept verbatim, except a room '?' written UNKNOWN
+(12.12.2026) and (4c):
 with --state and --date a "(new)" mark is dropped (and the *room* stars with it) when the record was
 first seen before --date, unless the --email text marks that name (new) today."""
 import sys, re, json, os
@@ -35,6 +36,9 @@ def opt(name):
 if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help") or not os.path.exists(sys.argv[1]):
     print(__doc__); sys.exit(2)
 lines = [l.rstrip("\n") for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
+# 12.12.2026: a patient whose room is not known ('?') is written UNKNOWN ('*UNKNOWN Name (new) (UC)* ?'), the one form the
+# ID list line check (checks_R idlist) and the WhatsApp Handout (wa_handout.py) read; it goes under 'Room unknown:'
+lines = [re.sub(r"^(\s*\*?)\?+(?=\*?\s)", r"\1UNKNOWN", l) for l in lines]
 st, day, em = opt("--state"), opt("--date"), opt("--email")
 if st and day and os.path.exists(st):
     from common import name_sim

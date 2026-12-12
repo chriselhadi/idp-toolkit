@@ -1413,8 +1413,27 @@ def find_field(o, name):
     return None
 
 
+def transport_norm(line):
+    """One line with the changes the Gmail readback makes in transport undone (12.12.2026), on both sides alike: the
+    apostrophe entities &#39; and &#x27; read as ', and a no-break space (U+00A0 or &nbsp;) as a space. Nothing else."""
+    return re.sub(r"&#(?:39|[xX]27);", "'", line).replace("&nbsp;", " ").replace(" ", " ")
+
+
+def collapsed_match(got, want):
+    """True when `got` is `want` with some of its interior runs of spaces collapsed to one space, as the readback does:
+    the indentation (leading spaces) and every other character are the same, and a run is never longer in `got`."""
+    lead = len(want) - len(want.lstrip(" "))
+    if got[:lead] != want[:lead]:
+        return False
+    parts = re.split(r"( {2,})", want[lead:])
+    rx = "".join(("(?: |%s)" % p) if i % 2 else re.escape(p) for i, p in enumerate(parts))
+    return re.fullmatch(rx, got[lead:]) is not None
+
+
 def compare_sent(got, want):
-    """EXACT (byte-exact) / EQ_mod_trailing_ws (line endings and trailing blanks only) / DIFF (first differing line)."""
+    """EXACT (byte-exact) / EQ_mod_trailing_ws (line endings and trailing blanks only) / EQ_mod_transport (12.12.2026:
+    also the readback's transport changes, transport_norm and collapsed_match, on every line) / DIFF (first differing
+    line)."""
     if got.encode("utf-8") == want.encode("utf-8"):
         return "EXACT", ""
     g = [l.rstrip() for l in got.replace("\r\n", "\n").split("\n")]
@@ -1425,6 +1444,9 @@ def compare_sent(got, want):
         w.pop()
     if g == w:
         return "EQ_mod_trailing_ws", ""
+    gt, wt = [transport_norm(l) for l in g], [transport_norm(l) for l in w]
+    if len(gt) == len(wt) and all(x == y or collapsed_match(x, y) for x, y in zip(gt, wt)):
+        return "EQ_mod_transport", ""
     for i in range(max(len(g), len(w))):
         x, y = (g[i] if i < len(g) else "<end>"), (w[i] if i < len(w) else "<end>")
         if x != y:

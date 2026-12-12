@@ -5,18 +5,29 @@ Usage:
   recover.py --needle <substring> <out>          last tool result containing <substring>, written verbatim
   recover.py --gmail-raw <message_id> <out.json> the get_message RAW result for that id (JSON with 'raw')
   recover.py --spill <path> <out>                copy a spilled tool-result file (no-op convenience)
+  recover.py --list                              every transcript it reads (top-level and subagent), oldest first,
+                                                 with its number of tool results; never their content
+  --root <projects dir> (any mode, repeatable; or IDP_TRANSCRIPT_ROOT, ':'-separated) reads only that projects tree
+  instead of ~/.claude/projects, /root/.claude/projects and /home/*/.claude/projects.
+Transcripts (12.12.2026): the session's own (projects/*/*.jsonl) and its subagents' (projects/*/*/subagents/*.jsonl),
+read the same way; the newest result wins.
 Exit 1 with a message when nothing matches.
 """
 import sys, os, glob, json, re
 
+DEFAULT_ROOTS = ("~/.claude/projects", "/root/.claude/projects", "/home/*/.claude/projects")
+ROOTS = []   # set by --root / IDP_TRANSCRIPT_ROOT; empty: DEFAULT_ROOTS
+
 
 def transcript_paths():
-    pats = [os.path.expanduser("~/.claude/projects/*/*.jsonl"), "/root/.claude/projects/*/*.jsonl",
-            "/home/*/.claude/projects/*/*.jsonl"]
+    """Every transcript under the projects roots: top-level (<root>/*/*.jsonl) and subagent
+    (<root>/*/*/subagents/*.jsonl), oldest first by modification time."""
+    roots = ROOTS or [r for r in os.environ.get("IDP_TRANSCRIPT_ROOT", "").split(os.pathsep) if r] or list(DEFAULT_ROOTS)
     out = []
-    for p in pats:
-        out += glob.glob(p)
-    return sorted(set(out), key=os.path.getmtime)
+    for r in roots:
+        r = os.path.expanduser(r)
+        out += glob.glob(os.path.join(r, "*", "*.jsonl")) + glob.glob(os.path.join(r, "*", "*", "subagents", "*.jsonl"))
+    return sorted(set(out), key=lambda p: (os.path.getmtime(p), p))
 
 
 def iter_results(path):
@@ -72,6 +83,18 @@ def find(needle):
 
 
 def main(argv):
+    argv = list(argv)
+    while "--root" in argv:
+        i = argv.index("--root")
+        if i + 1 >= len(argv):
+            print(__doc__); return 2
+        ROOTS.append(argv[i + 1]); del argv[i:i + 2]
+    if argv[:1] == ["--list"]:
+        paths = transcript_paths()
+        for p in paths:
+            kind = "subagent" if os.path.basename(os.path.dirname(p)) == "subagents" else "top"
+            print("%s\t%d tool result(s)\t%s" % (kind, sum(1 for _ in iter_results(p)), p))
+        print("recover: %d transcript(s)" % len(paths)); return 0
     if len(argv) < 3:
         print(__doc__); return 2
     mode, key, out = argv[0], argv[1], argv[2]

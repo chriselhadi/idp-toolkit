@@ -128,6 +128,8 @@ def feed_age(c, ams_age):
     wins over the AMS workbook block; with no AS age, the block's age as given."""
     if str(c.get("age_source") or "").startswith("AS list") and c.get("age") not in (None, ""):
         return str(c["age"])
+    if re.fullmatch(r"\d{1,3}(?:d|w|mo)", str(c.get("as_age") or "")):   # 12.12.2026: an AS age under a year, with its unit
+        return c["as_age"]
     return ams_age
 
 

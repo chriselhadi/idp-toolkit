@@ -637,6 +637,23 @@ LEG = lambda: dict(RM2(), P0004=dict(RM2()["P0004"], asked_email=iso(-3), asked_
 l1 = run_match("f_legacy_same", LEG(), 1, email="=== %sT07:00:00Z\nMike Member readmitted\n" % iso(0))
 l2 = run_match("f_legacy_new", LEG(), 1, email="=== %sT07:00:00Z\nMike Member back in the ER\n" % iso(1))
 ok("f_legacy_memo_no_reask", not l1["q"] and [q["evidence"] for q in l2["q"]] == ["email"], (l1["q"], l2["q"]))
+# 12.12.2026 (PR 60 review): the first line memo after a memo from before the per-line keys marks every line of today's
+# evidence dated on or before the old evidence date as asked, so a line asked under the old format is never asked again
+LEG2 = "=== %sT07:00:00Z\nMike Member readmitted\n=== %sT07:00:00Z\nMike Member back in the ER\n" % (iso(0), iso(1))
+lg1 = run_match("f_legacy_upgrade_1", LEG(), 1, email=LEG2)
+lg2 = run_match("f_legacy_upgrade_2", "f_legacy_upgrade_1", 2, email=LEG2)
+ok("f_legacy_upgrade_old_line_never_reasked", [q["evidence"] for q in lg1["q"]] == ["email"] and "back in the ER" in lg1["q"][0]["detail"]
+   and "readmitted" not in lg1["q"][0]["detail"] and not lg2["q"]
+   and match.line_hash("Mike Member readmitted") in lg1["state"]["patients"]["P0004"].get("asked_email_seen", {}),
+   (lg1["q"], lg2["q"], lg1["state"]["patients"]["P0004"].get("asked_email_seen")))
+# 12.12.2026 (PR 60 review): a line is masked before it is cut at EMAIL_LINE_MAX, so a dose the cut falls into leaves nothing
+CUTD = dz("Zerbaxa %d q%dh", 1250, 12)
+head = "Mike Member readmitted, "
+# the cut falls inside the dose: the line's first EMAIL_LINE_MAX characters end with the number and 'q1'
+cut_line = head + "w" * (match.EMAIL_LINE_MAX - len(dz("%d q%d", 1250, 1)) - len(" Zerbaxa ") - len(head)) + " " + CUTD + " given\n"
+cd = run_match("f_cut_after_mask", RM2(), 0, email=cut_line)
+ok("f_cut_after_mask_no_dose_fragment", len(cd["q"]) == 1 and "[cut]" in cd["q"][0]["detail"] and dz("%d", 1250) not in cd["q"][0]["detail"]
+   and dz("%d", 125) not in cd["q"][0]["detail"], cd["q"][0]["detail"][-80:] if cd["q"] else cd["q"])
 
 # notes keyed by every identifier: two undated MRN-only entries are two notes; a new one the next day is shown; every new
 # note is shown (no cap)
