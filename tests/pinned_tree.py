@@ -15,6 +15,7 @@ BEFORE_FELLOW = "b549088"                                        # before PR 45 
 BEFORE_RECIPIENT_CONFIG = "14eb08f"                              # before PR 48 (recipient from configuration)
 BEFORE_RECIPIENT_HEADERS = "0d2a4a7ff01f2e9c1f7b9b420eed723b3f7ae1b6"   # before PR 49 (strict recipient headers)
 BEFORE_SENDCHECK_RECIPIENT = "8d53b121e0b2c05cd751f9268ffe4a1b19be95fc"  # before PR 50 (sendcheck recipient rule)
+BEFORE_WA_FORMAT = "4d6d546"                                   # before the WhatsApp Handout card format (Chris 08.12.2026): main after PRs 54 to 60
 BEFORE_PHONETIC = "ee97b5b"                                    # before phonetic name keys (Chris 08.12.2026)
 BEFORE_FREQUENCY = "ccad0f9"                                   # before the frequency module (stage 1, Chris 07.12.2026)
 BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the culture alerts change (Chris 07.12.2026)
@@ -74,6 +75,7 @@ def without_culture_alerts(outputs):
     change with it left out: cards_rendered.json (changes shape), cards_unmatched.txt (no longer written) and
     culture_alerts.txt (new)."""
     res = {}
+    outputs = without_wa_format(outputs)   # and the later WhatsApp Handout card format (08.12.2026)
     for k, v in outputs.items():
         if os.path.basename(k) in CULTURE_FILES:
             continue
@@ -82,6 +84,122 @@ def without_culture_alerts(outputs):
         res[k] = v
     return res
 
+
+# what the WhatsApp Handout card format (PR 53) adds, and nothing else: the rendered "On:" line (courses only, as
+# tools/wa_handout.py writes them: "On: none" or "Drug[ route] freq dates" joined by "; ", finished ones in tildes) at
+# its own place, the "Support:" label of a hand-written "On:" line made of support words alone, and the Micro: prefixes
+_COURSE = r"~?[A-Z][A-Za-z0-9/]*(?: [A-Za-z0-9?/]+){0,2}? (?:x1 )?(?:\d{1,2}/\d{1,2}|\?)[-0-9/, A-Za-z?]*?~?"
+_RENDERED_ON = re.compile(r"^On: (?:none|%s(?:; %s)*)$" % (_COURSE, _COURSE))
+_SUPPORT_TOK = re.compile(r"^(?:ne|levophed|norepinephrine|norepi|noradrenaline|noradr|vaso|vasopressin|epinephrine|epi|"
+                          r"adrenaline|dobutamine|dobut|dopamine|milrinone|pressors?|hfnc|nc|niv|bipap|cpap|vent|ventilator|"
+                          r"ventilated|intubated|o2|fio2|peep|nrb|ra)$", re.I)
+_SUPPORT_FILL = re.compile(r"^(?:\d+(?:[.,]\d+)?(?:/\d+)?|l|lpm|l/min|min|since|at|on|room|air|mask|face|venturi|"
+                           r"\d+(?:\.\d+)?l(?:/min)?|\d+%?)$", re.I)
+
+
+def _support_label(l):
+    m = re.match(r"^(\s*)(on)(\s*:)(.*)$", l, re.I)
+    if not m:
+        return l
+    words = re.findall(r"[A-Za-z0-9./]+", m.group(4))
+    if words and any(_SUPPORT_TOK.match(w) for w in words) and all(_SUPPORT_TOK.match(w) or _SUPPORT_FILL.match(w) for w in words):
+        return m.group(1) + "Support" + m.group(3) + m.group(4)
+    return l
+
+
+# the Micro: rule of tools/wa_handout.py (card_body), applied forward to both sides
+_CULT_WORDS = r"(?:cultures?|cx|bcx|ucx|spx|csf|pcr|mrsa(?:\s+(?:screen|nares))?|(?:rectal|nasal|nares|mdro)\s+(?:screen|swab)s?)"
+_CULT = re.compile(r"\b%s\b" % _CULT_WORDS, re.I)
+_CX_TEAM = re.compile(r"\bcx\s+team\b", re.I)
+_MICRO_NEXT = (r"(?:%s|swabs?|blood|urine|sputum|wound|stool|bal|tip|fluid|tissue|ett|tracheal|nasal|rectal|\d{1,2}/\d{1,2})"
+               % _CULT_WORDS)
+_MICRO = re.compile(r"^\s*micro(?:\s*:\s*|\s*-\s*(?=%s\b)|\s+(?=%s\b))(?=\S)" % (_MICRO_NEXT, _MICRO_NEXT), re.I)
+_MICRO_ANY = re.compile(r"\bmicro(?:biology)?\s*:", re.I)
+_ISSUE = re.compile(r"^\d+(?:\)|\.(?!\d)|-(?!\d))")
+_LABEL = re.compile(r"^\s*(?:on\s*abx\b\s*:?|on\s*:|abx\s*:|antibiotics\s*:|support\s*:)", re.I)
+
+
+def _card(body, rendered):
+    """One card's WA lines (header and "!!" lines left out) with the format taken out: the rendered On: line dropped
+    at the place the renderer puts it (after the last numbered issue; with none, after the second line or before a Plan:
+    line there) when it has the rendered form, on the rendered side (this tree), which is otherwise compared as it
+    stands; on the side before the format, an On: line of support words alone read as Support: and the Micro: rule
+    applied forward (what the renderer would do to it). So a label the branch loses is never put back."""
+    def where(lines):   # tools/wa_handout.py card_body: the place the rendered On: line is inserted into lines
+        n = [j for j, x in enumerate(lines) if _ISSUE.match(x)]
+        if n:
+            return n[-1] + 1
+        q = min(2, len(lines))
+        return q - 1 if q > 0 and lines[q - 1].lower().startswith("plan:") else q
+    if rendered:
+        for p in range(len(body)):
+            if _RENDERED_ON.match(body[p]) and where(body[:p] + body[p + 1:]) == p:
+                body = body[:p] + body[p + 1:]
+                break
+    nums = [j for j, b in enumerate(body) if _ISSUE.match(b)]
+    numbered = bool(nums)
+    out = []
+    if rendered:
+        return body                                       # this tree: compared as it stands
+    for i, b in enumerate(body):                          # the commit before the format: what the renderer would do
+        if _LABEL.match(b):
+            out.append(_support_label(b))
+            continue
+        issue = _ISSUE.match(b) or (not numbered and i == 1)
+        mm = _MICRO.match(b)
+        if _MICRO_ANY.search(b) and not (mm and "-" in mm.group(0)):
+            pass
+        elif mm:
+            b = "Micro: " + b[mm.end():]
+        elif i > 0 and not issue and not b.lower().startswith("plan:") and _CULT.search(_CX_TEAM.sub(" ", b)):
+            b = "Micro: " + b
+        out.append(b)
+    return out
+
+
+def wa_without_card_format(text, rendered=True):
+    """A WhatsApp Handout text with the card format of 08.12.2026 (PR 53) taken out, for a differential against a commit
+    before it, card by card (_card): rendered=True for the side with the format (this tree), False for the commit before
+    it; only the rendered On: line at its own place is dropped (rendered side, otherwise as it stands), and the Support:
+    relabel and the Micro: prefixes are applied forward to the side before the format only. Every other line, hand-written On:, Abx:,
+    Support: and Micro: lines and the issue numbering included, is compared as it stands, so a hand-written line
+    removed or changed is still caught."""
+    t = text.decode("utf-8") if isinstance(text, bytes) else text
+    blocks = []
+    for blk in t.split("\n\n"):
+        L = blk.split("\n")
+        i = 1 if L and L[0].endswith(":") and not L[0].startswith("*") and len(L) > 1 else 0   # a group header
+        if not L or L[0].startswith("ID Handout") or i >= len(L):
+            blocks.append(blk)
+            continue
+        rest = L[i + 1:]
+        k = len(rest)
+        while k > 0 and rest[k - 1].startswith("!!"):
+            k -= 1
+        blocks.append("\n".join(L[:i + 1] + _card(rest[:k], rendered) + rest[k:]))
+    out = "\n\n".join(blocks)
+    return out.encode("utf-8") if isinstance(text, bytes) else out
+
+
+def without_wa_format(outputs, rendered=True):
+    """{relpath: bytes} with wa_without_card_format applied to every wa_handout.txt (rendered: see there)."""
+    return {k: (wa_without_card_format(v, rendered) if os.path.basename(k) == "wa_handout.txt" else v) for k, v in outputs.items()}
+
+
+def without_wa_format_res(res):
+    """res {who: (rc, {relpath: bytes}, log)} of a main1 / main2 / branch differential with the card format taken out of
+    every wa_handout.txt that differs between the sides: the main sides as the commit before the format
+    (rendered=False), the branch as this tree. A wa_handout.txt the same on every side (one the stage already held) is
+    left as it is."""
+    keys = {k for _rc, o, _l in res.values() for k in o if os.path.basename(k) == "wa_handout.txt"}
+    out = {}
+    for who, (rc, o, log) in res.items():
+        o = dict(o)
+        for k in keys:
+            if len({r[1].get(k) for r in res.values()}) > 1 and k in o:
+                o[k] = wa_without_card_format(o[k], who == "branch")
+        out[who] = (rc, o, log)
+    return out
 
 def _drop_key(x, key):
     if isinstance(x, dict):

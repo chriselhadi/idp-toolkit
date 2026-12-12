@@ -456,6 +456,47 @@ bilateral effusions, new RLL/RML consolidation" not "pan CTA on 26/08 showed lar
 loculated right and large left pleural effusions with new right lower and middle lobe
 consolidation".
 
+## WhatsApp Handout card format (Chris 08.12.2026; labels On: and Support: Chris 10.12.2026)
+
+`tools/wa_handout.py` puts the synth's WA lines (spec 6.8) into this card shape; the Recap (which the AMS app reads) is
+unchanged. Zero loss (Chris): no synth line is ever dropped and a hand-written line passes through as written; an
+antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
+- the active issues are numbered, `1. ...`, `2. ...` (`1.x`, `1) x` and `1- x` count too; `2.5 L` and `2-3 d` do not),
+  as the synth writes them. With no numbered line the second WA line is taken as the infection line (no `Micro:` on
+  it, `On:` right after it, before a `Plan:` line) and one `WA WARN no numbered issue line on N card(s) (...)` names
+  every such card (never an error; build copies WA WARN lines into its run note);
+- `On: ` is the antibiotics line: every antimicrobial course of the synth (the issues' abx lines and abx_other), in
+  start order (the earliest segment start; an unknown start last), `<Drug>[ route unless IV] <freq> <date segments>`,
+  `; `-joined, no note, no dose, the same course twice shown once. A course is struck through with WhatsApp tildes,
+  `~Ceftriax OD 01/12-04/12~`, when every segment is closed (in any order) and the latest end is before today. Starts
+  are read with `segdates.seg_start`, ends with `segdates.seg_end`; a segment may carry a `[route ]freq ` change
+  prefix (PR 56, `Cipro IV q12h 01/12-04/12, PO BID 04/12-06/12`); a start or end that cannot be read or a course
+  outside the abx grammar (until PR 56, a change segment is one) gets a `WA WARN` and is never struck. `On: none` when
+  there is none. A course under 24 hours that PR 57 leaves out of a new patient's Recap is still listed on `On:`
+  (an open point for Chris). It goes right after the last numbered issue. `~` is only the strikethrough marker (a `~` in a WA line
+  the synth writes is a `WA ERROR`);
+- a hand-written line starting `On:`, `On abx` (with or without a colon), `Abx:`, `Antibiotics:` or `Support:` passes
+  through exactly as written, in place: no splitting, no stripping, no duplicate removal, no moving. The one change:
+  an `On:` line whose whole text is support words (NE, levophed, norepinephrine, vaso, vasopressin, epinephrine, HFNC,
+  NC, NIV, BiPAP, CPAP, vent, intubated, O2 ..., with numbers, litres, percent, `since` and dates; never a bare
+  `levo`) gets the label `Support:`, every other character the same. A `WA WARN` names the card when a hand-written
+  antibiotics line stands next to the rendered `On:` line, when a hand-written line mixes antibiotic and support words,
+  when two `Support:` lines result, and when an `On:` line is relabelled: the synthesis is fixed, never the card;
+- line count toward the 6 line limit: every synth line once, hand-written lines included as the lines they are; the
+  rendered `On:` line does not count, so a card shows at most 7 lines under its header;
+- a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA, MRSA screen, MRSA
+  nares, a rectal, nasal or MDRO screen or swab; not the bare words blood, urine or stool, and not "cx team") and is
+  not the first, an issue, On, Support or Plan line gets `Micro: ` in front; a line that already holds `Micro:`
+  or `Microbiology:` anywhere (any case) is left as is, and `Micro BCx ...`, `MICRO - BCx ...` or `Micro-BCx ...`
+  becomes `Micro: BCx ...`; without a colon only before a culture or specimen word or a date, so `micro-organism`,
+  `Micro- organism`, `Micro organism grew`, `Microbiology team to call back` and a bare `Micro` stay as written.
+Doses and dashes stay forbidden (spec 1.3); checks_R text accepts the tilde.
+Differentials against a commit before this format (`tests/pinned_tree.without_wa_format_res`, `wa_without_card_format`)
+take out only what it adds, card by card: on the branch side only the rendered `On:` line at the place the renderer puts
+it (every other branch line compared as it stands); on the side before the format the `Support:` relabel and `Micro:`
+prefixes the renderer would apply; so a hand-written line or label the branch loses is still a difference. A
+`wa_handout.txt` the same on both sides is left alone.
+
 ## Phonetic name matching (Chris 08.12.2026): candidates, flag only
 
 Chris: "Patient names are approximated phonetically, not by letters." `phonetic.py` writes a name as a rough phoneme

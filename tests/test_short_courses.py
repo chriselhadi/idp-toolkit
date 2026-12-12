@@ -353,6 +353,7 @@ if MAIN:
             shutil.copytree(STAGE, dd)
             rr = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", dd], capture_output=True, text=True)
             res[who] = (rr.returncode, pinned_tree.without_listed_since(outputs(dd)), rr.stdout + rr.stderr)
+        res = pinned_tree.without_wa_format_res(res)   # minus the WA card format (PR 53)
         m1, m2, b = res["main1"], res["main2"], res["branch"]
         noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
         diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))

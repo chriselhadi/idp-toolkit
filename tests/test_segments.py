@@ -340,6 +340,8 @@ if MAIN:
     for stage, args in (("prep", ["prep", "--date", "2026-09-07"]),
                         ("build", ["build", "--date", "2026-09-07", "--long-date", "07 September 2026"])):
         m1, m2, b = (stage_run(MAIN, args, stage + "_main1"), stage_run(MAIN, args, stage + "_main2"), stage_run(I, args, stage + "_branch"))
+        _r = pinned_tree.without_wa_format_res({"main1": m1, "main2": m2, "branch": b})   # minus the WA card format (PR 53)
+        m1, m2, b = _r["main1"], _r["main2"], _r["branch"]
         noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
         diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))
         print("DIFF vs %s (%s): %d files compared, %d time-stamped files left out, %d differences"
