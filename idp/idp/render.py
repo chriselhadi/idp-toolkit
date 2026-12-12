@@ -9,6 +9,7 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm, ddmm, handout_vitals
 from segdates import seg_start, seg_end  # year boundary (08.12.2026)
 from validate_synth import load_synth, ABX_RE, PEND_RE
+from datamodel import parse_abx, has_change  # stage 2 (Chris 10.12.2026): segments with a regimen change
 import idp9  # OVERLAY_9
 from datamodel import hide_short_courses, as_list_date  # Chris 10.12.2026: antimicrobials under 24 hours (render_wa.py logs them)
 
@@ -32,13 +33,30 @@ def seg_days(segs, today):
     return total
 
 
+def changed_days(ab, today):
+    """(course D, ' (<freq> D<n>)' or '') for a line with a regimen change, from datamodel.parse_abx (stage 2, Chris
+    10.12.2026: the day count is the course D plus the regimen D when the frequency class changed, e.g. 'D67 (TID D22)').
+    parse_abx reads each start against today and each end against its own start (segdates, PR 55), so a course that
+    crossed New Year counts right (05/01: 01/10-15/11, 15/11- is D96). None for a line that does not read. A line with no regimen
+    change never comes here: it keeps seg_days, byte for byte."""
+    rec = parse_abx(ab, dt.date.fromisoformat(today))
+    if not rec["parse_ok"] or not rec["segments"]:
+        return None
+    # the regimen D only when it differs from the course D (an undocumented first start '?-' adds no day)
+    show = rec["n_phases"] > 1 and rec["phase_days"] != rec["days"]
+    return rec["days"], (" (%s D%d)" % (rec["phase_freq"], rec["phase_days"]) if show else "")
+
+
 def abx_line(ab, today):
     m = ABX_RE.match(ab)
     if not m:
         return ab
-    d = seg_days(m.group("segs"), today)
     core = ab if not m.group("note") else ab[:ab.rfind(" (")]
     note = " (%s)" % m.group("note") if m.group("note") else ""
+    if has_change(m.group("segs")):
+        cd = changed_days(ab, today)
+        return core + note if cd is None else "%s D%d%s%s" % (core, cd[0], cd[1], note)
+    d = seg_days(m.group("segs"), today)
     if d is None:
         return core + note
     return "%s D%d%s" % (core, d, note)

@@ -25,6 +25,8 @@ import sys, os, io, re, json, base64, datetime, colorsys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import current_doa, before_doa  # noqa: E402
 from match import one_liner_age  # noqa: E402
+import datamodel as _dm  # noqa: E402  stage 2 (10.12.2026): the current regimen of a line with a regimen change
+_dt = datetime
 
 COLS = 34  # A..AH
 C_PLAN, C_PDATE, C_FELLOW, C_NAME, C_MRN, C_AGE, C_ROOM = 3, 4, 2, 5, 6, 7, 8
@@ -264,7 +266,9 @@ def parse_abx(line):
     toks = head.split()
     if not toks:
         return None
-    route = next((t for t in toks[1:4] if t.upper() in ("IV", "PO", "IM", "SC", "INH") or t.lower() == "topical"), "")
+    # review round 4 (10.12.2026): the one route set (datamodel), so a changed and an unchanged line read the same routes
+    route = next((t for t in toks[1:4] if _dm.route_code(t)), "")
+    route = "topical" if _dm.route_code(route) == "TOP" else route
     freq = next((t for t in toks[1:5] if re.fullmatch(r"(q\d+h|OD|BID|TID|QID|x\d|once|weekly)", t, re.I)), "")
     ranges = re.findall(r"~?(\d{1,2}/\d{1,2})(?:\s*-\s*(\d{1,2}/\d{1,2})?|\b)", head)
     if not ranges:
@@ -272,6 +276,14 @@ def parse_abx(line):
     start = ranges[0][0]
     dash_open = bool(re.search(r"\d{1,2}/\d{1,2}\s*-\s*$", head.strip())) or bool(re.search(r"\d/\d{1,2}-\s*(\(|$)", line))
     end = ranges[-1][1] or ("" if dash_open else (ranges[-1][0] if re.search(r"x1|once", head, re.I) else ""))
+    if _dm.dates_only_line(line) != line:
+        # stage 2 (10.12.2026): a line with a regimen change gives the current regimen's frequency (datamodel), not
+        # whichever token this regex meets first; the frequency does not depend on the dates, so any reference day does
+        rec = _dm.parse_abx(line, _dt.date.today())
+        freq = rec["freq"] or freq
+        cur = [sg for sg in rec["segments"] if not sg["single"]]
+        if cur and cur[-1]["route"]:       # review round 3: the route of the current regimen too (TOP is written topical)
+            route = "topical" if cur[-1]["route"] == "TOP" else cur[-1]["route"]
     return dict(drug=toks[0], route=route.upper() if route.lower() != "topical" else "topical",
                 freq=freq, start=start, end=end, open=not end)
 

@@ -13,9 +13,20 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from segdates import seg_start, seg_end  # noqa: E402
-from freq import FREQ_RE  # noqa: E402  the reader token (07.12.2026): every old token plus TIW, MWF, BIW, qod ... (freq.py)
+from freq import FREQ_RE, freq_class  # noqa: E402  the reader token (07.12.2026): every old token plus TIW, MWF, BIW, qod ... (freq.py)
 
-ROUTES = {"IV", "PO", "IM", "SC", "INH", "NEB", "IT", "TOP"}
+# The one route set (stage 2 review, 10.12.2026), imported by validate_synth: WRITTEN_ROUTES are the forms the synthesis
+# writes and the validator accepts (in this order: the validator's pattern text); the reader (ROUTES, case-insensitive)
+# accepts them plus the aliases NEB, INH and TOP, and route_code() gives the stored form (upper case, topical -> TOP).
+WRITTEN_ROUTES = ("IV", "PO", "IM", "inh", "IT", "SC", "PR", "topical")
+_ROUTE_ALIAS = {"TOPICAL": "TOP"}
+ROUTES = {r.upper() for r in WRITTEN_ROUTES} | {"NEB", "TOP"}
+
+
+def route_code(t):
+    """The stored form of a route token (upper case, topical -> TOP), or '' when t is not a route."""
+    u = (t or "").upper()
+    return _ROUTE_ALIAS.get(u, u) if u in ROUTES else ""
 DM_RE = re.compile(r"(~?)(\d{1,2})/(\d{1,2})")
 SEG_RE = re.compile(r"^(x1\s+)?(~?\d{1,2}/\d{1,2}|\?)(-)?(~?\d{1,2}/\d{1,2})?$")
 DOSE_RE = re.compile(r"\b\d+(\.\d+)?\s?(mg|g|mcg|µg|units?|IU|mL/h|mg/kg)\b", re.I)
@@ -41,8 +52,93 @@ def parse_day(token, ref):
     return None, approx
 
 
+def split_segment(seg):
+    """One segment of an abx line -> (route, freq, dates), or None when it is not one (stage 2 of the dose and frequency
+    design, Chris 10.12.2026). A segment is '[route ][freq ]<dates>': 'TID 15/11-', 'PO BID 04/12-', '04/12-', 'x1 03/12'.
+    route is upper-cased ('' when absent), freq is the reader token as written ('' when absent), dates is the date part
+    as SEG_RE reads it. The whole segment is tried as dates first, so 'x1 03/12' is a single dose, never freq x1 plus a
+    bare date. No dose slot: a dose token makes the segment unreadable (doses wait for stage 3)."""
+    toks = (seg or "").split()
+    route, freq = "", ""
+    i = 0
+    while i < len(toks):
+        rest = " ".join(toks[i:])
+        if SEG_RE.match(rest):
+            sm = SEG_RE.match(rest)
+            if freq and (sm.group(1) or (not sm.group(3) and not sm.group(4))):
+                return None                       # a single dose (x1 dd/mm) takes no frequency prefix: x1 is its frequency
+            return route, freq, rest
+        t = toks[i]
+        if not route and not freq and t.upper() in ROUTES:
+            route = route_code(t)
+        elif not freq and FREQ_RE.match(t):
+            freq = t
+        else:
+            return None
+        i += 1
+    return None
+
+
+def segment_prefixes(segs_text):
+    """[(route, freq, dates)] for a ', '-separated segment list, or None when any segment is unreadable."""
+    out = []
+    for seg in [s.strip() for s in (segs_text or "").split(",") if s.strip()]:
+        sp = split_segment(seg)
+        if sp is None:
+            return None
+        out.append(sp)
+    return out or None
+
+
+def dates_only(segs_text):
+    """The segment list with each segment's route and frequency prefix taken off ('TIW 01/10-15/11, TID 15/11-' ->
+    '01/10-15/11, 15/11-'), for the renderers' own day arithmetic. A list with no prefix, or one that does not read,
+    is returned unchanged (byte for byte), so a line without a regimen change renders exactly as before."""
+    sp = segment_prefixes(segs_text)
+    if not sp or not any(r or f for r, f, _ in sp):
+        return segs_text
+    return ", ".join(d for _, _, d in sp)
+
+
+def has_change(segs_text):
+    """True when a segment after the first carries a route or frequency prefix: the line records a regimen change."""
+    sp = segment_prefixes(segs_text)
+    return bool(sp) and any(r or f for r, f, _ in sp)
+
+
+def dates_only_line(line):
+    """A whole abx line with the change segments' prefixes taken off ('Bactrim PO TIW 01/10-15/11, TID 15/11- (n)' ->
+    'Bactrim PO TIW 01/10-15/11, 15/11- (n)'): the head (drug, route, first frequency) and the note kept. A line with no
+    regimen change, or one that does not read, is returned unchanged (byte for byte)."""
+    raw = (line or "").strip()
+    note = ""
+    m = re.search(r"\s*\([^()]*\)\s*$", raw)
+    if m:
+        note, raw = raw[m.start():], raw[:m.start()]
+    toks = raw.split()
+    i = 1
+    if i < len(toks) and toks[i].upper() in ROUTES:
+        i += 1
+    if i < len(toks) and FREQ_RE.match(toks[i]):
+        i += 1
+    segs = " ".join(toks[i:])
+    if not has_change(segs):
+        return line
+    return " ".join(toks[:i] + [dates_only(segs)]) + note
+
+
 def parse_abx(line, ref, issue=None):
-    """'Piptazo IV q6h 29/08-02/09, 04/09- (note)' -> course record with segments and the day count."""
+    """'Piptazo IV q6h 29/08-02/09, 04/09- (note)' -> course record with segments and the day count.
+
+    Stage 2 (Chris 10.12.2026): a segment after the first may carry its own route and frequency
+    ('Bactrim PO TIW 01/10-15/11, TID 15/11-'). Additive keys, the old keys unchanged for a line with no prefix:
+      per segment: route, freq (the regimen in force: prefix, else inherited), change (the segment carries a prefix),
+                   restart (no prefix, after a gap);
+      per course:  freq = the current regimen's frequency (the head token when nothing changed), phase_seg (1-based
+                   first segment of the current phase), phase_start (ISO), phase_days, phase_freq, n_phases.
+    A phase starts at the last segment whose frequency class (freq.freq_class: q12h = BID ...) differs from the one
+    before; a single dose (x1) and a segment with no class (?) never open or close a phase. Course days are unchanged
+    (sum of end minus start); phase days are the same sum over the current phase. No doses in stage 2."""
     raw = line.strip()
     note = ""
     m = re.search(r"\s*\(([^()]*)\)\s*$", raw)
@@ -54,12 +150,19 @@ def parse_abx(line, ref, issue=None):
            "start_approx": False, "parse_ok": True}
     i = 1
     if i < len(toks) and toks[i].upper() in ROUTES:
-        rec["route"] = toks[i].upper(); i += 1
+        rec["route"] = route_code(toks[i]); i += 1
     if i < len(toks) and FREQ_RE.match(toks[i]):
         rec["freq"] = toks[i]; i += 1
     rest = " ".join(toks[i:])
-    for seg in [s.strip() for s in rest.split(",") if s.strip()]:
+    base = (rec["route"], rec["freq"])            # the regimen a bare segment inherits (the last non-single segment's)
+    for k, seg in enumerate([s.strip() for s in rest.split(",") if s.strip()]):
         sm = SEG_RE.match(seg)
+        p_route, p_freq = "", ""
+        if not sm and k > 0:                        # stage 2: a later segment may carry '[route ][freq ]'
+            sp = split_segment(seg)
+            if sp:
+                p_route, p_freq, seg = sp
+                sm = SEG_RE.match(seg)
         if not sm:
             rec["parse_ok"] = False
             continue
@@ -83,9 +186,22 @@ def parse_abx(line, ref, issue=None):
         elif s_date:
             end = e_date or ref
             days = max(0, (end - s_date).days)  # end minus start: started today = 0, one dose = 0, a start ahead = 0
+        is_single = bool(single) or (not dash and not b)
+        change = bool(p_route or p_freq)
+        route = p_route or base[0]
+        freq = "x1" if is_single else (p_freq or base[1])      # a single dose is x1, whatever the line's regimen
+        prev = rec["segments"][-1] if rec["segments"] else None
+        restart = bool(prev and not change and not is_single and prev["end"] and s_date and s_date > dt.date.fromisoformat(prev["end"]))
         rec["segments"].append({"start": iso(s_date), "start_approx": s_approx, "end": iso(e_date),
-                                "end_approx": e_approx, "open": is_open, "single": bool(single) or (not dash and not b),
-                                "days": days})
+                                "end_approx": e_approx, "open": is_open, "single": is_single,
+                                "days": days, "route": route, "freq": freq, "change": change, "restart": restart})
+        if not is_single:                           # a one-off dose never changes the regimen a bare segment inherits
+            base = (route, freq)
+    # An undocumented start '?-' that a change segment follows ends on the change date (stage 2 review, 10.12.2026):
+    # 'Mero IV q8h ?-, q12h 03/12-' = q8h from an unknown day until 03/12, then q12h. It adds no day (start unknown).
+    for a, b in zip(rec["segments"], rec["segments"][1:]):
+        if a["open"] and a["start"] is None and b["change"] and b["start"]:
+            a["open"], a["end"] = False, b["start"]
     if rec["segments"]:
         rec["running"] = rec["segments"][-1]["open"]
         rec["days"] = sum(s["days"] for s in rec["segments"])
@@ -94,7 +210,26 @@ def parse_abx(line, ref, issue=None):
         rec["stop"] = None if rec["running"] else rec["segments"][-1]["end"]
     else:
         rec["parse_ok"] = False
+    phase_of(rec)
     return rec
+
+
+def phase_of(rec):
+    """Set the course's phase keys from its segments (see parse_abx)."""
+    segs = rec["segments"]
+    classed = [(i, freq_class(s["freq"])) for i, s in enumerate(segs) if not s["single"] and freq_class(s["freq"] or "")]
+    k, n = 0, (1 if segs else 0)
+    for (_, a), (j, b) in zip(classed, classed[1:]):
+        if a != b:
+            k, n = j, n + 1
+    cur = [s for s in segs if not s["single"]]
+    if cur and cur[-1]["freq"]:
+        rec["freq"] = cur[-1]["freq"]
+    rec["phase_seg"] = k + 1 if segs else 0
+    rec["phase_start"] = segs[k]["start"] if segs else None
+    rec["phase_days"] = sum(s["days"] for s in segs[k:])
+    rec["phase_freq"] = rec["freq"]
+    rec["n_phases"] = n
 
 
 def parse_issue(text, ref):

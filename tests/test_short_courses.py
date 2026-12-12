@@ -161,6 +161,9 @@ ok("r5_empty_as_list_hides_nothing", datamodel.as_list_date({"list_date": T, "as
    and datamodel.as_list_date({"list_date": T}) is None and datamodel.as_list_date({"list_date": T, "as_rows": 3}) == T
    and datamodel.hide_short_courses(EM, {"listed_since": T}, T, datamodel.as_list_date({"list_date": T, "as_rows": 0}))[1] == [])
 
+ok("m1_segment_frequencies_never_hidden", [l for l in ("Augmentin PO TID 01/09-04/09, BID 04/09- (ER)", "Mero IV x1 08/12, q8h 09/12- (ER)",
+    "Mero IV q8h x1 08/12 (ER)") if SC(l, T, [], T)] == [])
+
 # hide_short_courses on an entry: census record keys, not census "new"
 E = {"issues": [{"dx": "Cholangitis (08/12) | ERCP 09/12 | improving", "abx": ["Mero IV q12h x1 09/12, 10/12-"]},
                 {"dx": "Colitis (08/12) | - | resolved", "abx": ["Flagyl x1 x1 08/12 (ER)"]}],

@@ -39,6 +39,11 @@ Commands (every input that is a sheet read is the raw get_values JSON saved from
 tab (nowdir/evolution.json = the tab now) and creates "Gemini Review" with its header only when nowdir/review.json is
 absent or empty. Schema version 6.
 
+10.12.2026 (Chris, stage 2 of the dose and frequency design): Feed Antimicrobials gains "Segments", appended after
+Updated (A..H keep their place): every segment of the course as "dd/mm/yy | route | dose | frequency", joined by " ; ",
+the regimen in force from that start (a frequency or route change is its own entry). The dose field stays empty
+until stage 3. Updated need not be the last column: the writer stamps it by its header position. Schema version 7.
+
 29.10.2026 (Chris): every admission must have a register block from its first day on the service. The feed gives
 Gemini each pid on its first morning (Status Active); checkreg checks coverage (every Feed pid has exactly one Index
 Key) and writes "missing block" rows to Verification; Feed Patients carries "AMS block" (sheet!first row of a hand-made
@@ -50,6 +55,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("idp10", os.path.join(HERE, "idp10.py"))
 I = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(I)
 clean, ddmm, jload, sheet_safe = I.clean, I.ddmm, I.jload, I.sheet_safe
+_dm = I._dm   # datamodel (stage 2, 10.12.2026): the Segments column reads the line with parse_abx
 
 AMS33 = I.REG_HEADER[2:]
 TABS = {
@@ -57,7 +63,10 @@ TABS = {
                        "Date of Admission", "CrCl", "Weight", "One-liner", "ID issues", "ID plan", "Status line", "Imaging",
                        "Micro recap", "Pendings", "Conflicts", "AMS block", "IM", "Steroids", "Lines", "Not applied",
                        "Updates today", "Updated"], 1, "patients"),
-    "Feed Antimicrobials": (["pid", "Drug", "Line", "Issue", "Start", "End", "Running", "Updated"], 2, "antimicrobials"),
+    # schema 7 (stage 2 of the dose and frequency design, Chris 10.12.2026): "Segments" appended after Updated, so A..H
+    # keep their place. One entry per segment of the course, "dd/mm/yy | route | dose | frequency", joined by " ; "
+    # (feed_segments); the dose field is empty until stage 3 lifts the no-dose rule.
+    "Feed Antimicrobials": (["pid", "Drug", "Line", "Issue", "Start", "End", "Running", "Updated", "Segments"], 2, "antimicrobials"),
     "Feed Micro": (["pid", "Collected", "Specimen", "Result", "Status", "Late", "Updated"], 3, "micro"),
     # Chris 03.11.2026: every lab specimen of the stay straight from Daily Cultures, finalised AND latest-not-finalised,
     # never dropped; the Status label tells them apart ("Final dd/mm/yy" | "Not final, latest dd/mm/yy")
@@ -79,7 +88,7 @@ REVIEW = ["Date", "pid", "Patient", "Field", "View", "Statement", "Evidence", "C
 REVIEW_GEMINI = 7          # columns A..G are Gemini's; the run writes only H..K
 REVIEW_VIEWS = ("agree", "disagree", "missing", "suggestion")
 REVIEW_REPLIES = ("accepted", "rejected", "partly")
-SCHEMA_VERSION = "6"        # bump whenever any header of IDP Feed or of the register changes; never rename a header without it
+SCHEMA_VERSION = "7"        # bump whenever any header of IDP Feed or of the register changes; never rename a header without it
 META_NOTE = ("Open a register block for a pid on its FIRST morning in Feed Patients (Status Active), not at discharge. "
              "AMS block = sheet!first row of a hand-made block in the AMS workbook for the same admission: reconcile into "
              "that admission, never a second block. Age comes from the pharmacy AS list (by MRN; the AMS block's age only when the AS list has none); admission date, CrCl and weight come from the live AMS workbook block; read that block there for the "
@@ -90,6 +99,28 @@ META_NOTE = ("Open a register block for a pid on its FIRST morning in Feed Patie
 COLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 
+
+
+def feed_segments(line, today):
+    """The Segments cell of Feed Antimicrobials (schema 7, Chris 10.12.2026): one entry per segment of the course,
+    'dd/mm/yy | route | dose | frequency', joined by ' ; ', from datamodel.parse_abx. The date is the segment's start
+    ('~' kept for an AS-only date, '?' when not documented); the route and frequency are the regimen in force (a bare
+    segment inherits them, a single dose reads x1); the dose field is always empty in stage 2. '' when the line does not
+    read (the Line column holds it as written)."""
+    rec = _dm.parse_abx(line or "", dt.date.fromisoformat(today))
+    if not rec["parse_ok"]:
+        return ""
+    out = []
+    for sg in rec["segments"]:
+        d = sg["start"]
+        when = ("~" if sg["start_approx"] else "") + ("%s/%s/%s" % (d[8:10], d[5:7], d[2:4]) if d else "?")
+        out.append("%s | %s |  | %s" % (when, sg["route"], sg["freq"]))
+    return " ; ".join(out)
+
+
+def stamp_at(hdr):
+    """Index of the Updated column (the run's date stamp) in a Feed header."""
+    return hdr.index("Updated")
 
 
 def feed_age(c, ams_age):
@@ -521,7 +552,8 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10):
             if seen[name] > 1:
                 k = "%s #%d" % (name, seen[name])
             running = "Y" if end == "Ongoing at discharge" else "N"
-            rows["Feed Antimicrobials"].append([pid, k, line, ind, start, "" if running == "Y" else end, running])
+            rows["Feed Antimicrobials"].append([pid, k, line, ind, start, "" if running == "Y" else end, running,
+                                                feed_segments(line, today)])
         mseen = {}
         for line in sy.get("micro") or []:
             d, spec, res = I.micro_row(line)
@@ -613,7 +645,11 @@ def cmd_feed(a):
         now = raw_values(os.path.join(a.nowdir, fname + ".json"))
         body = now[1:]
         start = 2
-        migrating = bool(now) and [x.strip() for x in now[0]] != hdr[:len(now[0])]
+        have_hdr = [x.strip() for x in now[0]] if now else []
+        migrating = bool(now) and have_hdr != hdr         # schema 7: an appended column is a header change too
+        added = set(hdr) - set(have_hdr)                  # columns new to the tab: their first fill is not a change
+        ui = stamp_at(hdr)
+        hdr_w = hdr[:ui] + hdr[ui + 1:]                   # the data columns, as build() lays out a desired row
         if not now or migrating:
             ops.append({"range": "'%s'!A1:%s1" % (t, col(len(hdr))), "values": [hdr]})
         cur = {}
@@ -627,13 +663,14 @@ def cmd_feed(a):
         for k, r in want.items():
             if k in cur:
                 rown, old = cur[k]
-                if old[:len(hdr) - 1] != [bare(x) for x in r]:
-                    upd[rown] = r + [today]
-                    for h, o, n in zip(hdr, old, r):
-                        if o != bare(n) and not (migrating and h == "AMS block"):
+                old_w = old[:ui] + old[ui + 1:]
+                if old_w != [bare(x) for x in r]:
+                    upd[rown] = r[:ui] + [today] + r[ui:]
+                    for h, o, n in zip(hdr_w, old_w, r):
+                        if o != bare(n) and not (migrating and h == "AMS block") and h not in added:
                             changes.append([today, r[0], t, " | ".join(k), h, o[:300], bare(n)[:300]])
             else:
-                upd[nxt] = r + [today]; nxt += 1
+                upd[nxt] = r[:ui] + [today] + r[ui:]; nxt += 1
                 if r[0] in known_pids or t == "Feed Patients":
                     changes.append([today, r[0], t, " | ".join(k), "(new row)", "", ""])
         for k, (rown, old) in cur.items():
@@ -794,7 +831,8 @@ def cmd_feedcheck(a):
         for r in now[1:]:
             r = r + [""] * (len(hdr) - len(r))
             if any(r):
-                got[tuple(r[:nkey])] = r[:len(hdr) - 1]
+                ui = stamp_at(hdr)
+                got[tuple(r[:nkey])] = r[:ui] + r[ui + 1:len(hdr)]
         want = {key_of(r, nkey): r for r in desired[t]}
         for k, r in want.items():
             g = got.get(k)
@@ -1217,7 +1255,7 @@ def schema_rows(which):
                 ["Feed Patients", "Status = Off service dd/mm/yy", "", "Off the ID list but still seen on the AS list, a handoff or an update email; dd/mm/yy = last day on the service."],
                 ["Feed Patients", "Status = Discharged dd/mm/yy", "", "No source shows the patient any more (dd/mm/yy = last day seen), or a past admission fed back in by the backfill; Gemini finalises the block."],
                 ["Feed Patients", "Status = Watch dd/mm/yy", "", "Block FINAL in Index; late cultures of the stay still arriving (Feed Micro, Late = Y)."],
-                ["Feed Antimicrobials", "pid + Drug", j(TABS["Feed Antimicrobials"][0]), "One row per course; a second course of the same drug is 'Drug #2'. Start/End dd/mm, ~ approximate, ? not documented. Running Y/N."],
+                ["Feed Antimicrobials", "pid + Drug", j(TABS["Feed Antimicrobials"][0]), "One row per course; a second course of the same drug is 'Drug #2'. Start/End dd/mm, ~ approximate, ? not documented. Running Y/N. Segments (schema 7) = every segment of the course, 'dd/mm/yy | route | dose | frequency' joined by ' ; ', the regimen in force from that start (a frequency or route change is its own entry; frequency as written, e.g. TIW, TID, q8h, x1 for a single dose); the dose field is empty for now. Updated is not the last column of this tab."],
                 ["Feed Micro", "pid + Collected + Specimen", j(TABS["Feed Micro"][0]), "One row per specimen or pending item. Status: Final | Final dd/mm/yy | Preliminary | Pending. Late = Y: final after discharge."],
                 ["Feed Cultures", "pid + Collected + Specimen + SID", j(TABS["Feed Cultures"][0]), "Every lab specimen of the stay read from Daily Cultures, never dropped: Status 'Final dd/mm/yy' (finalised) or 'Not final, latest dd/mm/yy' (newest reading, still open). Not-final rows stay until their final arrives. Summary = one display line in the card style (organism with S and R, or the negative result); Organisms, S, R = the same parts split out; Pattern = the resistance pattern per organism, same order as Organisms, joined by '; ' (e.g. MRSA, MSSA, methicillin R, VRE, HLAR, ESBL or AmpC or NDM only when the lab wrote it, 3rd-gen ceph R, carbapenem R, DTR, FQ R, aminoglycoside R, T/S R, fluconazole R, echinocandin R, pan-S, no key resistance, AST pending, no AST, AST conflicting, check, AST not split by organism); show it as given, never infer; Notes = the raw bench text, never to be parsed."],
                 ["Feed Daily Report", "pid + Date + Bench no.", j(TABS["Feed Daily Report"][0]), "Bench Daily Report preliminary lines (e.g. 'Blood' / 'GNB') for patients on the ID list, shown only while no Feed Cultures row carries that bench number; the row is cleared once the culture is updated."],

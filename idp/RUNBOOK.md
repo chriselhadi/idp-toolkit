@@ -196,6 +196,20 @@ A removed patient re-enters when a source dated after the removal names them for
 new on the AS list, a handoff Cs ID / UC ID row dated after the removal, or an update email naming them
 (not a sign-off line): `re-entered: <pid> <source>`. All of these are in `out/flags.txt`.
 
+**App removals stick (Chris 10.12.2026, match.py).** Rule (1) reads `removed[]` of today's service list and
+of every other service list file since the last run (`in/service_lists/*.json`, saved by the gather step;
+`run.py prep` passes them as `--service-lists`), plus the app edits whose Plan starts "Final note on leaving
+the ID list" (`--edits in/edits.json`). A removal counts from the start of the last run's day (Beirut). An
+entry names one record: by pid, else MRN, else every name word in order; an entry that fits more than one
+record removes nobody (`[note]`). A patient removed in the app never re-enters by a handoff row, an AS
+order, an update email or the roster: each of these is evidence, and the record gets ONE
+`[membership] ... removed in the app <dd/mm>; <evidence>: kept off the list; re-add?` run item per run
+(the strongest evidence first: handoff row, AS order, update email, roster line), each kind once per
+removal (memos `asked_<kind>` / `asked_<kind>_on`, set at the end of the run from the questions sent). The
+way back is a re-add in the app: a service list `patients[]` entry updated after the removal
+(`re-entered: <pid> re-added in the app ...`). A same-day re-run from the run's own state restores the
+removal fields first (`run_prev`), so it repeats the run.
+
 **AS list deadline (rule C).** No AS list by 08:00 Beirut: `run.py prep --as-missing`. match.py takes
 rooms from `in/as_yday.json` (or the state's last list), changes no membership from it and computes no
 delta; build.py renders the one-line Delta Report `AS list dd.mm.yyyy not received by 08:00; delta follows
@@ -413,7 +427,8 @@ Content rules, set by Chris:
 
 - ID only. Diagnoses, findings, treatments, rationale, pendings. Nothing else.
 - **No dose, no frequency.** The renderer strips frequency from the abx grammar; keep
-  writing the grammar as it is, the WhatsApp render drops it. Route prints only when it
+  writing the grammar as it is, the WhatsApp render drops it (except a drug whose line records a regimen change,
+  stage 2: see "Segments with their own frequency"). Route prints only when it
   is not IV, so PO and IM stand out and IV is silent.
 - Start and stop dates always. Day count is kept: it is the one number a fellow needs.
 - Switches go in the `Why` line, in words. The renderer no longer infers them from
@@ -509,3 +524,33 @@ DAILY and ONCE WEEKLY read x1, TWICE DAILY and THREE TIMES DAILY read OD, TWICE 
 any pipeline path in stage 1. Known limits: not read: "8 hourly", "T.D.S.", "every 2 days", "3 days/week", "1x3" forms,
 a bare `q8`; false positives: "CBC stat", "once 2 negative cultures", "OD" as the left or right eye, "BD 10ml syringe";
 nocte and qhs are not frequencies (Chris has not decided Q5).
+
+## Segments with their own frequency (stage 2 of the dose and frequency design, Chris 10.12.2026)
+
+One line per drug per patient is the course (one bar). A segment after the first may record a regimen change: it
+carries its own frequency, and its route when the route changes: `[route ]<freq> <dates>`. A bare segment inherits
+the regimen and is a restart after a gap. Examples (synthetic): `Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP proph
+then tx)`; `Mero IV q8h 25/11-30/11, q12h 30/11-`; a route switch `Cipro IV q12h 01/12-04/12, PO BID 04/12-`; a loading
+dose `Mero IV x1 x1 03/12, q8h 03/12-`. A change restates the frequency (a route-only prefix is refused); the previous
+segment closes on the change date (the same date means contiguous). Still no dose anywhere: a dose in a segment fails
+the grammar and the dose gate (stage 3 lifts spec section 1.3 and the gates in one PR).
+
+validate_synth: a change segment that overlaps the one before, starts before it, follows a segment still running, or
+restates the same route and frequency the day the one before ends, is an ERROR; the same faults between bare segments
+are a WARN only (carried lines may hold them).
+
+Day counts: the course D is unchanged (sum of the segments, gaps left out). The regimen D counts the current phase,
+which starts at the last segment whose frequency class changed (freq.freq_class: q12h = BID, so IV q12h -> PO BID
+does not reset; a single x1 dose never opens or closes a phase). The handout prints `D67 (TID D22)` when the class
+changed, `D<n>` otherwise. The Recap prints a drug with a change segment with its frequencies, plus `D<course>
+(<freq> D<regimen>)` when the class changed; every other drug renders as before, byte for byte.
+
+IDP Feed schema 7: Feed Antimicrobials gains `Segments`, appended after Updated (A..H keep their place): every segment
+as `dd/mm/yy | route | dose | frequency`, joined by ` ; ` (the regimen in force from that start; the dose field is
+empty until stage 3). run.py reads `A1:I20000` of the tab. The Dashboard JSON (export.py, schema 1, additive) carries
+per segment `route freq change restart` and per course `phase_start phase_days phase_freq n_phases`; a course's `freq`
+is the current regimen's.
+
+Not in stage 2: doses; `abx_seg_add` (the delta key that appends a segment); one parser for `ams_rows.parse_abx`
+(it reads the first start and the last end of a changed line correctly, and the head frequency); the Register text
+in the AMS style (the drug text is the head: drug, route, first frequency); the AS order reader (unchanged).
