@@ -215,7 +215,7 @@ removal fields first (`run_prev`), so it repeats the run.
 A census patient on none of today's patient sources on 2 complete runs in a row is dropped on the second.
 Any mention is presence: a row in any handoff doc (dated or not, however old), a row of today's AS list (MRN
 or name), today's roster or a service list `patients[]` entry read this run, or an unquoted line of an update
-email of the last 4 days that is not a sign-off or discharge line. A patient the app still lists is present
+email of the last 4 days that is not a sign-off line. A patient the app still lists is present
 through the roster or the service list; stale handoff tags no longer keep anyone on, since app removals stick.
 The drop: archived `absent 2 runs`, `removed: <name> (<pid>): absent 2 runs ... (since <dd/mm>)` in
 `out/flags.txt` (copied to `out/fixed.txt` like every `removed:` line) and one run item `[note] Dropped from

@@ -956,7 +956,7 @@ def slot_of(doc):
 
 def email_names(emails, name, mrn, today):
     """An update email is evidence that a patient is followed: an unquoted line naming them, in an email of the last
-    EMAIL_DAYS days, that is not a sign-off or discharge line (those are settled by the removal rules)."""
+    EMAIL_DAYS days, that is not a sign-off line (a sign-off is settled by the removal rules)."""
     lo = (dt.date.fromisoformat(today) - dt.timedelta(days=EMAIL_DAYS)).isoformat()
     for e in emails:
         d = str(e.get("ts") or "")[:10]
@@ -964,7 +964,7 @@ def email_names(emails, name, mrn, today):
             continue
         for ln in str(e.get("text") or "").splitlines():
             t = ln.strip()
-            if not t or t.startswith((">", "&gt;")) or SIGNOFF.search(t) or PLAN_DEPARTURE.search(t):
+            if not t or t.startswith((">", "&gt;")) or SIGNOFF.search(t):
                 continue
             if names_line(t.lower(), name, mrn):
                 return True
@@ -1236,6 +1236,15 @@ def main():
     # the app final notes, from the start of the last run's day (Beirut); each entry names at most one record
     extra = resolve_removals(load_removals(a.service_lists, a.edits, state.get("date") if isinstance(state.get("date"), str) else "",
                                            today, svc), reg.p)
+    # dropped for absence on an earlier run and removed in the app since: an app removal like any other (it sticks)
+    for pid, rec in reg.p.items():
+        if not rec.get("active") and rec.get("archived_reason") == ABSENT_REASON and (rec.get("archived") or "") < today:
+            last = latest_removal(pid, extra)
+            if last and not any(_after(q.get("updated_at"), last[0]) for q in extra.get("listed_by", {}).get(pid, [])):
+                rec["archived"] = today; rec["removed_at"] = last[0]
+                rec["archived_reason"] = ("removed by a fellow in the service list (%s)" if last[1] == "svc" else
+                                          "removed by a fellow in the app (final note %s)") % _local_date(last[0])
+                flags.append("removed: %s (%s): %s (after the absence drop)" % (rec["name"], pid, rec["archived_reason"]))
     readded = {pid: e for pid, rec in reg.p.items() if app_removed(rec) for e in [app_readded(rec, pid, extra)] if e}
     for pid in readded:   # the way back: off the removal before the roster and yesterday's list are read
         reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""; reg.p[pid].pop("removed_at", None)
@@ -1649,7 +1658,7 @@ def main():
     # lasts ABSENT_K complete runs in a row (Chris 10.12.2026: "drop every patient dropped from the app. Otherwise, yes,
     # 2 runs"): then the patient is dropped on that run (archived ABSENT_REASON). Present = on today's AS list, on today's
     # roster or in a service list patients[] entry read this run, in a fresh row of any handoff doc, or on an unquoted
-    # line of an update email of the last EMAIL_DAYS days that is not a sign-off or discharge line. A run counts only
+    # line of an update email of the last EMAIL_DAYS days that is not a sign-off line. A run counts only
     # when its sources look complete (each at least SLOT_KEEP of its baseline): today's AS list (dated after the last
     # one), the roster and the service list patients[] (against their last good counts), and every handoff doc the
     # patient needs (the four adult docs, the docs of the patient's last rows, the Pediatrics Handoff for a paediatric
@@ -1760,6 +1769,8 @@ def main():
             how = "on today's roster" if "roster" in (census[pid].get("provenance") or []) else \
                 "in the service list" if pid in (extra.get("listed_by") or {}) else "on today's sources"
             flags.append("re-entered: %s %s (back after absence drop)" % (pid, how))
+    if dropped_today:   # one line per dropped patient: its 'kept:' line (rule B) goes, the 'removed:' line says it
+        flags[:] = [f for f in flags if not any(f.startswith("kept: %s (%s) " % (reg.p[p]["name"], p)) for p in dropped_today)]
     if dropped_today:   # the drop is settled: no question about the same patient's departure on the same run
         gone_q = [q for q in member_q if q.get("kind") == "plan_note" and q.get("pid") in dropped_today]
         member_q[:] = [q for q in member_q if q not in gone_q]

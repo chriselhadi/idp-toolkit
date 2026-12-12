@@ -378,7 +378,8 @@ ok("svc_back_counts", "P0002" not in v2["census"] and dropped(v2), v2["flags"])
 EMAILS = {"old_email": ("=== %sT07:00:00Z\nGolf Will stable\n" % iso(-5), False),
           "quoted_line": ("=== %sT07:00:00Z\nsee below\n> Golf Will stable\n" % iso(2), False),
           "quoted_html": ("=== %sT07:00:00Z\nsee below\n&gt; Golf Will stable\n" % iso(2), False),
-          "discharge_line": ("=== %sT07:00:00Z\nGolf Will discharged home\n" % iso(2), False),
+          "discharge_line": ("=== %sT07:00:00Z\nGolf Will discharged home\n" % iso(2), True),   # only a sign-off line settles
+          "wound_discharge": ("=== %sT07:00:00Z\nGolf Will 702: wound discharge less, continue the same plan\n" % iso(2), True),
 
           "recent_plain": ("=== %sT07:00:00Z\nGolf Will stable on day 5\n" % iso(-2), True),
           "undated_plain": ("Golf Will stable\n", True)}
@@ -534,6 +535,20 @@ for k, kw in (("roster", dict(roster=RO + "702 Golf Will CH\n")),
 o = run_match("return_rerun_check", "return_roster", 4, roster=RO + "702 Golf Will CH\n")
 ok("return_flag_once", not any(f.startswith("re-entered: P0002") for f in o["flags"]), o["flags"])
 
+# one line per dropped patient: no 'kept:' (rule B) line beside its 'removed:' line on the drop run
+ok("drop_run_one_line", not any(f.startswith("kept: Golf Will (P0002)") for f in c2["flags"]) and len(rm) == 1, c2["flags"])
+# removed in the app after an absence drop: an app removal like any other (it sticks; evidence is a question)
+o = run_match("app_after_drop", "c_day2", 3, today_svc=svc(2, removed=[{"pid": "P0002", "name": GW, "mrn": "900002", "removed_at": at(3, 7)}]))
+r2 = o["state"]["patients"]["P0002"]
+ok("app_removal_after_drop_recorded", "P0002" not in o["census"] and match.app_removed(r2) and r2.get("removed_at") == at(3, 7)
+   and any(f.startswith("removed: Golf Will (P0002): removed by a fellow in the service list") and f.endswith("(after the absence drop)")
+           for f in o["flags"]), (o["flags"], r2))
+for k, kw in (("roster", dict(roster=RO + "702 Golf Will CH\n")),
+              ("cs_id", dict(wards=fill(4) + [ward(GW, "702", "Cs ID (%s) febrile" % dm(4), consult=True)]))):
+    o = run_match("app_after_drop_" + k, "app_after_drop", 4, **kw)
+    ok("app_removal_after_drop_sticks_" + k, "P0002" not in o["census"] and not any(f.startswith("re-entered: P0002") for f in o["flags"])
+       and [q["kind"] for q in o["q"] if q.get("pid") == "P0002"] == ["readd"], (o["flags"], o["q"]))
+
 # ---------------------------------------------------------------- 4. interplay with app removals
 APPRM = svc(1, removed=[{"pid": "P0002", "name": GW, "mrn": "900002", "removed_at": at(1, 7)}])
 a1 = run_match("app_removed_today", "c_day1", 2, today_svc=APPRM)
@@ -685,7 +700,7 @@ def fz_gen(rnd, day, dead=None):
         roster = "701 Alpha Keeper CH\n"
     for pid, src in list(pres.items()):   # a source not delivered, or no evidence, shows nobody
         if (src in ("roster",) and ro_mode != "ok") or (src == "as" and as_mode in ("empty", "missing")) \
-                or src in ("email_quoted", "email_old", "email_dc") or (src == "svc" and sv_mode != "ok"):
+                or src in ("email_quoted", "email_old") or (src == "svc" and sv_mode != "ok"):
             pres[pid] = None
     if dead and ws_mode != "nows":   # a doc retired from the hospital's handoffs: missing every day
         ws[dead] = {"status": "missing"}
