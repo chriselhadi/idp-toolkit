@@ -330,6 +330,11 @@ d4 = run_match("days_4", "days_3", 4, roster=kw["roster"], asl=kw["asl"],
 ok("days_readded_in_the_app_back", "P0004" in d4["census"] and any(f.startswith("re-entered: P0004 re-added in the app (service list %s)" % iso(4)) for f in d4["flags"])
    and not qk(d4), (d4["census"], d4["flags"]))
 ok("days_rerun_readd_same", key(rerun("days_4", 4)) == key(d4), (key(d4), key(out("days_4_rerun"))))
+# antimicrobials under 24 hours (10.12.2026): a re-added record was inactive, so its listing starts the day it comes back
+c4 = {p["pid"]: p for p in J(os.path.join(W, "days_4", "o", "census.json"))["patients"]}
+ok("days_readded_listing_starts_today", c4["P0004"].get("listed_since") == iso(4) and d4["state"]["patients"]["P0004"].get("listed_since") == iso(4)
+   and d4["state"]["patients"]["P0004"]["first_seen"] == iso(-30) and all(c4[p].get("listed_since") == iso(-30) for p in c4 if p != "P0004"),
+   {p: c4[p].get("listed_since") for p in c4})
 
 # a new date asks again: the same tag every day is asked once; a readmission (the row's own DOA after the removal),
 # a later AS order start or a later email is a new question; the reconciliation key changes with the date

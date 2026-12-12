@@ -335,7 +335,7 @@ if MAIN:
         if edit:
             edit(d)
         r = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", d], capture_output=True, text=True)
-        return r.returncode, outputs(d), r.stdout + r.stderr
+        return r.returncode, pinned_tree.without_listed_since(outputs(d)), r.stdout + r.stderr   # listed_since (10.12.2026) out
 
     for stage, args in (("prep", ["prep", "--date", "2026-09-07"]),
                         ("build", ["build", "--date", "2026-09-07", "--long-date", "07 September 2026"])):

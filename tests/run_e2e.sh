@@ -379,6 +379,8 @@ python3 "$T/tests/test_freq.py" "$I" "$W/freq" "$W/stages/stage" || fail freq "t
 python3 "$T/tests/test_segments.py" "$I" "$W/segments" "$W/stages/stage" "$D2" || fail segments "tests/test_segments.py failed"
 python3 "$T/tests/test_phonetic.py" "$I" "$W/phonetic" "$W/stages/stage" || fail phonetic "tests/test_phonetic.py failed"
 python3 "$T/tests/test_year_boundary.py" "$I" "$W/year_boundary" "$W/stages/stage" || fail year_boundary "tests/test_year_boundary.py failed"
+# ---------------- Antimicrobials under 24 hours left out of a new patient's Recap (Chris 10.12.2026) ----------------
+python3 "$T/tests/test_short_courses.py" "$I" "$W/short_courses" "$W/stages/stage" "$D1" "$D2" || fail short_courses "tests/test_short_courses.py failed"
 
 # ---------------- App removals stick (10.12.2026): every service list file, exact matching, one question per run ----------------
 python3 "$T/tests/test_app_removals.py" "$I" "$W/app_removals" || fail app_removals "tests/test_app_removals.py failed"

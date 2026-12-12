@@ -270,8 +270,8 @@ if STAGE and os.path.isdir(STAGE):
         return res
 
     MAIN, ref = main_toolkit()
+    import pinned_tree   # noqa: E402  (main_toolkit put tests/ on sys.path)
     if MAIN:
-        import pinned_tree
         # the fellow change left match.py alone: compared between the pinned commits (later changes to match.py, such
         # as the phonetic keys of 08.12.2026, are tested by their own differentials)
         mm = subprocess.run(["git", "-C", _REPO, "diff", "--quiet", ref, pinned_tree.BEFORE_PHONETIC, "--", "idp/idp/match.py"]).returncode
@@ -287,7 +287,7 @@ if STAGE and os.path.isdir(STAGE):
                 shutil.copytree(STAGE, d)
                 setup(d)
                 r = subprocess.run([PY, os.path.join(tk, "run.py"), "prep", "--date", "2026-09-07", "--work", d], capture_output=True, text=True)
-                res[(v, who)] = (r.returncode, pinned_tree.without_app_removal_keys(outputs(d)))   # the new state fields left out
+                res[(v, who)] = (r.returncode, pinned_tree.without_app_removal_keys(pinned_tree.without_listed_since(outputs(d))))   # listed_since (10.12.2026) and the new state fields out
         bad = []
         for v in variants:
             m1, m2, b = res[(v, "main1")], res[(v, "main2")], res[(v, "branch")]
@@ -307,7 +307,7 @@ if STAGE and os.path.isdir(STAGE):
                                 "--work", d], capture_output=True, text=True)
             resb[who] = (r.returncode, outputs(d))
         import pinned_tree   # the later culture alerts change (07.12.2026) taken out of both sides
-        resb = {w: (rc_, pinned_tree.without_culture_alerts(o_)) for w, (rc_, o_) in resb.items()}
+        resb = {w: (rc_, pinned_tree.without_listed_since(pinned_tree.without_culture_alerts(o_))) for w, (rc_, o_) in resb.items()}
         m1, m2, b = resb["main1"], resb["main2"], resb["branch"]
         noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
         diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))

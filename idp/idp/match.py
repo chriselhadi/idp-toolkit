@@ -1315,6 +1315,7 @@ def main():
                 # 30.11.2026: matched by name, but the row carries another MRN: another patient's facts. Membership
                 # as before; no room, age, admission date, CrCl or orders from it (age_from_as takes them by MRN).
                 touch(pid, p["name"], p["mrn"], None, None, "as", "", ["paeds"] if "paeds" in p.get("flags", []) else [])
+                census[pid]["as_unread"] = True   # 10.12.2026: its standing orders unknown, so no line is hidden as under 24 h
                 flags.append("AS row matched %s by name carries another MRN: no room, age, admission date, CrCl or orders taken from it" % pid)
                 continue
             rec = touch(pid, p["name"], p["mrn"], p["room"], p["group"], "as", "", ["paeds"] if "paeds" in p.get("flags", []) else [])
@@ -1665,6 +1666,16 @@ def main():
             r["new"] = False
         elif (reg.p[r["pid"]].get("first_seen") or today) < today and "new" not in r["tags"]:
             r["new"] = False
+    # listed_since (Chris 10.12.2026): the first day of the current listing, never census "new" (the (new) header rule).
+    # A pid that was not on yesterday's list starts a listing today: a new pid (its first_seen) or a re-entry, whose
+    # date the registry keeps for the later days of the listing. render_wa / render hide the antimicrobials under
+    # 24 hours given on or before it (datamodel.short_course).
+    for r in ordered:
+        rs = reg.p[r["pid"]]
+        if r["pid"] not in prior_active and (rs.get("first_seen") or today) < today:
+            rs["listed_since"] = today
+        r["listed_since"] = rs.get("listed_since") or rs.get("first_seen")   # no first_seen: unset, nothing hidden
+    out_census["as_rows"] = sum(1 for r in ordered if r.get("as_orders"))   # listed_since: an empty AS list hides nothing
     out_census["patients"] = [{k: v for k, v in r.items() if k not in ("ward_rows", "ams_block")} for r in ordered]
     out_census["cs_id_offlist"] = [{k: v for k, v in o.items() if k != "row"} for o in cs_offlist]
     jdump(out_census, os.path.join(a.out, "census.json"))

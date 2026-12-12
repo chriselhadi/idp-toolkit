@@ -178,6 +178,45 @@ def one_liner_shape(ol, w, errors, warns):
         warns.append("%s: one_liner shape (advisory): %s: %s" % (w, "; ".join(pts), ol))
 
 
+ONE_SHOT_PLACE = re.compile(r"\bER\b|intra.?op|\bRRT\b", re.I)
+
+
+def short_course_warnings(mod, cens, today, list_date):
+    """Chris 10.12.2026 (spec 6.2): a new patient's antimicrobial under 24 hours (datamodel.short_course) is written as
+    its abx line and mentioned nowhere else. Advisory WARN lines only, never an error (free text matching is noisy:
+    'once' also reads 'vomiting once'). New = listed_since today (census, match.py). (1) a hidden line whose drug, or
+    its generic name, appears in the updates, the one_liner, id_plan or the WA lines; (2) a single 'x1' line from the ER, intra-op
+    or at the RRT whose drug has a standing AS order today: probably the first of the course, check the line."""
+    from datamodel import short_course, drug_canon, not_applied_drugs
+    from common import DRUG_SHORT
+    out, WA = [], getattr(mod, "WA", {}) or {}
+    if (list_date or "")[:10] != today:
+        return out   # no AS list of today: nothing is hidden, nothing to check
+    for pid, e in (getattr(mod, "SYNTH", {}) or {}).items():
+        c = cens.get(pid) or {}
+        if not isinstance(e, dict) or c.get("listed_since") != today or c.get("as_unread"):
+            continue
+        st, na = c.get("as_standing") or [], not_applied_drugs(e)
+        allas = list(st) + [o.get("drug") for o in c.get("as_orders") or [] if isinstance(o, dict)]
+        lines = [ab for iss in e.get("issues") or [] if isinstance(iss, dict) for ab in iss.get("abx") or []] + list(e.get("abx_other") or [])
+        text = " ".join(x for x in list(e.get("updates") or []) + [e.get("one_liner")] + list(e.get("id_plan") or [])
+                        + list(WA.get(pid) or []) if isinstance(x, str))
+        for ab in lines:
+            m = ABX_RE.match(ab) if isinstance(ab, str) else None
+            if not m:
+                continue
+            drug = m.group("drug")
+            if short_course(ab, today, allas, today) and drug_canon(drug) not in na:
+                names = [drug] + [k for k, v in DRUG_SHORT if v == drug]
+                if any(re.search(r"(?<![A-Za-z])" + re.escape(n), text, re.I) for n in names):
+                    out.append("[note] new patient mentions an antimicrobial under 24 hours: %s %s (\u00a76.2)" % (pid, drug))
+            elif re.fullmatch(r"x1 ~?\d{2}/\d{2}", m.group("segs")) and drug_canon(drug) in {drug_canon(x) for x in st} \
+                    and ONE_SHOT_PLACE.search(m.group("note") or ""):
+                out.append("[note] new patient: %s %s reads as a single x1 (%s) but the AS list has a standing order of it today: "
+                           "check the line (probably the first of the course)" % (pid, drug, m.group("note")))
+    return out
+
+
 def validate(mod, census, today):
     errors, warns = [], []
     S = getattr(mod, "SYNTH", None)
@@ -367,6 +406,7 @@ def validate(mod, census, today):
         if DASH in f: errors.append("FLAGS_EXTRA: em dash")
     for o in getattr(mod, "OBSERVATIONS", []):
         if not isinstance(o, dict) or set(o) < {"date", "text", "mine"}: errors.append("OBSERVATIONS entries need date, text, mine")
+    warns += short_course_warnings(mod, cens, today, __import__("datamodel").as_list_date(census))   # 10.12.2026: advisory, never an error
     return errors, warns
 
 

@@ -7,7 +7,7 @@ real domains is replaced, in memory, by the synthetic test address before a file
 disk. When the commit is not in the checkout (a shallow clone), `extract` returns None and the caller prints a SKIP
 note: never a failure.
 """
-import io, os, re, subprocess, tarfile
+import io, json, os, re, subprocess, tarfile
 
 # Pinned references: the main commit just before each change.
 BEFORE_PEDS = "73413b2"                                          # before PR 43 (Pediatrics Handoff)
@@ -20,6 +20,7 @@ BEFORE_FREQUENCY = "ccad0f9"                                   # before the freq
 BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the culture alerts change (Chris 07.12.2026)
 BEFORE_SEGMENTS = "09042c5"                                     # before segments with a frequency (stage 2, Chris 10.12.2026): main after PRs 54, 55, 59, 60
 BEFORE_YEAR_BOUNDARY = "ee97b5b"                                # before the year boundary fix for course segments (08.12.2026)
+BEFORE_SHORT_COURSES = "ba50e4b"                                # before antimicrobials under 24 hours (Chris 10.12.2026)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
@@ -78,6 +79,31 @@ def without_culture_alerts(outputs):
             continue
         if os.path.basename(k) in ("whatsapp.txt", "recap_email.txt", "wa_handout.txt", "recap_email.html"):
             v = b"\n".join(l for l in v.split(b"\n") if not CULTURE_CARD_LINE.match(l))
+        res[k] = v
+    return res
+
+
+def _drop_key(x, key):
+    if isinstance(x, dict):
+        return {k: _drop_key(v, key) for k, v in x.items() if k != key}
+    if isinstance(x, list):
+        return [_drop_key(v, key) for v in x]
+    return x
+
+
+def without_listed_since(outputs):
+    """{relpath: bytes} with the listed_since change (10.12.2026) taken out, for a differential against a commit before
+    it: match.py writes listed_since on every census patient (and on a re-entered registry record) and the census
+    as_rows count; a JSON file that carries either key is read, the keys dropped everywhere, and the file written back as common.jdump writes it (sorted
+    keys, compact separators, UTF-8). Files without the key are left as they are."""
+    res = {}
+    for k, v in outputs.items():
+        if k.endswith(".json") and (b'"listed_since"' in v or b'"as_rows"' in v):
+            try:
+                v = json.dumps(_drop_key(_drop_key(json.loads(v.decode("utf-8")), "listed_since"), "as_rows"), ensure_ascii=False,
+                               separators=(",", ":"), sort_keys=True).encode("utf-8")
+            except ValueError:
+                pass
         res[k] = v
     return res
 
