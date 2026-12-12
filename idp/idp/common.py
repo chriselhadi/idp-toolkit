@@ -21,8 +21,12 @@ DRUG_SHORT = [
 ]
 
 FREQ_MAP = [
+    # 10.12.2026: "ONCE DAILY" / "ONCE WEEKLY" are regimens, not one dose (read before \bONCE\b); "TWICE DAILY" and
+    # "THREE TIMES DAILY" are BID and TID (read before \bDAILY\b, which read them as OD)
+    (r"\bONCE\s+(?:DAILY|A\s+DAY)\b", "OD"), (r"\bONCE\s+(?:WEEKLY|A\s+WEEK)\b", "weekly"),
     (r"\bONCE\b", "x1"), (r"\bQ4H", "q4h"), (r"\bQ6H", "q6h"), (r"\bQ8H", "q8h"), (r"\bQ12H", "q12h"),
-    (r"\bQ24H", "OD"), (r"\bQ48H", "q48h"), (r"\bQ72H", "q72h"), (r"\bDAILY\b", "OD"), (r"\bOD\b", "OD"),
+    (r"\bQ24H", "OD"), (r"\bQ48H", "q48h"), (r"\bQ72H", "q72h"),
+    (r"\bTWICE\s+(?:DAILY|A\s+DAY)\b", "BID"), (r"\bTHREE\s+TIMES\s+(?:DAILY|A\s+DAY)\b", "TID"), (r"\bDAILY\b", "OD"), (r"\bOD\b", "OD"),
     (r"\bBID\b", "BID"), (r"\bTID\b", "TID"), (r"\bQID\b", "QID"), (r"\bWEEKLY\b", "weekly"),
     (r"\bQ1W\b", "weekly"), (r"\bQ7D\b", "weekly"), (r"\bQ(\d+)H", None),
 ]

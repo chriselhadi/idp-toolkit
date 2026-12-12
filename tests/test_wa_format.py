@@ -229,6 +229,8 @@ o, on, c = b2_card([], "08.12.2026", ["60M", "1. Fever", "Micro organism grew on
 ok("r2_bare_micro_only_before_a_culture_word", c[1:] == ["60M", "1. Fever", "On: none", "Micro organism grew on plate",
                                                          "Microbiology team to call back", "Micro: 06/12 BCx neg", "Plan: watch"], c)
 ok("r2_start_eleven_months_ago_struck", b2_card(["Mero IV q8h 01/02-10/02"], "05.01.2027")[1] == "On: ~Mero q8h 01/02-10/02~")
+ok("r2_under_24h_course_still_on_the_on_line",   # PR 57 hides it from a new patient's Recap; WA On: lists it (open point for Chris)
+   b2_card(["Mero IV x1 x1 05/12", "Vanco IV q12h 06/12-"], "08.12.2026")[1] == "On: ~Mero x1 05/12~; Vanco q12h 06/12-")
 ok("r2_duplicate_course_shown_once", b2_card(["Mero IV q8h 01/12-", "Mero IV q8h 01/12-"], "08.12.2026")[1] == "On: Mero q8h 01/12-")
 
 # segments in any order; an end that cannot be read is never struck and never silent

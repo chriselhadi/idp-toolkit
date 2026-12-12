@@ -232,7 +232,7 @@ if MAIN:
         open(os.path.join(d, "out", "missing_cultures.txt"), "w", encoding="utf-8").write(MISSING)
         r = subprocess.run([PY, os.path.join(tk, "run.py"), "build", "--date", "2026-09-07", "--long-date", "07 September 2026",
                             "--work", d], capture_output=True, text=True)
-        resb[who] = (r.returncode, pinned_tree.without_culture_alerts(outputs(d)), r.stdout + r.stderr)
+        resb[who] = (r.returncode, pinned_tree.without_listed_since(pinned_tree.without_culture_alerts(outputs(d))), r.stdout + r.stderr)
     m1, m2, b = resb["main1"], resb["main2"], resb["branch"]
     noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
     diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))

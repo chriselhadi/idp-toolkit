@@ -620,6 +620,7 @@ def main_toolkit():
 
 
 def outputs(d):
+    import pinned_tree   # on sys.path once main_toolkit ran
     res = {}
     for root, _, files in os.walk(d):
         for f in files:
@@ -656,7 +657,7 @@ if MAIN:
             r = subprocess.run([PY, os.path.join(tk, "match.py"), "state.json", "in/as_today.json", "in/wards.json", "in/ams.json", "out",
                                 "--date", "07.09.2026", "--roster", "in/roster.txt", "--update-text", "in/id_email.txt"],
                                cwd=d, capture_output=True, text=True)
-            res.append((r.returncode, r.stdout, outputs(os.path.join(d, "out"))))
+            res.append((r.returncode, r.stdout, __import__("pinned_tree").without_listed_since(outputs(os.path.join(d, "out")))))   # listed_since (10.12.2026) out
         if res[0] == res[1]:
             same += 1
         else:

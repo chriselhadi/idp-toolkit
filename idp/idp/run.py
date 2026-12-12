@@ -47,7 +47,11 @@ prep (after the morning gather; inputs under in/):
                  --last-delta-sent $(cat in/last_delta_sent.txt), --as-yday in/as_yday.json (if present),
                  --update-text in/email_today.txt in/service_list.json; --as-missing: yesterday's list for rooms only,
                  no delta, the state records the missed day (rule C); out/peds_cs_id.json -> one [membership] run item per fresh
-                 Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]
+                 Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]; --service-lists
+                 in/service_lists/*.json (every other service list file since the last run, when the folder exists) and
+                 --edits in/edits.json (app 'Final note on leaving the ID list' edits): app removals stick; out/membership_q.json
+                 -> one [membership] run item per app-removed patient named again today (re-add?) and a [note] for removal
+                 entries read as absent (Chris 10.12.2026)
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt
   fellow edits   in/service_list.json + out/census.json -> out/fellow_edits.txt/.json: fellow-edited write-ups of census
                  patients (pid, else MRN), the text as written (ASCII folded), Plan block first, labelled "Service list,
@@ -352,6 +356,27 @@ def add_run_items(S, items, append=False):
     open(p, "a" if append else "w", encoding="utf-8").write("".join(i + "\n" for i in items))
 
 
+def _dm(iso):
+    return "%s/%s" % (iso[8:10], iso[5:7]) if isinstance(iso, str) and len(iso) >= 10 else "?"
+
+
+def membership_item(x):
+    """A run item from match.py's out/membership_q.json (Chris 10.12.2026), on one line (every whitespace run folded)."""
+    return " ".join(_membership_item(x).split())
+
+
+def _membership_item(x):
+    """An app-removed patient named again today (kept off, re-add?) or a [note] for removal entries read as absent."""
+    if x.get("kind") == "note":
+        return "[note] " + str(x.get("text") or "")
+    if x.get("kind") == "plan_note":
+        return "[membership] %s %s (MRN %s): %s: discharged or signed off? remove from the list?" % (
+            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("detail") or "?")
+    also = ("; also %s" % "; ".join(x["also"])) if x.get("also") else ""
+    return ("[membership] %s %s (MRN %s): removed in the app %s; %s%s: kept off the list; re-add?"
+            % (x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", _dm(x.get("removed_on")), x.get("detail") or "?", also))
+
+
 WARD_SLOTS = [("floors", "floors"), ("icu", "ICU"), ("cardio", "cardiology"), ("neuro", "neurology"), ("peds", "Pediatrics Handoff")]
 
 
@@ -517,6 +542,13 @@ def prep_steps(a, S):
         argv += ["--allow-orphans"]
     if wstats:
         argv += ["--ward-stats", wstats]
+    # 10.12.2026: every app removal since the last run: the other service list files (in/service_lists/*.json, saved by
+    # the gather step) and the app edits carrying a 'Final note on leaving the ID list' (in/edits.json, collected above)
+    svcs = sorted(glob.glob(S.p("in", "service_lists", "*.json")))
+    if svcs:
+        argv += ["--service-lists"] + svcs
+    if S.has("in", "edits.json"):
+        argv += ["--edits", S.p("in", "edits.json")]
     if S.has("in", "orphans_ok.txt"):
         argv += ["--orphans-confirmed", S.p("in", "orphans_ok.txt")]
     S.n += 1
@@ -535,7 +567,11 @@ def prep_steps(a, S):
                           % (x.get("name") or "?", x.get("tag") or "Cs ID") for x in pc], append=True)
         S.note("pediatrics", "%d [membership] run item(s): fresh Pediatrics Handoff Cs ID rows not on the service" % len(pc))
     fl = open(S.p("out", "flags.txt"), encoding="utf-8").read().splitlines() if S.has("out", "flags.txt") else []
-    for k in ("removed:", "re-entered:", "possibly gone:", "kept:"):
+    mq = jload(S.p("out", "membership_q.json"), []) if S.has("out", "membership_q.json") else []
+    if mq:   # Chris 10.12.2026: an app-removed patient named again today: one question per patient and run
+        add_run_items(S, [membership_item(x) for x in mq], append=True)
+        S.note("membership", "%d [membership] run item(s) from out/membership_q.json" % len(mq))
+    for k in ("removed:", "re-entered:", "not re-entered:", "asked:", "possibly gone:", "kept:"):
         c = sum(1 for f in fl if f.startswith(k))
         if c:
             S.note("membership", "%d %s line(s) in out/flags.txt" % (c, k.rstrip(":")))
@@ -696,7 +732,7 @@ def build(a, S):
 
 
 # ------------------------------------------------------------------ post
-FEED_READS = ["'Feed Patients'!A1:AB5000 -> in/feed_now/patients.json", "'Feed Antimicrobials'!A1:H20000 -> antimicrobials.json",
+FEED_READS = ["'Feed Patients'!A1:AB5000 -> in/feed_now/patients.json", "'Feed Antimicrobials'!A1:I20000 -> antimicrobials.json",
               "'Feed Micro'!A1:G20000 -> micro.json", "'Feed Cultures'!A1:M20000 -> labcx.json",
               "'Feed Daily Report'!A1:F20000 -> dailyreport.json", "'Feed Changes'!A1:A100000 -> changes.json"]
 ANSWERED_HDR = ["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]

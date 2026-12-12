@@ -7,7 +7,7 @@ real domains is replaced, in memory, by the synthetic test address before a file
 disk. When the commit is not in the checkout (a shallow clone), `extract` returns None and the caller prints a SKIP
 note: never a failure.
 """
-import io, os, re, subprocess, tarfile
+import io, json, os, re, subprocess, tarfile
 
 # Pinned references: the main commit just before each change.
 BEFORE_PEDS = "73413b2"                                          # before PR 43 (Pediatrics Handoff)
@@ -15,11 +15,13 @@ BEFORE_FELLOW = "b549088"                                        # before PR 45 
 BEFORE_RECIPIENT_CONFIG = "14eb08f"                              # before PR 48 (recipient from configuration)
 BEFORE_RECIPIENT_HEADERS = "0d2a4a7ff01f2e9c1f7b9b420eed723b3f7ae1b6"   # before PR 49 (strict recipient headers)
 BEFORE_SENDCHECK_RECIPIENT = "8d53b121e0b2c05cd751f9268ffe4a1b19be95fc"  # before PR 50 (sendcheck recipient rule)
-BEFORE_WA_FORMAT = "ee97b5b"                                   # before the WhatsApp Handout card format (Chris 08.12.2026)
+BEFORE_WA_FORMAT = "4d6d546"                                   # before the WhatsApp Handout card format (Chris 08.12.2026): main after PRs 54 to 60
 BEFORE_PHONETIC = "ee97b5b"                                    # before phonetic name keys (Chris 08.12.2026)
 BEFORE_FREQUENCY = "ccad0f9"                                   # before the frequency module (stage 1, Chris 07.12.2026)
 BEFORE_CULTURE_ALERTS = "a3fd542"                               # before the culture alerts change (Chris 07.12.2026)
+BEFORE_SEGMENTS = "09042c5"                                     # before segments with a frequency (stage 2, Chris 10.12.2026): main after PRs 54, 55, 59, 60
 BEFORE_YEAR_BOUNDARY = "ee97b5b"                                # before the year boundary fix for course segments (08.12.2026)
+BEFORE_SHORT_COURSES = "ba50e4b"                                # before antimicrobials under 24 hours (Chris 10.12.2026)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
@@ -198,3 +200,50 @@ def without_wa_format_res(res):
                 o[k] = wa_without_card_format(o[k], who == "branch")
         out[who] = (rc, o, log)
     return out
+
+def _drop_key(x, key):
+    if isinstance(x, dict):
+        return {k: _drop_key(v, key) for k, v in x.items() if k != key}
+    if isinstance(x, list):
+        return [_drop_key(v, key) for v in x]
+    return x
+
+
+def without_listed_since(outputs):
+    """{relpath: bytes} with the listed_since change (10.12.2026) taken out, for a differential against a commit before
+    it: match.py writes listed_since on every census patient (and on a re-entered registry record) and the census
+    as_rows count; a JSON file that carries either key is read, the keys dropped everywhere, and the file written back as common.jdump writes it (sorted
+    keys, compact separators, UTF-8). Files without the key are left as they are."""
+    res = {}
+    for k, v in outputs.items():
+        if k.endswith(".json") and (b'"listed_since"' in v or b'"as_rows"' in v):
+            try:
+                v = json.dumps(_drop_key(_drop_key(json.loads(v.decode("utf-8")), "listed_since"), "as_rows"), ensure_ascii=False,
+                               separators=(",", ":"), sort_keys=True).encode("utf-8")
+            except ValueError:
+                pass
+        res[k] = v
+    return res
+
+
+APP_REMOVAL_KEYS = ("removed_at", "run_prev")   # and every asked_* question memo
+
+
+def without_app_removal_keys(outputs):
+    """{relpath: bytes} with the record fields the app removals change (10.12.2026) adds taken out of the state files
+    (removed_at, run_prev, the asked_* question memos), for a differential against a commit before it: membership
+    itself must stay byte-identical."""
+    import json
+    res = {}
+    for k, v in outputs.items():
+        if os.path.basename(k) in ("state_matched.json", "state_new.json"):
+            try:
+                o = json.loads(v)
+                for r in (o.get("patients") or {}).values():
+                    for f in [f for f in r if f in APP_REMOVAL_KEYS or f.startswith("asked_")]:
+                        r.pop(f)
+                v = json.dumps(o, sort_keys=True).encode()
+            except Exception:
+                pass
+        res[k] = v
+    return res
