@@ -27,7 +27,7 @@ MICRO_PENDING_RE = re.compile(r"\b(pend|pending|awaited|awaiting|sent|in process
 
 def _room_norm(r):
     r = (r or "").replace("*", "").strip().upper()
-    return r
+    return "?" if r == "UNKNOWN" else r   # 12.12.2026: the ID list writes a room '?' as UNKNOWN
 
 
 def _room_eq(a, b):

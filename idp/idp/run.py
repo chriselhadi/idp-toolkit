@@ -14,7 +14,7 @@ roster_out.txt, replies); run.py only runs the local steps, in order, and stops 
   run.py coalesce <ops.json> <out.json> [--max-chars N] [--max-gap N]   merge adjacent ranges of one tab (post does it)
   run.py sendcheck <sent_message.json> <field=file>...   a sent email (Gmail get_message) against its files, per field
   run.py sendcheck <readback.json> --recipient-only       the recipient rule alone on a parsed or RAW readback
-                                                    EXACT / EQ_mod_trailing_ws / DIFF; SENDCHECK OK
+                                                    EXACT / EQ_mod_trailing_ws / EQ_mod_transport / DIFF; SENDCHECK OK
   run.py chaincheck <chain.txt> --date YYYY-MM-DD [--state in/state.json] [--accept-chain]
                                                     CHAIN CHECK OK / WARN / FAIL (the check prep runs on in/chain.txt)
   run.py absence-reset --doc floors|icu|cardio|neuro|peds|roster|svc [--state in/state.json]
@@ -1420,8 +1420,27 @@ def find_field(o, name):
     return None
 
 
+def transport_norm(line):
+    """One line with the changes the Gmail readback makes in transport undone (12.12.2026), on both sides alike: the
+    apostrophe entities &#39; and &#x27; read as ', and a no-break space (U+00A0 or &nbsp;) as a space. Nothing else."""
+    return re.sub(r"&#(?:39|[xX]27);", "'", line).replace("&nbsp;", " ").replace(" ", " ")
+
+
+def collapsed_match(got, want):
+    """True when `got` is `want` with some of its interior runs of spaces collapsed to one space, as the readback does:
+    the indentation (leading spaces) and every other character are the same, and a run is never longer in `got`."""
+    lead = len(want) - len(want.lstrip(" "))
+    if got[:lead] != want[:lead]:
+        return False
+    parts = re.split(r"( {2,})", want[lead:])
+    rx = "".join(("(?: |%s)" % p) if i % 2 else re.escape(p) for i, p in enumerate(parts))
+    return re.fullmatch(rx, got[lead:]) is not None
+
+
 def compare_sent(got, want):
-    """EXACT (byte-exact) / EQ_mod_trailing_ws (line endings and trailing blanks only) / DIFF (first differing line)."""
+    """EXACT (byte-exact) / EQ_mod_trailing_ws (line endings and trailing blanks only) / EQ_mod_transport (12.12.2026:
+    also the readback's transport changes, transport_norm and collapsed_match, on every line) / DIFF (first differing
+    line)."""
     if got.encode("utf-8") == want.encode("utf-8"):
         return "EXACT", ""
     g = [l.rstrip() for l in got.replace("\r\n", "\n").split("\n")]
@@ -1432,6 +1451,9 @@ def compare_sent(got, want):
         w.pop()
     if g == w:
         return "EQ_mod_trailing_ws", ""
+    gt, wt = [transport_norm(l) for l in g], [transport_norm(l) for l in w]
+    if len(gt) == len(wt) and all(x == y or collapsed_match(x, y) for x, y in zip(gt, wt)):
+        return "EQ_mod_transport", ""
     for i in range(max(len(g), len(w))):
         x, y = (g[i] if i < len(g) else "<end>"), (w[i] if i < len(w) else "<end>")
         if x != y:
@@ -1636,8 +1658,8 @@ def cmd_sendcheck(argv):
     """T7: run.py sendcheck <sent_message.json> <field=file>... : the sent email (a Gmail get_message result) against the
     files it was built from. One line per field; then the recipient rule (sent_recipient_check: the configured
     recipient and nobody else; 'SENDCHECK FAIL: recipient ...' otherwise, fail closed when the readback carries no
-    recipient field or no recipient is configured); SENDCHECK OK when every field is EXACT or EQ_mod_trailing_ws and
-    the recipient rule holds.
+    recipient field or no recipient is configured); SENDCHECK OK when every field is EXACT, EQ_mod_trailing_ws or
+    EQ_mod_transport and the recipient rule holds.
     run.py sendcheck <readback.json> --recipient-only : the recipient rule alone (parsed or RAW readback, no field
     arguments): 'SENDCHECK OK: recipient' (exit 0) or 'SENDCHECK FAIL: recipient <why>' (exit 1)."""
     import recipient

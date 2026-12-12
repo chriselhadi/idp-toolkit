@@ -389,6 +389,9 @@ python3 "$T/tests/test_app_removals.py" "$I" "$W/app_removals" || fail app_remov
 # ---------------- Absence drop (Chris 10.12.2026): 2 complete runs absent from every source; pause, seeding, re-run ----------------
 python3 "$T/tests/test_absence.py" "$I" "$W/absence" || fail absence "tests/test_absence.py failed"
 
+# ---------------- Toolkit fixes (12.12.2026): AS age unit, room '?', recover, memos, sendcheck ----------------
+python3 "$T/tests/test_fixes_1212.py" "$I" "$W/fixes_1212" "$W/stages/stage" || fail fixes_1212 "tests/test_fixes_1212.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 

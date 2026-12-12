@@ -164,8 +164,11 @@ never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/fee
 
 **Send verification (T7).** After each send, `get_message` the sent email, save the result, and run
 `python3 $T/run.py sendcheck <sent_message.json> subject=<file> plaintextBody=<file> [htmlBody=<file>]`: one line per
-field, `EXACT` (byte-exact), `EQ_mod_trailing_ws` (only line endings and trailing blanks differ) or `DIFF` (with
-the first differing line) or `MISSING`; `SENDCHECK OK: n field(s)` when none differs, else `SENDCHECK FAIL` (exit 1).
+field, `EXACT` (byte-exact), `EQ_mod_trailing_ws` (only line endings and trailing blanks differ), `EQ_mod_transport`
+(12.12.2026: also the readback's transport changes, on both sides alike: `&#39;` and `&#x27;` read as `'`, a no-break
+space (U+00A0, `&nbsp;`) as a space, and an interior run of spaces of the file that the readback shows as one space;
+indentation, every other character and a run longer in the readback still differ) or `DIFF` (with the first
+differing line) or `MISSING`; `SENDCHECK OK: n field(s)` when none differs, else `SENDCHECK FAIL` (exit 1).
 A field is a key of the result at any depth, or a `{name, value}` header (e.g. `Subject`).
 Since 07.12.2026 sendcheck also enforces the recipient rule on the same readback, so it is the live recipient guard.
 Save the readback as `in/sent_<n>.json` inside the run dir: the recipient is looked up from the run dir derived from
@@ -809,3 +812,26 @@ is the current regimen's.
 Not in stage 2: doses; `abx_seg_add` (the delta key that appends a segment); one parser for `ams_rows.parse_abx`
 (it reads the first start and the last end of a changed line correctly, and the head frequency); the Register text
 in the AMS style (the drug text is the head: drug, route, first frequency); the AS order reader (unchanged).
+
+## Toolkit fixes (12.12.2026)
+
+- **AS list age unit (`parse_as`).** The unit column (`Day/Month/Year`, or a header `Age unit`) is kept: an age in days,
+  weeks or months is written the way a one-liner writes it (`28` with `D` is `28d`, `3w`, `5mo`), the row carries
+  `age_unit` and the `paeds age` flag. An age in years (`Y` or no unit) is exactly as before (no new key). Downstream
+  it is no year count (`age_int` None, census `age` None, `as_age` `28d`): the packet's `AS: age 28d`, the AMS Age cell
+  `28d`, the Feed Age `28d`.
+- **Room `?`.** `id_list.py` writes a leading room `?` as `UNKNOWN` (`*UNKNOWN Name (new) (UC)* ?`, `*UNKNOWN* Name (new)
+  CH`) under `Room unknown:`, the form checks_R idlist reads; `wa_handout.py` pairs it with a census room `?` (or none).
+  `out/census_wa.json` is no longer needed (still read when present). Read back, an `UNKNOWN` room is `?` everywhere
+  (`email_roster.parse_line`, so `roster_block` and `--yday`; `match.parse_roster`; idp9's ID list pairing); the census
+  and the Feed keep `?`.
+- **recover.py** reads the subagent transcripts (`projects/*/*/subagents/*.jsonl`) as well as the session's own, the same
+  way; `--list` prints each transcript with its number of tool results (never their content); `--root <projects dir>` or
+  `IDP_TRANSCRIPT_ROOT` reads only that tree.
+- **App removal email memos (PR 60 review).** A memo from before the per-line keys (`asked_email` with no
+  `asked_email_seen`): the first line memo written marks every line of today's evidence dated on or before its
+  `asked_email_ev` as asked, so a line asked under the old format is never asked again. A quoted line is masked before
+  it is cut at 950 characters, so a cut never leaves part of a dose.
+- Tests: `tests/test_fixes_1212.py` (in run_e2e.sh; `FIXES_ALL=1` lists every failure) and two checks in
+  `tests/test_app_removals.py`; the differential against `pinned_tree.BEFORE_TOOLKIT_FIXES_1212` (prep and build on the
+  stage) is byte-identical.

@@ -53,9 +53,15 @@ _own = cards.card_set(P, lambda pid: SYNTH.get(pid) or {}, TODAY, MISSING_P)
 FLAGS = {pid: c["flags"] for pid, c in _own["cards"].items()}
 if _rec.get("date") == TODAY:
     FLAGS.update({pid: c["flags"] for pid, c in (_rec.get("cards") or {}).items()})
+def room_key(r):
+    """A room as the ID list writes it: a room not known (None, '', '?') is UNKNOWN (id_list.py, 12.12.2026)."""
+    r = str(r or "").strip().upper()
+    return "UNKNOWN" if r.strip("?") == "" else r
+
+
 byroom = {}
 for p in P:
-    byroom.setdefault(p["room"].upper(), []).append(p)
+    byroom.setdefault(room_key(p.get("room")), []).append(p)
 out, err, seen, warns, agg = ["ID Handout " + d, ""], [], set(), [], {}
 BAD = [(r"[–—]", "dash"), (r"\d+(\.\d+)?\s*(mg|mcg|g|units?|iu)\b", "dose"), (r"[_~`]", "WhatsApp markup"),
        (r"\*", "asterisk"), (r"\((ID email|Floors doc|ICU doc|GS doc|AS list|app edit|updates email|handoff)[^)]*\)", "source tag"),
@@ -260,7 +266,7 @@ def toks(s):
 
 
 def room_of(s):
-    return s.strip("*").split()[0].strip("*").upper()
+    return room_key(s.strip("*").split()[0].strip("*"))
 
 
 # Several census patients in one room (two ICU6D lines): pair the room's list lines and patients by name, best pairs
