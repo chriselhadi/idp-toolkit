@@ -33,3 +33,5 @@ Runs in a fresh cloud container each morning: `bash bootstrap.sh <repo_url> /tmp
 ## Dry run
 
 `tests/run_e2e.sh` builds a fictional census end to end and must print `E2E OK`.
+
+CI (`.github/workflows/tests.yml`) runs the full test set on every pull request and every push to main. After a green run on main, the tag `tested` moves to that commit: the daily run and the side sessions use `tested` (main only as a fallback that writes a run item).
