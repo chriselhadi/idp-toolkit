@@ -214,8 +214,8 @@ def peds_row_newest(row, today):
     return best
 
 
-# 12.12.2026: the age forms the handoffs use: '77-yo M', '88 yo', '70 y/o', '65 yrs', '81yo', '72-year-old', '75F'
-# (the sex letter only in capitals: '6 m of vori' is a duration, never an age), and the ages under a year with their
+# 12.12.2026: the age forms the handoffs use: '71-yo M', '83 yo', '70 y/o', '65 yrs', '81yo', '72-year-old', '75F'
+# (the sex letter only in capitals: '4 m of fluco' is a duration, never an age), and the ages under a year with their
 # unit ('3 m/o', '10 d/o', '2 w/o', '28-day-old', '5 months old'; the one-liner's '28d M', '3mo F'), which are no
 # year count. A number after 'x' or 'for' ('x 6 M', 'for 6 weeks') is a duration; a bare d, w, m or weeks is never read.
 _AGE_RE = re.compile(r"(?<![xX] )(?<!for )\b(\d{1,3})[-\s]*(?:(?P<y>y/o|yo|yrs?|years?[- ]old)\b"
@@ -234,7 +234,7 @@ def text_age_unit(text):
 
 
 def text_age(text):
-    """Age in years stated in a handoff row or one-liner ('40 Yo', '75F', '80 yo man', '77-yo M'), else None. An age
+    """Age in years stated in a handoff row or one-liner ('40 Yo', '75F', '80 yo man', '71-yo M'), else None. An age
     in days, weeks or months (a neonate or an infant) is no year count: None, never the number as years."""
     n, unit = text_age_unit(text)
     if unit == "y" and 0 < n < 120:
@@ -1447,7 +1447,8 @@ def main():
             continue
         rr = parse_bed(row["room"])[0] if row.get("room") and row["room"] != "?" else None
         hit = next((c for c in census.values()
-                    if ward_lookup([row], c["name"], age=patient_age(c) or patient_age(reg.p.get(c["pid"])), room=c.get("room"))), None)
+                    if ward_lookup([row], c["name"], age=patient_age(c) or patient_age(reg.p.get(c["pid"])), room=c.get("room"),
+                                   mrn=c.get("mrn") or reg.p[c["pid"]].get("mrn"))), None)   # adult rows: the MRN only vetoes a variant
         if hit:
             if rr and hit.get("room") not in (None, "?", rr):  # the room is reported, never used to identify
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, hit.get("room"), hit["pid"]))
@@ -1458,10 +1459,14 @@ def main():
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, same[0].get("room"), same[0]["pid"]))
             continue
         pid, how = reg.find(nm, None, header_age(row), sex_of(row_header(row)), room=rr)   # a sound-alike name is only flagged
-        if pid and how == "close":
+        if pid and how in ("close", "variant"):
             # never by room (02.11.2026): a fuzzy name hit is another patient only when the stated ages disagree
             ra, pa = text_age(row.get("text")), patient_age(census.get(pid) or reg.p[pid])
-            if ra and pa and abs(ra - pa) > 1:
+            if how == "variant":   # 12.12.2026: the record's own age too; never two different MRNs
+                pa = pa or patient_age(reg.p[pid])
+            if (ra and pa and abs(ra - pa) > 1) or (how == "variant" and mrn_differs(row.get("mrn"), reg.p[pid].get("mrn"))):
+                if how == "variant":
+                    flags.append("name variant: '%s' not linked to %s after all: the row's age or MRN is another" % (nm, pid))
                 pid = None
         if pid and pid in census:
             continue

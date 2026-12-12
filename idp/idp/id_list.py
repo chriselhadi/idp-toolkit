@@ -38,7 +38,7 @@ if len(sys.argv) < 2 or sys.argv[1] in ("-h", "--help") or not os.path.exists(sy
 lines = [l.rstrip("\n") for l in open(sys.argv[1], encoding="utf-8") if l.strip()]
 # 12.12.2026: a patient whose room is not known ('?') is written UNKNOWN ('*UNKNOWN Name (new) (UC)* ?'), the one form the
 # ID list line check (checks_R idlist) and the WhatsApp Handout (wa_handout.py) read; it goes under 'Room unknown:'
-lines = [re.sub(r"^(\s*\*?)\?+(?=\s)", r"\1UNKNOWN", l) for l in lines]
+lines = [re.sub(r"^(\s*\*?)\?+(?=\*?\s)", r"\1UNKNOWN", l) for l in lines]
 st, day, em = opt("--state"), opt("--date"), opt("--email")
 if st and day and os.path.exists(st):
     from common import name_sim
