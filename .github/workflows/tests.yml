@@ -1,0 +1,66 @@
+# Test gate. Every pull request and every push to main runs the full test set (fictional data only, offline).
+# After a green run on a push to main, the lightweight tag `tested` moves to that commit, so `tested` always
+# names the newest main commit whose tests passed. The daily run and the side sessions check out `tested`, not main.
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: tests            # the status check context that branch protection requires
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install dependencies
+        run: |
+          python3 -m pip install --quiet python-docx==1.2.0 openpyxl==3.1.5 pytest==9.1.1
+          python3 -c "import docx, openpyxl; print('python deps ok')"
+      - name: Unit tests
+        run: |
+          python3 tests/test_one_liner.py
+          python3 -m pytest -q tests/test_email_roster.py
+      - name: App removals, every failure listed (APP_ALL=1)
+        run: APP_ALL=1 python3 tests/test_app_removals.py "$PWD/idp/idp" "$RUNNER_TEMP/app_removals_all"
+      - name: Two-day end-to-end and differential tests
+        run: bash tests/run_e2e.sh "$RUNNER_TEMP/e2e"
+
+  tag-tested:
+    name: move tag tested
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    concurrency:
+      group: tested-tag
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Move tested to this commit (never backwards)
+        run: |
+          set -euo pipefail
+          git fetch -q --force origin "refs/tags/tested:refs/tags/tested" 2>/dev/null || true
+          if CUR=$(git rev-parse -q --verify "refs/tags/tested^{commit}"); then
+            if [ "$CUR" = "$GITHUB_SHA" ]; then echo "tested already at $GITHUB_SHA"; exit 0; fi
+            if ! git merge-base --is-ancestor "$CUR" "$GITHUB_SHA"; then
+              echo "tested is at $CUR, which is not an ancestor of $GITHUB_SHA (a newer commit already passed): not moved"
+              exit 0
+            fi
+          fi
+          git tag -f tested "$GITHUB_SHA"
+          git push -f origin refs/tags/tested
+          echo "tested -> $GITHUB_SHA"
