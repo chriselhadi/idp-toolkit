@@ -494,14 +494,16 @@ Pending: <item>; <item>
 ```
 
 One line per issue: diagnosis and date, the drugs with their date segments (no frequency,
-no day counter, no note, route only when not IV), then the status sentence from the synth.
+no day counter, no note, route only when not IV; a drug whose line records a regimen change prints its frequencies,
+and `D<course> (<freq> D<regimen>)` when the frequency class changed, stage 2), then the status sentence from the synth.
 Pending is item names only. No Findings, no Labs, no Micro, no Update line.
 
 Content rules, set by Chris:
 
 - ID only. Diagnoses, findings, treatments, rationale, pendings. Nothing else.
 - **No dose, no frequency.** The renderer strips frequency from the abx grammar; keep
-  writing the grammar as it is, the WhatsApp render drops it. Route prints only when it
+  writing the grammar as it is, the WhatsApp render drops it (except a drug whose line records a regimen change,
+  stage 2: see "Segments with their own frequency"). Route prints only when it
   is not IV, so PO and IM stand out and IV is silent.
 - Start and stop dates always. Day counts and drug notes are on the handout, not here.
 - Switches go in the `Why` line, in words. The renderer no longer infers them from
@@ -691,3 +693,33 @@ DAILY and ONCE WEEKLY read x1, TWICE DAILY and THREE TIMES DAILY read OD, TWICE 
 any pipeline path in stage 1. Known limits: not read: "8 hourly", "T.D.S.", "every 2 days", "3 days/week", "1x3" forms,
 a bare `q8`; false positives: "CBC stat", "once 2 negative cultures", "OD" as the left or right eye, "BD 10ml syringe";
 nocte and qhs are not frequencies (Chris has not decided Q5).
+
+## Segments with their own frequency (stage 2 of the dose and frequency design, Chris 10.12.2026)
+
+One line per drug per patient is the course (one bar). A segment after the first may record a regimen change: it
+carries its own frequency, and its route when the route changes: `[route ]<freq> <dates>`. A bare segment inherits
+the regimen and is a restart after a gap. Examples (synthetic): `Bactrim PO TIW 01/10-15/11, TID 15/11- (PJP proph
+then tx)`; `Mero IV q8h 25/11-30/11, q12h 30/11-`; a route switch `Cipro IV q12h 01/12-04/12, PO BID 04/12-`; a loading
+dose `Mero IV x1 x1 03/12, q8h 03/12-`. A change restates the frequency (a route-only prefix is refused); the previous
+segment closes on the change date (the same date means contiguous). Still no dose anywhere: a dose in a segment fails
+the grammar and the dose gate (stage 3 lifts spec section 1.3 and the gates in one PR).
+
+validate_synth: a change segment that overlaps the one before, starts before it, follows a segment still running, or
+restates the same route and frequency the day the one before ends, is an ERROR; the same faults between bare segments
+are a WARN only (carried lines may hold them).
+
+Day counts: the course D is unchanged (sum of the segments, gaps left out). The regimen D counts the current phase,
+which starts at the last segment whose frequency class changed (freq.freq_class: q12h = BID, so IV q12h -> PO BID
+does not reset; a single x1 dose never opens or closes a phase). The handout prints `D67 (TID D22)` when the class
+changed, `D<n>` otherwise. The Recap prints a drug with a change segment with its frequencies, plus `D<course>
+(<freq> D<regimen>)` when the class changed; every other drug renders as before, byte for byte.
+
+IDP Feed schema 7: Feed Antimicrobials gains `Segments`, appended after Updated (A..H keep their place): every segment
+as `dd/mm/yy | route | dose | frequency`, joined by ` ; ` (the regimen in force from that start; the dose field is
+empty until stage 3). run.py reads `A1:I20000` of the tab. The Dashboard JSON (export.py, schema 1, additive) carries
+per segment `route freq change restart` and per course `phase_start phase_days phase_freq n_phases`; a course's `freq`
+is the current regimen's.
+
+Not in stage 2: doses; `abx_seg_add` (the delta key that appends a segment); one parser for `ams_rows.parse_abx`
+(it reads the first start and the last end of a changed line correctly, and the head frequency); the Register text
+in the AMS style (the drug text is the head: drug, route, first frequency); the AS order reader (unchanged).

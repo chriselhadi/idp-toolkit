@@ -15,6 +15,10 @@ synth entry changed. whatsapp.txt is this compact form; the verbose form is gone
 Content rules (set by Chris, 08.09.2026):
 - ID only: diagnosis, findings, treatments (with switch arrows and start/stop dates), rationale, pendings.
 - No dose, no frequency. Route printed only when it is not the default IV.
+  Stage 2 of the dose and frequency design (Chris 10.12.2026): a drug whose line records a regimen change (a segment
+  with its own route and frequency) prints its frequencies, and the course D plus the regimen D when the frequency
+  class changed: 'Bactrim PO TIW 01/10-15/11, TID 15/11- D67 (TID D22)'. Every other drug renders as before, byte
+  for byte. Doses stay out (stage 3).
 - No length cap: a complex case is allowed to run long.
 - No commentary about the run, the sources, the toolkit or what should be edited.
 - Inherit, do not rewrite: the block is a pure function of the synth entry, so an
@@ -26,6 +30,8 @@ sys.path.insert(0, os.path.dirname(__file__))
 from common import WARD_ORDER, jload, jdump, iso_from_ddmm
 from segdates import seg_start, seg_end  # year boundary (08.12.2026)
 from validate_synth import load_synth, ABX_RE, DX_RE, PEND_RE
+from datamodel import dates_only, has_change  # stage 2 (Chris 10.12.2026): segments with a regimen change
+from render import changed_days  # noqa: E402  course D and regimen D of a changed line (datamodel.parse_abx)
 import idp9  # OVERLAY_9
 import cards  # 29.11.2026: the "!!" lines of a card
 
@@ -97,11 +103,17 @@ def drug_text(ab, today):
     route = m.group("route") or ""
     head = m.group("drug") + ("" if route in ("", "IV") else " " + route)
     segs = m.group("segs")
-    d = days(segs, today)
-    txt = "%s %s%s" % (head, segs, " D%d" % d if d is not None else "")
+    if has_change(segs):
+        head += " " + m.group("freq")
+        cd = changed_days(ab, today)
+        tail = "" if cd is None else " D%d%s" % cd
+    else:
+        d = days(segs, today)
+        tail = " D%d" % d if d is not None else ""
+    txt = "%s %s%s" % (head, segs, tail)
     if m.group("note"):
         txt += " (%s)" % m.group("note")
-    a, b = seg_bounds(segs, today)
+    a, b = seg_bounds(dates_only(segs), today)
     return txt, a, b
 
 
@@ -157,7 +169,9 @@ def id_line(one_liner):
 
 
 def rx_short(abx, today):
-    """Drugs in start-date order, 'Drug [route] segs' only, no day counter and no note."""
+    """Drugs in start-date order, 'Drug [route] segs' only, no day counter and no note. A line with a regimen change
+    (stage 2) prints 'Drug [route] <freq> segs' with each change's frequency, plus 'D<course> (<freq> D<regimen>)'
+    when the frequency class changed."""
     parsed = []
     for ab in abx:
         m = ABX_RE.match(ab)
@@ -165,8 +179,14 @@ def rx_short(abx, today):
             parsed.append(("9999", ab)); continue
         route = m.group("route") or ""
         head = m.group("drug") + ("" if route in ("", "IV") else " " + route)
-        a, _b = seg_bounds(m.group("segs"), today)
-        parsed.append((a or "9999", "%s %s" % (head, m.group("segs"))))
+        segs = m.group("segs")
+        a, _b = seg_bounds(dates_only(segs), today)
+        if has_change(segs):          # stage 2: the regimen changed, so the frequencies and the day counts print
+            cd = changed_days(ab, today)
+            tail = " D%d%s" % cd if cd and cd[1] else ""
+            parsed.append((a or "9999", "%s %s %s%s" % (head, m.group("freq"), segs, tail)))
+            continue
+        parsed.append((a or "9999", "%s %s" % (head, segs)))
     parsed.sort()
     return "; ".join(t for _a, t in parsed)
 

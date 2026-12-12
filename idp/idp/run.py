@@ -729,7 +729,7 @@ def build(a, S):
 
 
 # ------------------------------------------------------------------ post
-FEED_READS = ["'Feed Patients'!A1:AB5000 -> in/feed_now/patients.json", "'Feed Antimicrobials'!A1:H20000 -> antimicrobials.json",
+FEED_READS = ["'Feed Patients'!A1:AB5000 -> in/feed_now/patients.json", "'Feed Antimicrobials'!A1:I20000 -> antimicrobials.json",
               "'Feed Micro'!A1:G20000 -> micro.json", "'Feed Cultures'!A1:M20000 -> labcx.json",
               "'Feed Daily Report'!A1:F20000 -> dailyreport.json", "'Feed Changes'!A1:A100000 -> changes.json"]
 ANSWERED_HDR = ["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]

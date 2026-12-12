@@ -155,8 +155,13 @@ if MAIN:
     LINES += ["Vanco IV x1 x1 03/09", "Pip IV q6h 18/09-25/09", "Mero 01/12-", "Tige IV 19/10", "Mero IV q8h"]
     import datetime as _dt  # noqa: E402
     REF = _dt.date(2026, 12, 7)
+    # stage 2 (10.12.2026) adds keys to the record (segment regimen, phase); the old keys keep their values
+    def old_keys(o, n):
+        p = {k: n[k] for k in o if k != "segments"}
+        p["segments"] = [{k: s2[k] for k in s1} for s1, s2 in zip(o["segments"], n["segments"])]
+        return p if len(o["segments"]) == len(n["segments"]) else None
     diff = [(l, old_dm.parse_abx(l, REF), datamodel.parse_abx(l, REF)) for l in LINES
-            if old_dm.parse_abx(l, REF) != datamodel.parse_abx(l, REF)]
+            if old_dm.parse_abx(l, REF) != old_keys(old_dm.parse_abx(l, REF), datamodel.parse_abx(l, REF))]
     ok("d1_parse_abx_same_for_old_lines", not diff and len(LINES) > 250, diff[:3])
     newp = datamodel.parse_abx("Bactrim PO TIW 01/10-15/11", REF)
     oldp = old_dm.parse_abx("Bactrim PO TIW 01/10-15/11", REF)
@@ -170,7 +175,10 @@ if MAIN:
     SEG = r"(%s-(%s)?|x1 %s|\?-)" % (DATE, DATE, DATE)
     old_abx = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( (?P<route>%s))? (?P<freq>%s) (?P<segs>%s(, %s)*)( \((?P<note>[^()]*)\))?$"
                          % (ROUTE, old_frag, SEG, SEG))
-    ok("d1_validator_pattern_rebuilt_as_before", old_abx.pattern == validate_synth.ABX_RE.pattern.replace(freq.VALIDATOR_FREQ, old_frag))
+    # stage 2 (10.12.2026): the only other change is a later segment's '[route ]<freq> ' prefix (CSEG)
+    old_cseg = r"(?:(?:%s )?%s (%s-(%s)?|\?-)|%s x1 %s)" % (ROUTE, old_frag, DATE, DATE, ROUTE, DATE)
+    ok("d1_validator_pattern_rebuilt_as_before", old_abx.pattern.replace("(, %s)*" % SEG, "(, (%s|%s))*" % (SEG, old_cseg))
+       == validate_synth.ABX_RE.pattern.replace(freq.VALIDATOR_FREQ, old_frag))
     diff = [l for l in LINES if old_abx.match(l) and not validate_synth.ABX_RE.match(l)]
     newly = sorted({l.split()[2] for l in LINES + ok_lines if validate_synth.ABX_RE.match(l) and not old_abx.match(l)})
     ok("d1_validator_accepts_every_old_line", not diff and newly == ["BIW", "TIW"], (diff[:3], newly))
