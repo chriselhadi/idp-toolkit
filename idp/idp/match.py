@@ -1452,7 +1452,8 @@ def main():
             # marks at least one more line asked); the lines not shown stay unseen and are asked on the next run
             quoted, size = [], 0
             for h, e in new.items():
-                q1 = mask_doses('%s: "%s"' % (e["src"], e["text"] if len(e["text"]) <= EMAIL_LINE_MAX else e["text"][:EMAIL_LINE_MAX] + " [cut]"))
+                t1 = mask_doses(e["text"])   # masked before the cut (12.12.2026): a cut never leaves part of a dose
+                q1 = mask_doses('%s: "%s"' % (e["src"], t1 if len(t1) <= EMAIL_LINE_MAX else t1[:EMAIL_LINE_MAX] + " [cut]"))
                 if quoted and size + len(q1) > EMAIL_QUESTION_MAX:
                     break
                 quoted.append(q1); shown.append(h); size += len(q1) + 2   # with the "; " between lines
@@ -1507,6 +1508,11 @@ def main():
             if q["evidence"] == "email":   # the lines quoted in the question, each with the day it was asked
                 sn0 = pre_run.get(q["pid"]) or {}
                 old = sn0.get("asked_email_seen") if sn0.get("asked_email") == q["removed_on"] and isinstance(sn0.get("asked_email_seen"), dict) else {}
+                if sn0.get("asked_email") == q["removed_on"] and not isinstance(sn0.get("asked_email_seen"), dict) and sn0.get("asked_email_ev"):
+                    # 12.12.2026: the first line memo after a memo from before the per-line keys: every line of today's
+                    # evidence dated on or before its evidence date was asked then, and is marked asked (never re-asked)
+                    old = {e["h"]: today for e in evidence.get(q["pid"], []) if e["kind"] == "email"
+                           and (e.get("date") or "") <= sn0["asked_email_ev"]}
                 r["asked_email_seen"] = dict({h: d for h, d in old.items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)},
                                              **{h: today for h in q["lines"]})
         elif q["kind"] == "plan_note":
