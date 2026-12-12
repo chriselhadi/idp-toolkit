@@ -72,8 +72,9 @@ class Registry:
         self.p = state["patients"]
         self.next = state.get("next_pid", 1)
         self.flags = []
+        self.rooms = {}   # pid -> today's room, as the run sets it (Registry.variant; 12.12.2026)
 
-    def find(self, name, mrn=None, age=None, sex=None):
+    def find(self, name, mrn=None, age=None, sex=None, room=None, taken=()):
         nn = norm_name(name)
         if mrn:
             for pid, rec in self.p.items():
@@ -102,8 +103,32 @@ class Registry:
         if best and score >= 0.5 and len(toks) >= 2:
             self.flags.append("close match: '%s' -> %s (%s), jaccard %.2f: accepted, check" % (name, best, self.p[best]["name"], score))
             return best, "close"
+        pid = self.variant(name, mrn, age, sex, room, taken)
+        if pid:
+            return pid, "variant"
         self.phonetic_candidates(name, mrn, age, sex)
         return None, None
+
+    def variant(self, name, mrn=None, age=None, sex=None, room=None, taken=()):
+        """12.12.2026: the ONE record whose name or an alias is a first-name variant of `name` (first_name_variant: the
+        same surname, the first name a vowel swap or one letter apart), in the same room today, whose MRN, age and sex
+        do not contradict it (variant_allowed; a record in `taken`, another line of the same roster, is never one). The
+        caller keeps the service list's spelling as the display name and the other spelling as an alias."""
+        hits = []
+        for pid, rec in self.p.items():
+            if pid in taken or not any(first_name_variant(name, a) for a in [rec["name"]] + rec.get("aliases", [])):
+                continue
+            ol = (rec.get("synth") or {}).get("one_liner", "")
+            if variant_allowed(mrn, age_int(age), room, (sex or "").upper()[:1] or None, rec.get("mrn"), patient_age(rec),
+                               self.rooms.get(pid) or (rec.get("synth") or {}).get("_room"), sex_of(ol)):
+                hits.append(pid)
+        if len(hits) != 1:
+            if hits:
+                self.flags.append("name variant: '%s' fits %s: none linked, check" % (name, ", ".join(sorted(hits))))
+            return None
+        self.flags.append("name variant: '%s' -> %s (%s): first name one spelling apart, same surname, same room: linked, "
+                          "check" % (name, hits[0], self.p[hits[0]]["name"]))
+        return hits[0]
 
     def phonetic_candidates(self, name, mrn=None, age=None, sex=None):
         """Chris 08.12.2026, phonetic names: FLAG ONLY (second review of PR 54: a link by sound risks attributing one
@@ -189,14 +214,31 @@ def peds_row_newest(row, today):
     return best
 
 
-_AGE_RE = re.compile(r"\b(\d{1,3})\s*(?:yo\b|y/o\b|yrs?\b|years?[- ]old\b|year[- ]old\b|[MF]\b)", re.I)
+# 12.12.2026: the age forms the handoffs use: '77-yo M', '88 yo', '70 y/o', '65 yrs', '81yo', '72-year-old', '75F'
+# (the sex letter only in capitals: '6 m of vori' is a duration, never an age), and the ages under a year with their
+# unit ('3 m/o', '10 d/o', '2 w/o', '28-day-old', '5 months old'; the one-liner's '28d M', '3mo F'), which are no
+# year count. A number after 'x' or 'for' ('x 6 M', 'for 6 weeks') is a duration; a bare d, w, m or weeks is never read.
+_AGE_RE = re.compile(r"(?<![xX] )(?<!for )\b(\d{1,3})[-\s]*(?:(?P<y>y/o|yo|yrs?|years?[- ]old)\b"
+                     r"|(?P<sub>[dwm]/o|mo/o|(?:days?|weeks?|wks?|months?|mos?)[- ]old|(?:d|wks?|w|mo|m)(?=[-\s]*(?-i:[MF])\b))(?![\w/])"
+                     r"|(?-i:[MF])\b(?!\s+of\b))", re.I)
+
+
+def text_age_unit(text):
+    """(n, unit) of the first age stated in a handoff row or one-liner: unit 'y' for years (and an age with the sex
+    letter), 'd', 'w' or 'm' for an age under a year ('10 d/o', '2 w/o', '3 m/o', '28-day-old'); (None, None) when none."""
+    m = _AGE_RE.search(text or "")
+    if not m:
+        return None, None
+    sub = m.group("sub")
+    return int(m.group(1)), ("y" if not sub else ("m" if sub.lower().startswith("m") else sub[0].lower()))
 
 
 def text_age(text):
-    """Age stated in a handoff row or one-liner ('40 Yo', '75F', '80 yo man'), else None."""
-    m = _AGE_RE.search(text or "")
-    if m and 0 < int(m.group(1)) < 120:
-        return int(m.group(1))
+    """Age in years stated in a handoff row or one-liner ('40 Yo', '75F', '80 yo man', '77-yo M'), else None. An age
+    in days, weeks or months (a neonate or an infant) is no year count: None, never the number as years."""
+    n, unit = text_age_unit(text)
+    if unit == "y" and 0 < n < 120:
+        return n
     return None
 
 
@@ -391,7 +433,9 @@ def cap_phonetic(fl, cap=PHON_CAP):
 def ward_lookup(wards, name, room=None, age=None, mrn=None, flags=None, who=None):
     """Find ward rows for a patient by phonetic name, never by room (Gemini/Chris 02.11.2026: rooms change and
     are shared; a room never identifies a patient). A row whose stated age differs from the patient's by more
-    than 1 year is another patient with a similar name. `room` is accepted for old callers and ignored.
+    than 1 year is another patient with a similar name. `room` never identifies; it only vetoes a first-name variant
+    (12.12.2026: first_name_variant, the same surname and a first name one spelling apart, links when no MRN, age, sex or
+    known room is against it).
     Owning doc (OWN_DOCS) wins over cardio/neuro duplicates.
     Pediatrics rows (05.12.2026; every row states an MRN): the same MRN links whatever the name; both MRNs known and
     different never link (a mother and her neonate share a surname, twins share a row name); a row aged under 1 or
@@ -421,6 +465,10 @@ def ward_lookup(wards, name, room=None, age=None, mrn=None, flags=None, who=None
         j = name_sim(name, row_name(row.get("name", "")))
         if j >= 0.5:
             hits.append((j, row, False))
+        elif first_name_variant(name, row_name(row.get("name", ""))) and variant_allowed(
+                mrn, age, room, sex_of((who or {}).get("one_liner")), row.get("mrn"), text_age(row.get("text")), row.get("room"),
+                sex_of(row_header(row))):
+            hits.append((0.5, row, False))   # 12.12.2026: a first-name variant with nothing against it
     if flags is not None and not hits:
         who = who or {}
         sx, pa = sex_of(who.get("one_liner")), who.get("age", age)
@@ -657,6 +705,54 @@ def _arabic_fold(name):
 def same_words(name, rec):
     """The name is the record's name or an alias (names_equal, Arabic script included)."""
     return any(names_equal(name, a) for a in [rec.get("name", "")] + (rec.get("aliases") or []))
+
+
+_VOWELS = set("aeiouy")
+
+
+def first_name_variant(a, b):
+    """True when two names are one spelling apart in the FIRST name only (12.12.2026): the same number of words (two at
+    least), every word after the first the same (accents folded, titles and a trailing tag left out), and the first
+    names, of 3 letters or more and with the same first letter, differ by a vowel swap (vowels in the same places, at
+    most two of them changed: 'Zoua' / 'Zoaa') or by one letter (one added, dropped, changed, or two side by side
+    swapped: 'Mohamad' / 'Mohammad'). A name check only: the callers add the MRN, age, sex and room checks."""
+    wa, wb = _entry_words(a), _entry_words(b)
+    if len(wa) < 2 or len(wa) != len(wb) or wa[1:] != wb[1:] or wa[0] == wb[0]:
+        return False
+    x, y = wa[0], wb[0]
+    if len(x) < 3 or len(y) < 3 or x[0] != y[0]:
+        return False
+    if len(x) == len(y):
+        diff = [i for i in range(len(x)) if x[i] != y[i]]
+        if len(diff) <= 2 and all(x[i] in _VOWELS and y[i] in _VOWELS for i in diff):
+            return True   # a vowel swap
+        if len(diff) == 1:
+            return True   # one letter changed
+        return len(diff) == 2 and diff[1] == diff[0] + 1 and x[diff[0]] == y[diff[1]] and x[diff[1]] == y[diff[0]]
+    if abs(len(x) - len(y)) != 1:
+        return False
+    s_, l_ = (x, y) if len(x) < len(y) else (y, x)
+    return any(l_[:i] + l_[i + 1:] == s_ for i in range(len(l_)))   # one letter added or dropped
+
+
+def _room_norm(r):
+    r = str(r or "").strip().upper()
+    return "" if r.strip("?") in ("", "UNKNOWN") else r
+
+
+def variant_allowed(mrn, age, room, sex, rec_mrn, rec_age, rec_room, rec_sex):
+    """A first-name variant links only when nothing contradicts it and today's room agrees: never two different MRNs,
+    never ages more than a year apart, never two different known sexes, and the room known on both sides and the same.
+    The room is the one positive fact asked for: siblings and twins share a surname and first names one letter apart
+    (Rami / Rima, Karim / Karima, tests/test_phonetic.py N4), and with no room the name alone never links (PR 54: no
+    link by sound). A room alone never identifies anyone."""
+    if mrn_differs(mrn, rec_mrn):
+        return False
+    if age is not None and rec_age is not None and abs(age - rec_age) > 1:
+        return False
+    if not (_room_norm(room) and _room_norm(room) == _room_norm(rec_room)):
+        return False
+    return not (sex and rec_sex and sex != rec_sex)
 
 
 def svc_resolve(q, recs):
@@ -1133,6 +1229,8 @@ def main():
             rec["provenance"].append(prov)
         if room and room != "?" and (rec["room"] in (None, "?") or PRIORITY[prov] < PRIORITY[rec["room_source"]]):
             rec["room"], rec["group"], rec["room_source"] = room, grp, prov
+        if rec["room"]:
+            reg.rooms[pid] = rec["room"]
         if fellow:
             rec["fellow"] = fellow
         for t in (tags or []):
@@ -1162,7 +1260,16 @@ def main():
     cand = []   # (pid, room, group, prov, fellow, tags)
     if roster:
         for r in roster:
-            pid, how = reg.find(r["name"])
+            # 12.12.2026: a first-name variant only with no room against it, never onto a record another line has taken
+            pid, how = reg.find(r["name"], room=r["room"], taken={c[0] for c in cand})
+            if how == "variant" and not names_equal(reg.p[pid]["name"], r["name"]):
+                # the roster is the service list: its spelling is the display name (the app joins by name, first word
+                # identical), the other spelling an alias
+                vr = reg.p[pid]; old_name = vr["name"]
+                vr["name"] = r["name"]
+                vr["aliases"] = [x for x in vr.get("aliases", []) if norm_name(x) != norm_name(r["name"])]
+                reg.alias(pid, old_name)
+                flags.append("name variant: %s shown as '%s' (the service list's spelling), '%s' kept as an alias" % (pid, r["name"], old_name))
             if not pid:
                 pid = reg.add(r["name"], None, today)
             cand.append((pid, r["name"], None, r["room"], r["group"], "roster", r["fellow"], r["tags"]))
@@ -1340,7 +1447,7 @@ def main():
             continue
         rr = parse_bed(row["room"])[0] if row.get("room") and row["room"] != "?" else None
         hit = next((c for c in census.values()
-                    if ward_lookup([row], c["name"], age=patient_age(c) or patient_age(reg.p.get(c["pid"])))), None)
+                    if ward_lookup([row], c["name"], age=patient_age(c) or patient_age(reg.p.get(c["pid"])), room=c.get("room"))), None)
         if hit:
             if rr and hit.get("room") not in (None, "?", rr):  # the room is reported, never used to identify
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, hit.get("room"), hit["pid"]))
@@ -1350,7 +1457,7 @@ def main():
             if rr and same[0].get("room") not in (None, "?", rr):
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, same[0].get("room"), same[0]["pid"]))
             continue
-        pid, how = reg.find(nm, None, header_age(row), sex_of(row_header(row)))   # a sound-alike name is only flagged
+        pid, how = reg.find(nm, None, header_age(row), sex_of(row_header(row)), room=rr)   # a sound-alike name is only flagged
         if pid and how == "close":
             # never by room (02.11.2026): a fuzzy name hit is another patient only when the stated ages disagree
             ra, pa = text_age(row.get("text")), patient_age(census.get(pid) or reg.p[pid])
@@ -1452,7 +1559,8 @@ def main():
             # marks at least one more line asked); the lines not shown stay unseen and are asked on the next run
             quoted, size = [], 0
             for h, e in new.items():
-                q1 = mask_doses('%s: "%s"' % (e["src"], e["text"] if len(e["text"]) <= EMAIL_LINE_MAX else e["text"][:EMAIL_LINE_MAX] + " [cut]"))
+                t1 = mask_doses(e["text"])   # masked before the cut (12.12.2026): a cut never leaves part of a dose
+                q1 = mask_doses('%s: "%s"' % (e["src"], t1 if len(t1) <= EMAIL_LINE_MAX else t1[:EMAIL_LINE_MAX] + " [cut]"))
                 if quoted and size + len(q1) > EMAIL_QUESTION_MAX:
                     break
                 quoted.append(q1); shown.append(h); size += len(q1) + 2   # with the "; " between lines
@@ -1507,6 +1615,11 @@ def main():
             if q["evidence"] == "email":   # the lines quoted in the question, each with the day it was asked
                 sn0 = pre_run.get(q["pid"]) or {}
                 old = sn0.get("asked_email_seen") if sn0.get("asked_email") == q["removed_on"] and isinstance(sn0.get("asked_email_seen"), dict) else {}
+                if sn0.get("asked_email") == q["removed_on"] and not isinstance(sn0.get("asked_email_seen"), dict) and sn0.get("asked_email_ev"):
+                    # 12.12.2026: the first line memo after a memo from before the per-line keys: every line of today's
+                    # evidence dated on or before its evidence date was asked then, and is marked asked (never re-asked)
+                    old = {e["h"]: today for e in evidence.get(q["pid"], []) if e["kind"] == "email"
+                           and (e.get("date") or "") <= sn0["asked_email_ev"]}
                 r["asked_email_seen"] = dict({h: d for h, d in old.items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)},
                                              **{h: today for h in q["lines"]})
         elif q["kind"] == "plan_note":
@@ -1543,9 +1656,15 @@ def main():
         return {"pid": pid, "one_liner": ol, "age": age_int(rec.get("as_age")) or one_liner_age(ol)}
     for pid, rec in census.items():
         rows = ward_lookup(wards, rec["name"], age=patient_age(rec) or patient_age(reg.p.get(rec["pid"])),
-                           mrn=rec.get("mrn") or reg.p[pid].get("mrn"),
+                           mrn=rec.get("mrn") or reg.p[pid].get("mrn"), room=rec.get("room"),
                            flags=flags, who=_who(pid, rec))
         rec["ward_rows"] = rows
+        for x in rows:   # 12.12.2026: a row linked by a first-name variant: its spelling is an alias, the name stays
+            xn = row_name(x.get("name") or "").strip()
+            if xn and not same_words(xn, reg.p[pid]) and any(first_name_variant(xn, n) for n in [reg.p[pid]["name"]] + reg.p[pid].get("aliases", [])):
+                reg.alias(pid, xn)
+                flags.append("name variant: %s row '%s' -> %s (%s): first name one spelling apart, same surname: linked, "
+                             "the name stays, '%s' kept as an alias, check" % (x.get("doc") or "ward", xn, pid, reg.p[pid]["name"], xn))
         if not rows and str(rec.get("age_source") or "").startswith("AS list"):
             # 30.11.2026: the AS age kept a similar name handoff row apart; say so, the handoff age may be the wrong one
             for x in ward_lookup(wards, rec["name"], mrn=rec.get("mrn"))[:1]:

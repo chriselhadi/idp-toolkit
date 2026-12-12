@@ -18,7 +18,19 @@ HDR_ALIASES = {
     "desc": ["description of order", "order description", "medication"], "duration": ["order duration"],
     "duration_unit": ["duration unit"], "valid_from": ["valid from"], "valid_to": ["valid to"],
     "crcl": ["creatinine"], "admission": ["admission date"], "order_no": ["order number"],
+    "age_unit": ["day/month/year", "age unit"],   # 12.12.2026: the unit of the Age cell (D, W, M or Y)
 }
+# 12.12.2026: an age in days, weeks or months is written with its unit the way a one_liner writes it ('28d', '3w',
+# '5mo'), so it never reads as years (match.age_int: no year count); an age in years (Y or no unit) stays as given.
+AGE_UNITS = {"D": "d", "W": "w", "M": "mo"}
+
+
+def age_with_unit(age, unit):
+    """The AS Age cell with its unit column: '28' and 'D' give '28d', '3' and 'W' '3w', '5' and 'M' '5mo'; Y, an empty
+    or unknown unit, or an age that is not a plain number leave the age as given."""
+    u = AGE_UNITS.get((unit or "").strip().upper()[:1])
+    a = (age or "").strip()
+    return "%s%s" % (int(float(a)), u) if u and re.fullmatch(r"\d{1,3}(?:\.0+)?", a) else age
 
 
 LOOSE_ALIASES = {
@@ -190,11 +202,13 @@ def build_patients(rows):
     for r in rows:
         mrn = re.sub(r"\D", "", r.get("mrn", ""))
         p = pats.setdefault(mrn, {"mrn": mrn, "name": r.get("name", ""), "name_norm": norm_name(r.get("name", "")),
-                                  "age": r.get("age", ""), "weight_kg": r.get("weight", ""), "bed": r.get("bed", ""),
+                                  "age": age_with_unit(r.get("age", ""), r.get("age_unit")), "weight_kg": r.get("weight", ""), "bed": r.get("bed", ""),
                                   "admission_date": parse_date(r.get("admission", "")), "crcl": r.get("crcl", ""),
                                   "physicians": [], "orders": []})
         room, grp, flags = parse_bed(r.get("bed", ""))
         p["room"], p["group"], p["flags"] = room, grp, flags
+        if p["age"] != r.get("age", ""):
+            p["age_unit"] = (r.get("age_unit") or "").strip().upper()[:1]   # only on an age under a year (D, W, M)
         if r.get("physician") and r["physician"] not in p["physicians"]: p["physicians"].append(r["physician"])
         desc = r.get("desc", "")
         unit = (r.get("duration_unit") or "").upper()
@@ -210,7 +224,7 @@ def build_patients(rows):
         p["drugs"] = sorted(set(o["drug"] for o in p["orders"]))
         p["standing_drugs"] = sorted(set(o["drug"] for o in p["orders"] if not o["once"]))
         try:
-            if int(re.sub(r"\D", "", p["age"]) or 99) < 18 and "paeds" not in p["flags"]: p["flags"].append("paeds age")
+            if (p.get("age_unit") or int(re.sub(r"\D", "", p["age"]) or 99) < 18) and "paeds" not in p["flags"]: p["flags"].append("paeds age")
         except ValueError: pass
         out.append(p)
     out.sort(key=lambda p: (p["group"], p["room"]))
