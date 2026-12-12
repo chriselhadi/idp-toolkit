@@ -210,6 +210,39 @@ def _drop_key(x, key):
     return x
 
 
+def without_absence_keys(outputs):
+    """{relpath: bytes} with the absence count's top-level state keys (absent_runs, absent_slots; Chris 10.12.2026)
+    taken out of state_matched.json and state_new.json, which are re-dumped (sorted keys, compact) on every side, and of
+    the packed state parts (their lines out, the sha256 values masked, the manifest's sizes and sha256 values left out
+    on every side), for a differential against a commit before them; every other file unchanged."""
+    res = {}
+    for k, v in outputs.items():
+        if os.path.basename(k) in ("state_matched.json", "state_new.json"):
+            try:
+                o = json.loads(v.decode("utf-8"))
+                for f in ABSENCE_KEYS:
+                    o.pop(f, None)
+                v = json.dumps(o, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+            except (ValueError, AttributeError):
+                pass
+        elif re.search(r"(^|/)state_parts/part\d+\.txt$", k) and b'"absent_' in v:
+            # the packed state (state_io pack: one top-level key per line): the two keys' lines out, the sha left out
+            t = v.decode("utf-8").split("\n")
+            t = [l for l in t if not l.startswith(('"absent_runs":', '"absent_slots":'))]
+            v = re.sub(r"sha256=[0-9a-f]{64}", "sha256=-", "\n".join(t)).encode("utf-8")
+        elif re.search(r"(^|/)state_parts/manifest\.json$", k):
+            try:
+                o = json.loads(v.decode("utf-8"))
+                o.pop("full_sha256", None)
+                for x in o.get("parts") or []:
+                    x.pop("chars", None); x.pop("sha256", None)
+                v = json.dumps(o, sort_keys=True).encode("utf-8")
+            except (ValueError, AttributeError):
+                pass
+        res[k] = v
+    return res
+
+
 def without_listed_since(outputs):
     """{relpath: bytes} with the listed_since change (10.12.2026) taken out, for a differential against a commit before
     it: match.py writes listed_since on every census patient (and on a re-entered registry record) and the census
@@ -224,22 +257,25 @@ def without_listed_since(outputs):
             except ValueError:
                 pass
         res[k] = v
-    return res
+    return without_absence_keys(res)   # and the absence count's state keys (every differential takes this filter)
 
 
 APP_REMOVAL_KEYS = ("removed_at", "run_prev")   # and every asked_* question memo
+ABSENCE_KEYS = ("absent_runs", "absent_slots")   # top-level state keys of the absence count (Chris 10.12.2026)
 
 
 def without_app_removal_keys(outputs):
     """{relpath: bytes} with the record fields the app removals change (10.12.2026) adds taken out of the state files
-    (removed_at, run_prev, the asked_* question memos), for a differential against a commit before it: membership
-    itself must stay byte-identical."""
+    (removed_at, run_prev, the asked_* question memos), and the absence count's top-level keys (absent_runs,
+    absent_slots), for a differential against a commit before them: membership itself must stay byte-identical."""
     import json
     res = {}
     for k, v in outputs.items():
         if os.path.basename(k) in ("state_matched.json", "state_new.json"):
             try:
                 o = json.loads(v)
+                for f in ABSENCE_KEYS:
+                    o.pop(f, None)
                 for r in (o.get("patients") or {}).values():
                     for f in [f for f in r if f in APP_REMOVAL_KEYS or f.startswith("asked_")]:
                         r.pop(f)

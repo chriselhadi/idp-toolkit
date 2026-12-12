@@ -194,8 +194,9 @@ For the recipient rule alone (a RAW readback has no field to compare), run
 yesterday's list. A patient leaves ONLY on (1) a fellow removal (service list `removed[]`, unless the
 fellows put them back later), (2) an update email saying signed off or signed out, (3) a newer full
 roster block (3 or more roster lines) in an update email that omits them (newer than the service list's
-`last_edit_at`; an email may carry a `=== <ISO time>` line, else it counts as received today). Absence
-from every source never removes: `possibly gone: <pid> absent from AS list, handoffs and emails` (kept on).
+`last_edit_at`; an email may carry a `=== <ISO time>` line, else it counts as received today), or (4)
+absence from every patient source on 2 complete runs in a row (below). Before that, absence only flags
+`possibly gone: <pid> absent from AS list, handoffs and emails` (kept on).
 A removed patient re-enters when a source dated after the removal names them for ID: standing therapy
 new on the AS list, a handoff Cs ID / UC ID row dated after the removal, or an update email naming them
 (not a sign-off line): `re-entered: <pid> <source>`. All of these are in `out/flags.txt`.
@@ -213,6 +214,50 @@ removal (memos `asked_<kind>` / `asked_<kind>_on`, set at the end of the run fro
 way back is a re-add in the app: a service list `patients[]` entry updated after the removal
 (`re-entered: <pid> re-added in the app ...`). A same-day re-run from the run's own state restores the
 removal fields first (`run_prev`), so it repeats the run.
+
+**Absence drop (Chris 10.12.2026, match.py: "drop every patient dropped from the app. Otherwise, yes, 2 runs").**
+A census patient on none of today's patient sources on 2 complete runs in a row is dropped on the second.
+Any mention is presence: a row in any handoff doc (dated or not, however old), a row of today's AS list (MRN
+or name), today's roster or a service list `patients[]` entry read this run, or an unquoted line of an update
+email of the last 4 days that is not a sign-off line. A patient the app still lists is present
+through the roster or the service list; stale handoff tags no longer keep anyone on, since app removals stick.
+The drop: archived `absent 2 runs`, `removed: <name> (<pid>): absent 2 runs ... (since <dd/mm>)` in
+`out/flags.txt` (copied to `out/fixed.txt` like every `removed:` line) and one run item `[note] Dropped from
+the ID list (settled): <room> <name> (MRN <mrn>): absent 2 runs from every patient source since <dd/mm>`. An app
+plan note question about the same patient on that run is withdrawn (one line per patient). A patient dropped for
+absence who is named again (a roster line, a service list `patients[]` entry, or a re-entry source of rule B)
+is back, with one settled flag line `re-entered: <pid> ... (back after absence drop)`; no re-add question.
+
+A run counts for a patient only when every source looks complete (at least 0.6 of its baseline):
+- today's AS list: not missing, dated after the last list, at least 0.6 of its patients;
+- the roster and the service list `patients[]`: against their last good counts; a missing, empty or unreadable
+  roster or service list pauses the count;
+- every handoff doc the patient needs: the four adult docs, the docs of the patient's last rows, and the
+  Pediatrics Handoff for a paediatric patient or one whose docs are not known. A failed read counts as missing.
+  A doc's baseline is the larger of its largest row count over its last 5 good reads and the census patients
+  last seen in it (those already counted absent left out); a short read never enters the history.
+
+A short, empty, stale or missing source pauses the count (`absence count paused: ...` flag and `[note]`, while
+someone is being counted); presence in any source resets it. Seeding: a doc with fewer than 3 good reads cannot
+count a run (the patient is recorded at 0), and while an adult doc is seeding the adult docs together must reach
+0.6 of the largest total known (at first, the last run's `run_stats.ward_rows`).
+
+A source that pauses the count on 5 runs in a row (read short, or missing, failed or empty) gives, while a census
+patient is absent from every source, one `[note] Absence count paused: <source> ... for <N> runs (since <dd/mm>);
+fix the source or edit the roster; if it is smaller for good: run.py absence-reset --doc <doc>` per run (no
+patient names). There is no way to retire a doc: a doc that is missing or failed keeps pausing until it is read.
+When a source is smaller for good, run `python3 $T/run.py absence-reset --doc floors|icu|cardio|neuro|peds|roster|svc
+[--state in/state.json]` before prep (`ABSENCE RESET OK: ...`). For a handoff doc it clears the doc's good reads
+and the census patients' memory of it, takes its recent short size as its floor, and drops `_ref` (the adult
+docs together are then gated against the last run's rows, as on a first run): the doc seeds again, and the
+patients who need it count only after 3 good reads. For the roster or the service list it clears the last count.
+
+State: `absent_runs` {pid: [n, last counted day, first absent day]} and `absent_slots` {slot: good reads (last
+5); `_ref`: the largest adult total; `_docs`: each census patient's last docs; `_lists`: the last good roster and
+service list counts; `_short`: sources pausing on consecutive runs, with the rows of their short reads; `_reset`:
+a reset doc's floor until it seeds; `_on`, `_was`: the day and the morning snapshot of all of it, the count and
+the last AS list}. A same-day re-run, with the same or other inputs, recomputes from `_was`, so it gives what a
+first run on its inputs would. An app-removed patient is off the census and never counted.
 
 **AS list deadline (rule C).** No AS list by 08:00 Beirut: `run.py prep --as-missing`. match.py takes
 rooms from `in/as_yday.json` (or the state's last list), changes no membership from it and computes no

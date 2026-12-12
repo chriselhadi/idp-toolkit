@@ -17,6 +17,8 @@ roster_out.txt, replies); run.py only runs the local steps, in order, and stops 
                                                     EXACT / EQ_mod_trailing_ws / EQ_mod_transport / DIFF; SENDCHECK OK
   run.py chaincheck <chain.txt> --date YYYY-MM-DD [--state in/state.json] [--accept-chain]
                                                     CHAIN CHECK OK / WARN / FAIL (the check prep runs on in/chain.txt)
+  run.py absence-reset --doc floors|icu|cardio|neuro|peds|roster|svc [--state in/state.json]
+                                                    a source smaller for good: a fresh absence baseline (it seeds again)
 
 Round 2 (28.11.2026): prep and post stop (STAGE FAIL: feed reads: ...) unless every in/feed_now/<tab>.json of
 patients antimicrobials micro labcx dailyreport changes evolution review rules answered exists, parses and has a header
@@ -51,7 +53,9 @@ prep (after the morning gather; inputs under in/):
                  in/service_lists/*.json (every other service list file since the last run, when the folder exists) and
                  --edits in/edits.json (app 'Final note on leaving the ID list' edits): app removals stick; out/membership_q.json
                  -> one [membership] run item per app-removed patient named again today (re-add?) and a [note] for removal
-                 entries read as absent (Chris 10.12.2026)
+                 entries read as absent (Chris 10.12.2026); a [note] "Dropped from the ID list (settled)" per patient
+                 dropped after 2 complete runs absent from every patient source, and a [note] when a short or missing
+                 source paused that count (Chris 10.12.2026)
   day updates    out/packets.txt -> out/day_updates.txt; in/service_list.json -> out/app_handoffs.txt
   fellow edits   in/service_list.json + out/census.json -> out/fellow_edits.txt/.json: fellow-edited write-ups of census
                  patients (pid, else MRN), the text as written (ASCII folded), Plan block first, labelled "Service list,
@@ -369,6 +373,9 @@ def _membership_item(x):
     """An app-removed patient named again today (kept off, re-add?) or a [note] for removal entries read as absent."""
     if x.get("kind") == "note":
         return "[note] " + str(x.get("text") or "")
+    if x.get("kind") == "dropped":   # settled, a membership fact only (its "removed:" flag line goes to out/fixed.txt)
+        return "[note] Dropped from the ID list (settled): %s %s (MRN %s): absent %d runs from every patient source since %s" % (
+            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("runs") or 2, _dm(x.get("since")))
     if x.get("kind") == "plan_note":
         return "[membership] %s %s (MRN %s): %s: discharged or signed off? remove from the list?" % (
             x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("detail") or "?")
@@ -1717,8 +1724,73 @@ def cmd_chaincheck(argv):
     return 0
 
 
+ABSENCE_SOURCES = ("floors", "icu", "cardio", "neuro", "peds", "roster", "svc")
+
+
+def cmd_absence_reset(argv):
+    """run.py absence-reset --doc X [--state in/state.json]: a source smaller for good (read under 0.6 of its baseline run
+    after run) gets a fresh baseline. A handoff doc: its good reads and the census patients' memory of it are cleared,
+    its recent short size becomes its floor, and it seeds again: absence runs of the patients who need it count only
+    after 3 good reads of it (the adult docs together against the last run's rows, as on a first run). The roster or the
+    service list: its last count is cleared. A doc that is missing or failed is not helped by a reset: it pauses the
+    count until it is read again (fix the source, or edit the roster). Both in the state and in the same-day snapshot."""
+    ap = argparse.ArgumentParser(prog="run.py absence-reset")
+    ap.add_argument("--doc", required=True, choices=ABSENCE_SOURCES)
+    ap.add_argument("--state", default=os.path.join("in", "state.json"))
+    a = ap.parse_args(argv)
+    try:
+        st = json.load(open(a.state, encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        print("ABSENCE RESET FAIL: %s: %s" % (a.state, e)); return 1
+    if not isinstance(st, dict):
+        print("ABSENCE RESET FAIL: %s: not a state (a JSON object)" % a.state); return 1
+    sl = st.get("absent_slots")
+    if sl is None:
+        print("ABSENCE RESET OK: %s has no absence history (nothing to clear)" % a.state); return 0
+    if not isinstance(sl, dict):
+        print("ABSENCE RESET FAIL: %s: absent_slots is not an object" % a.state); return 1
+    src = "service list" if a.doc == "svc" else a.doc
+    was = sl.get("_was") if isinstance(sl.get("_was"), dict) else None
+    floor = None
+    for m in [sl] + ([was["sl"]] if was and isinstance(was.get("sl"), dict) else []):
+        sh = m.get("_short") if isinstance(m.get("_short"), dict) else {}
+        e = sh.pop(src, None)
+        if a.doc in ("roster", "svc"):
+            if isinstance(m.get("_lists"), dict):
+                m["_lists"].pop(a.doc, None)
+            continue
+        m.pop(a.doc, None)
+        rows = [x for x in (e[2] if isinstance(e, list) and len(e) == 3 and isinstance(e[2], list) else [])
+                if isinstance(x, int) and not isinstance(x, bool) and x > 0]
+        if m is sl:
+            floor = max(rows) if rows else None
+        rs = m.get("_reset") if isinstance(m.get("_reset"), dict) else {}
+        if rows:
+            rs[a.doc] = max(rows)
+        else:
+            rs.pop(a.doc, None)
+        if rs:
+            m["_reset"] = rs
+        else:
+            m.pop("_reset", None)
+        if isinstance(m.get("_docs"), dict):
+            m["_docs"] = {k: [x for x in v if x != a.doc] for k, v in m["_docs"].items() if isinstance(v, list)}
+        if a.doc != "peds":
+            m.pop("_ref", None)   # the adult docs together are gated against the last run's rows, as on a first run
+    if was and a.doc not in ("peds", "roster", "svc"):
+        was["adult"] = st.get("run_stats", {}).get("ward_rows") if isinstance(st.get("run_stats"), dict) else None
+    with open(a.state, "w", encoding="utf-8") as f:
+        json.dump(st, f, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+    if a.doc in ("roster", "svc"):
+        print("ABSENCE RESET OK: the %s count cleared in %s; the next good read is its new baseline" % (src, a.state))
+    else:
+        print("ABSENCE RESET OK: the %s doc seeds again in %s (floor %s); absence runs of the patients who need it count after "
+              "3 good reads" % (a.doc, a.state, floor if floor is not None else "none: no recent read"))
+    return 0
+
+
 def main():
-    cmds = {"op": cmd_op, "chkw": cmd_chkw, "chkw-range": cmd_chkw_range, "coalesce": cmd_coalesce,
+    cmds = {"absence-reset": cmd_absence_reset, "op": cmd_op, "chkw": cmd_chkw, "chkw-range": cmd_chkw_range, "coalesce": cmd_coalesce,
             "sendcheck": cmd_sendcheck, "chaincheck": cmd_chaincheck}
     if len(sys.argv) > 1 and sys.argv[1] in cmds:
         return cmds[sys.argv[1]](sys.argv[2:])

@@ -242,7 +242,7 @@ if MAIN:
             dd = os.path.join(W, "x_%s_%s" % (stage, who))
             shutil.copytree(STAGE, dd)
             rr = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", dd], capture_output=True, text=True)
-            res[who] = (rr.returncode, outputs(dd), rr.stdout + rr.stderr)
+            res[who] = (rr.returncode, pinned_tree.without_absence_keys(outputs(dd)), rr.stdout + rr.stderr)   # the absence keys out (PR 62)
         m1, m2, b = res["main1"], res["main2"], res["branch"]
         noisy = {k for k in set(m1[1]) | set(m2[1]) if m1[1].get(k) != m2[1].get(k)}
         diffb = sorted(k for k in set(m1[1]) | set(b[1]) if k not in noisy and m1[1].get(k) != b[1].get(k))

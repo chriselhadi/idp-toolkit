@@ -9,7 +9,8 @@ Writes outdir/census.json, delta.json, flags.txt, packets.txt, pending_check.txt
 
 Membership (rule B, Chris 28.11.2026): the roster plus yesterday's list; a patient leaves only on a fellow removal
 (service list removed[]), a signed off / signed out line in an update email, or a newer full roster block in an update
-email that omits them ("removed: ..." flags). Absence from every source only flags "possibly gone: <pid> ...". A removed
+email that omits them ("removed: ..." flags). Absence from every source flags "possibly gone: <pid> ..."; on 2 complete
+runs in a row it drops the patient (archived "absent 2 runs", Chris 10.12.2026; state absent_runs, absent_slots). A removed
 patient re-enters on an AS list start, a handoff Cs ID / UC ID row or an update email dated after the removal
 ("re-entered: <pid> <source>"). App removals stick (Chris 10.12.2026): removed[] of every service list file since the
 last run (--service-lists) and the app final notes (--edits) remove; a patient removed in the app comes back only when
@@ -893,6 +894,87 @@ def _quote(ln, cut=100):
 
 
 APP_REMOVAL = ("removed by a fellow in the service list", "removed by a fellow in the app")
+
+# Absence (Chris 10.12.2026: "drop every patient dropped from the app. Otherwise, yes, 2 runs"): a census patient absent
+# from every patient source of the day (the AS list, the roster or a service list patients[] entry, every handoff doc,
+# the update emails) on ABSENT_K complete runs in a row is dropped on the last of them. The count lives in the state:
+# absent_runs {pid: [n, last counted run, first absent run]} and absent_slots {slot: rows on the last 3 runs, "_on": day}.
+ABSENT_K = 2
+ABSENT_REASON = "absent %d runs" % ABSENT_K   # archived_reason of a patient dropped for absence (never an APP_REMOVAL)
+ADULT_SLOTS = ("floors", "icu", "cardio", "neuro")
+SLOT_KEEP = 0.6   # a source read with fewer rows than this share of its baseline is a short read: the count pauses
+SLOT_RUNS = 5     # a doc's baseline: the largest row count of its last SLOT_RUNS good reads
+
+
+def _slot(wstats, s):
+    """One slot of parse_wards --stats, cleaned: {"status": str, "rows": int} (a malformed file never crashes)."""
+    st = wstats.get(s) if isinstance(wstats, dict) and isinstance(wstats.get(s), dict) else {}
+    rows = st.get("rows")
+    return {"status": st.get("status") if isinstance(st.get("status"), str) else "missing",
+            "rows": rows if isinstance(rows, int) and not isinstance(rows, bool) else 0}
+
+
+SLOT_SEED = 3     # good reads of a doc before it can count a run (until then an absent patient is recorded at 0)
+SHORT_NOTE = 5    # consecutive short reads of one source before the daily [note] that names the reset command
+EMAIL_DAYS = 4    # an update email older than this is no evidence of presence (as a handoff row's dates)
+
+
+def slot_ok(st, hist, floor=0):
+    """One handoff doc counts as read for the absence count: status 'read' (a failed read is a missing doc) with rows,
+    and at least SLOT_KEEP of its baseline: the largest row count of its last SLOT_RUNS good reads, or `floor` (the
+    census patients last seen in that doc) when larger. A short read never enters the history, so a doc that stays short
+    keeps pausing the count."""
+    rows = st["rows"]
+    if st["status"] != "read" or rows <= 0:
+        return False
+    h = [x for x in (hist or []) if isinstance(x, int) and not isinstance(x, bool)]
+    return rows >= SLOT_KEEP * max(h + [floor or 0])
+
+
+def ward_complete(wstats, hist=None, ref=None, floors=None):
+    """{slot: read?} for the absence count; `hist`: each doc's good reads (absent_slots); `floors`: census patients last
+    seen per doc (and a reset doc's recent size); `ref`: the largest adult-docs total known, which gates the adult docs
+    together while any of them has fewer than SLOT_SEED good reads (a truncated doc in the seeding window does not pass)."""
+    if not isinstance(wstats, dict) or not wstats:
+        return {}
+    hist = hist if isinstance(hist, dict) else {}
+    floors = floors or {}
+    ok = {s: slot_ok(_slot(wstats, s), hist.get(s) if isinstance(hist.get(s), list) else None, floors.get(s, 0)) for s in SLOTS}
+    adult = list(ADULT_SLOTS)
+    if isinstance(ref, int) and not isinstance(ref, bool) and ref and any(len(hist.get(s) or []) < SLOT_SEED for s in adult):
+        tot = sum(_slot(wstats, s)["rows"] for s in adult if _slot(wstats, s)["status"] == "read")
+        if tot < SLOT_KEEP * ref:   # the docs not read take the blame, else all of them
+            bad = [s for s in adult if _slot(wstats, s)["status"] != "read"] or adult
+            ok.update({s: False for s in bad})
+    return ok
+
+
+def slot_of(doc):
+    """The parse_wards slot of a handoff row's doc ('Pediatrics' is the peds slot)."""
+    return "peds" if doc == PEDS_DOC else doc if doc in SLOTS else None
+
+
+def email_names(emails, name, mrn, today):
+    """An update email is evidence that a patient is followed: an unquoted line naming them, in an email of the last
+    EMAIL_DAYS days, that is not a sign-off line (a sign-off is settled by the removal rules)."""
+    lo = (dt.date.fromisoformat(today) - dt.timedelta(days=EMAIL_DAYS)).isoformat()
+    for e in emails:
+        d = str(e.get("ts") or "")[:10]
+        if not d or d < lo or d > today:
+            continue
+        for ln in str(e.get("text") or "").splitlines():
+            t = ln.strip()
+            if not t or t.startswith((">", "&gt;")) or SIGNOFF.search(t):
+                continue
+            if names_line(t.lower(), name, mrn):
+                return True
+    return False
+
+
+def _ok_abs(v):
+    """An absent_runs entry as the state keeps it: [n, last counted run, first absent run]."""
+    return isinstance(v, list) and len(v) == 3 and isinstance(v[0], int) and not isinstance(v[0], bool) and v[0] >= 0 \
+        and isinstance(v[1], str) and isinstance(v[2], str)
 # the membership fields a same-day re-run restores (run_prev), the once-per-removal question memos among them
 RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan", "asked_plan_on", "asked_email_seen") + tuple(
     k for e in ("handoff", "as", "email", "roster") for k in ("asked_" + e, "asked_" + e + "_on", "asked_" + e + "_ev"))
@@ -1154,11 +1236,25 @@ def main():
     # the app final notes, from the start of the last run's day (Beirut); each entry names at most one record
     extra = resolve_removals(load_removals(a.service_lists, a.edits, state.get("date") if isinstance(state.get("date"), str) else "",
                                            today, svc), reg.p)
+    # dropped for absence on an earlier run and removed in the app since: an app removal like any other (it sticks); the
+    # archive date stays the drop day (off the list since then), and today's sources treat it as removed today
+    abs_app = set()
+    for pid, rec in reg.p.items():
+        if not rec.get("active") and rec.get("archived_reason") == ABSENT_REASON and (rec.get("archived") or "") < today:
+            last = latest_removal(pid, extra)
+            if last and not any(_after(q.get("updated_at"), last[0]) for q in extra.get("listed_by", {}).get(pid, [])):
+                rec["removed_at"] = last[0]; abs_app.add(pid)
+                rec["archived_reason"] = ("removed by a fellow in the service list (%s)" if last[1] == "svc" else
+                                          "removed by a fellow in the app (final note %s)") % _local_date(last[0])
+                flags.append("removed: %s (%s): %s (after the absence drop)" % (rec["name"], pid, rec["archived_reason"]))
     readded = {pid: e for pid, rec in reg.p.items() if app_removed(rec) for e in [app_readded(rec, pid, extra)] if e}
     for pid in readded:   # the way back: off the removal before the roster and yesterday's list are read
         reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""; reg.p[pid].pop("removed_at", None)
     evidence = {}   # app-removed pid -> what names them today (handoff row, AS order, update email, roster line)
     prior_active = [pid for pid, rec in reg.p.items() if rec.get("active")]
+    # dropped for absence on an earlier run: back on any source (below), with one settled 're-entered:' line
+    abs_back = {pid for pid, rec in reg.p.items() if not rec.get("active") and rec.get("archived_reason") == ABSENT_REASON
+                and (rec.get("archived") or "") < today}
     cand = []   # (pid, room, group, prov, fellow, tags)
     if roster:
         for r in roster:
@@ -1175,9 +1271,11 @@ def main():
                          prev.get("_fellow", ""), prev.get("_tags", [])))
     if not roster and not cold:
         flags.append("no ID Active Patients email today: yesterday's list carried forward as today's list (%d patients)" % len(cand))
-    removed_today = set()
+    removed_today = set(abs_app)
     for (pid, name, mrn, room, grp, prov, fellow, tags) in cand:
         rec = reg.p[pid]
+        if pid in abs_app:   # removed in the app after an absence drop: settled above, one line
+            continue
         if app_removed(rec) and rec["archived"] < today and pid not in readded:
             # removed in the app on an earlier day and on today's roster: kept off, one question (below)
             evidence.setdefault(pid, []).append({"kind": "roster", "room": room or "?", "date": removal_date(rec),
@@ -1213,6 +1311,12 @@ def main():
             touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
         census[pid]["reentered"] = "re-added in the app (service list %s)" % _local_date(readded[pid].get("updated_at"))
         flags.append("re-entered: %s %s" % (pid, census[pid]["reentered"]))
+    # dropped for absence: a service list patients[] entry read this run brings them back, as a roster line does
+    for pid in sorted(abs_back):
+        if pid not in census and pid in (extra.get("listed_by") or {}) and not reg.p[pid].get("active"):
+            rec = reg.p[pid]; prev = rec.get("synth", {})
+            rec["archived"] = None; rec["archived_reason"] = ""
+            touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
     # A removed patient re-enters (no longer frozen) when a source dated after the removal names them for ID:
     # an update email here, the AS list and the handoff Cs ID / UC ID rows below (an app removal: a question instead).
     for pid, rec in reg.p.items():
@@ -1501,39 +1605,6 @@ def main():
     notes = sorted(note_text(keyed[k]) for k in keyed if seen[k] == today)
     if notes:
         member_q.append({"kind": "note", "text": "App removals read as absent: " + "; ".join(notes)})   # every new one shown
-    for q in member_q:   # one place: a memo stands for a question that is in the final list
-        if q["kind"] == "readd":
-            r = reg.p[q["pid"]]; k = "asked_" + q["evidence"]
-            r[k] = q["removed_on"]; r[k + "_on"] = today; r[k + "_ev"] = q["ev_date"]
-            if q["evidence"] == "email":   # the lines quoted in the question, each with the day it was asked
-                sn0 = pre_run.get(q["pid"]) or {}
-                old = sn0.get("asked_email_seen") if sn0.get("asked_email") == q["removed_on"] and isinstance(sn0.get("asked_email_seen"), dict) else {}
-                if sn0.get("asked_email") == q["removed_on"] and not isinstance(sn0.get("asked_email_seen"), dict) and sn0.get("asked_email_ev"):
-                    # 12.12.2026: the first line memo after a memo from before the per-line keys: every line of today's
-                    # evidence dated on or before its evidence date was asked then, and is marked asked (never re-asked)
-                    old = {e["h"]: today for e in evidence.get(q["pid"], []) if e["kind"] == "email"
-                           and (e.get("date") or "") <= sn0["asked_email_ev"]}
-                r["asked_email_seen"] = dict({h: d for h, d in old.items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)},
-                                             **{h: today for h in q["lines"]})
-        elif q["kind"] == "plan_note":
-            reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
-    for pid, r in reg.p.items():   # every run: a line asked over 30 days ago is asked again; kept 60 days for the order
-        r.pop("asked_email_part", None)   # a saved place of an earlier version: no longer used
-        if isinstance(r.get("asked_email_seen"), dict):
-            keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)}
-            if keep != r["asked_email_seen"]:
-                r["asked_email_seen"] = keep   # kept even when empty: a pruned memo is never read as one of the old format
-    for q in member_q:   # no dose and no long dash ever reaches a question (recon.txt is checked by checks_R text)
-        for f in ("detail", "text"):
-            if isinstance(q.get(f), str):
-                q[f] = mask_doses(q[f])
-        if q.get("also"):
-            q["also"] = [mask_doses(x) for x in q["also"]]
-    mqp = os.path.join(a.out, "membership_q.json")
-    if member_q:
-        jdump(member_q, mqp)
-    elif os.path.exists(mqp):
-        os.remove(mqp)
 
     # Age (Chris, 30.11.2026): after 2b, so every census record (rule B re-entries from handoff rows too) gets it:
     # from the AS list by MRN, else the AS name match, else as given; the source is recorded.
@@ -1587,18 +1658,245 @@ def main():
         s = reg.p[pid].setdefault("synth", {})
         s["_room"], s["_group"], s["_fellow"], s["_tags"] = rec["room"], rec["group"], rec["fellow"], rec["tags"]
 
-    # 3b. Rule B: absence from every source alone never removes; it is reported and the patient stays on.
-    mail_all = "\n".join(e["text"] for e in emails).lower()
+    # 3b. Rule B: absence from every source is reported ("possibly gone") and the patient stays on, until the absence
+    # lasts ABSENT_K complete runs in a row (Chris 10.12.2026: "drop every patient dropped from the app. Otherwise, yes,
+    # 2 runs"): then the patient is dropped on that run (archived ABSENT_REASON). Present = on today's AS list, on today's
+    # roster or in a service list patients[] entry read this run, in a fresh row of any handoff doc, or on an unquoted
+    # line of an update email of the last EMAIL_DAYS days that is not a sign-off line. A run counts only
+    # when its sources look complete (each at least SLOT_KEEP of its baseline): today's AS list (dated after the last
+    # one), the roster and the service list patients[] (against their last good counts), and every handoff doc the
+    # patient needs (the four adult docs, the docs of the patient's last rows, the Pediatrics Handoff for a paediatric
+    # patient or one whose docs are not known); a doc's baseline is the larger of its last good reads and the census
+    # patients last seen in it. A short, failed or missing source pauses the count (neither counts nor resets it). A
+    # doc with fewer than SLOT_SEED good reads is seeding: the patient is recorded at 0, and the adult docs together must
+    # reach SLOT_KEEP of the largest total known (_ref). The state keeps the count (absent_runs) and the sources' memory
+    # (absent_slots), with a snapshot of both as they stood before the day's first run (_on, _was): a same-day re-run,
+    # with the same or other inputs, recomputes from that snapshot. An app-removed patient is off the census.
     as_names = [(q.get("mrn"), q.get("name") or "") for q in ((as_today or {}).get("patients") or [])]
-    for pid, rec in census.items():
+    try:
+        wst0 = load_opt(a.ward_stats) if a.ward_stats else None
+    except Exception:
+        wst0 = None
+    wst0 = wst0 if isinstance(wst0, dict) else None
+    raw_sl = state.get("absent_slots") if isinstance(state.get("absent_slots"), dict) else {}
+    was = raw_sl.get("_was") if raw_sl.get("_on") == today and isinstance(raw_sl.get("_was"), dict) else None
+    n_today = len([q for q in ((as_today or {}).get("patients") or []) if isinstance(q, dict)])
+    as_y_now = [(as_yday or {}).get("list_date"), len([q for q in ((as_yday or {}).get("patients") or []) if isinstance(q, dict)])]
+    if was is None:   # the first run of the day: the state as it stands is the morning's
+        was = {"sl": {k: v for k, v in raw_sl.items() if k not in ("_on", "_was")}, "runs": state.get("absent_runs"),
+               "adult": (state.get("run_stats") or {}).get("ward_rows"), "as": as_y_now}
+    m0 = was.get("sl") if isinstance(was.get("sl"), dict) else {}
+    _int = lambda x: isinstance(x, int) and not isinstance(x, bool)
+    base0 = {k: [x for x in v if _int(x)][-SLOT_RUNS:] for k, v in m0.items() if k in SLOTS and isinstance(v, list)}
+    base0 = {k: v for k, v in base0.items() if v}
+    docs0 = {k: [x for x in v if x in SLOTS] for k, v in (m0.get("_docs") if isinstance(m0.get("_docs"), dict) else {}).items()
+             if isinstance(v, list)}
+    lists0 = {k: v for k, v in (m0.get("_lists") if isinstance(m0.get("_lists"), dict) else {}).items() if _int(v)}
+    short0 = {k: v for k, v in (m0.get("_short") if isinstance(m0.get("_short"), dict) else {}).items()
+              if isinstance(v, list) and len(v) == 3 and _int(v[0]) and isinstance(v[1], str) and isinstance(v[2], list)}
+    ref0 = m0["_ref"] if _int(m0.get("_ref")) else (was.get("adult") if _int(was.get("adult")) else None)
+    # a doc reset by run.py absence-reset: its recent (short) size is its floor until it has SLOT_SEED good reads again
+    reset0 = {k: v for k, v in (m0.get("_reset") if isinstance(m0.get("_reset"), dict) else {}).items() if k in SLOTS and _int(v)}
+    raw_abs = was.get("runs")
+    abs0 = raw_abs if isinstance(raw_abs, dict) else {}
+    floors = {}   # census patients last seen in each doc, those already counted absent left out
+    for pid0, dl in docs0.items():
+        if pid0 in census and not (_ok_abs(abs0.get(pid0)) and abs0[pid0][0] >= 1):
+            for sl in dl:
+                floors[sl] = floors.get(sl, 0) + 1
+    for sl, v in reset0.items():
+        floors[sl] = max(floors.get(sl, 0), v)
+    w_ok = ward_complete(wst0, base0, ref0, floors)
+    # the last list: --as-yday as given; with none, the state's baseline as it stood in the morning (a finalized state
+    # of today already holds today's list as its baseline)
+    as_y = as_y_now if a.as_yday else (was.get("as") if isinstance(was.get("as"), list) and len(was["as"]) == 2 else [None, 0])
+    y_date, n_prev = (as_y[0] if isinstance(as_y[0], str) else None), (as_y[1] if _int(as_y[1]) else 0)
+    t_date = (as_today or {}).get("list_date") if isinstance((as_today or {}).get("list_date"), str) else None
+    as_new = bool(t_date) and (not y_date or t_date > y_date)   # the same list again (or an older one) is no new evidence
+    as_ok = bool(as_today) and not a.as_missing and n_today > 0 and as_new and (not n_prev or n_today >= SLOT_KEEP * n_prev)
+    n_ro = len(roster or [])
+    ro_ok = n_ro > 0 and (not lists0.get("roster") or n_ro >= SLOT_KEEP * lists0["roster"])
+    sv_pts = (svc or {}).get("patients") if isinstance((svc or {}).get("patients"), list) else None
+    n_sv = len([q for q in sv_pts if isinstance(q, dict)]) if sv_pts is not None else 0   # missing or unreadable: 0
+    sv_ok = n_sv > 0 and (not lists0.get("svc") or n_sv >= SLOT_KEEP * lists0["svc"])
+    absent = {k: list(v) for k, v in abs0.items() if k in census and _ok_abs(v)}
+    bad_abs = sorted(str(k) for k, v in abs0.items() if not _ok_abs(v))
+    if bad_abs or (raw_abs is not None and not isinstance(raw_abs, dict)):
+        member_q.append({"kind": "note", "text": "State absent_runs had %d malformed entr%s (%s): read as not counted"
+                         % (len(bad_abs) or 1, "y" if len(bad_abs) <= 1 else "ies", ", ".join(bad_abs[:5]) or "not a dict")})
+    listed = set(extra.get("listed_by") or {})
+    paused, dropped_today, docs1, gone_today = set(), set(), {}, 0
+    for pid, rec in list(census.items()):
+        rows = rec.get("ward_rows") or []   # any row in any handoff doc, dated or not (any mention is presence)
+        seen_docs = sorted({slot_of(w.get("doc")) for w in rows} - {None})
+        docs1[pid] = seen_docs or docs0.get(pid)
         if rec.get("first_seen_today") or reg.p[pid].get("first_seen") == today:
             continue
         on_as = bool(rec.get("as_orders")) or any((m and m == rec.get("mrn")) or name_sim(n, rec["name"]) >= 0.67 for m, n in as_names)
-        in_ho = any(row_is_fresh(w, today) for w in rec.get("ward_rows") or [])
-        in_mail = any(names_line(ln, rec["name"], rec.get("mrn")) for ln in mail_all.splitlines() if ln.strip())
-        if not (on_as or in_ho or in_mail):
-            rec["possibly_gone"] = True
-            flags.append("possibly gone: %s absent from AS list, handoffs and emails" % pid)
+        in_mail = email_names(emails, rec["name"], rec.get("mrn"), today)
+        on_list = "roster" in (rec.get("provenance") or []) or pid in listed
+        if on_as or rows or in_mail or on_list:
+            absent.pop(pid, None)
+            continue
+        gone_today += 1
+        paed = "paeds" in (rec.get("tags") or []) or str(rec.get("room") or "").upper().startswith(("NICU", "PICU"))
+        need = (set(ADULT_SLOTS) | set(docs0.get(pid) or []) | ({"peds"} if paed or docs0.get(pid) is None else set()))
+        docs_ok = bool(w_ok) and all(w_ok.get(sl) for sl in need)
+        if as_ok and ro_ok and sv_ok and docs_ok:
+            seeding = any(len(base0.get(sl) or []) < SLOT_SEED for sl in need)
+            e = absent.get(pid) or [0, "", today]
+            if e[1] != today:   # counted once per day (the morning snapshot never holds today's count)
+                e = [e[0] + (0 if seeding else 1), today, e[2] or today]
+            absent[pid] = e
+            if e[0] >= ABSENT_K:
+                r0 = reg.p[pid]
+                r0["active"] = False; r0["archived"] = today; r0["archived_reason"] = ABSENT_REASON
+                removed_today.add(pid); dropped_today.add(pid)
+                archived_today.append("%s (%s)" % (r0["name"], pid))
+                flags.append("removed: %s (%s): %s from the AS list, the roster and service list, every handoff and the "
+                             "update emails (since %s)" % (r0["name"], pid, ABSENT_REASON, ddmm(e[2])))
+                member_q.append({"kind": "dropped", "pid": pid, "name": r0["name"], "mrn": r0.get("mrn") or "",
+                                 "room": rec.get("room") or "?", "since": e[2], "runs": ABSENT_K})
+                del census[pid]; absent.pop(pid, None); docs1.pop(pid, None)
+                continue
+        elif pid in absent:   # the count is paused today: say which source
+            paused |= ({"AS list"} if not as_ok else set()) | ({"roster"} if not ro_ok else set()) | ({"service list"} if not sv_ok else set())
+            paused |= {sl for sl in need if not w_ok.get(sl)} if w_ok else {"handoff stats"}
+        rec["possibly_gone"] = True
+        flags.append("possibly gone: %s absent from AS list, handoffs and emails" % pid)
+    for pid in sorted(abs_back & set(census)):   # back after an absence drop: one settled line, a membership fact only
+        reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""
+        k = next((i for i, f in enumerate(flags) if f.startswith("re-entered: %s " % pid)), None)
+        if k is not None:
+            flags[k] += " (back after absence drop)"
+        else:
+            how = "on today's roster" if "roster" in (census[pid].get("provenance") or []) else \
+                "in the service list" if pid in (extra.get("listed_by") or {}) else "on today's sources"
+            flags.append("re-entered: %s %s (back after absence drop)" % (pid, how))
+    if dropped_today:   # one line per dropped patient: its 'kept:' line (rule B) goes, the 'removed:' line says it
+        flags[:] = [f for f in flags if not any(f.startswith("kept: %s (%s) " % (reg.p[p]["name"], p)) for p in dropped_today)]
+    if dropped_today:   # the drop is settled: no question about the same patient's departure on the same run
+        gone_q = [q for q in member_q if q.get("kind") == "plan_note" and q.get("pid") in dropped_today]
+        member_q[:] = [q for q in member_q if q not in gone_q]
+        flags[:] = [f for f in flags if not any(f.startswith("asked: %s (%s) app plan note" % (reg.p[q["pid"]]["name"], q["pid"]))
+                                                 for q in gone_q)]
+    def base_of(sl):
+        return max((base0.get(sl) or []) + [floors.get(sl, 0)])
+    if paused:
+        why = []
+        for sl in sorted(paused):
+            if sl in SLOTS:
+                st0 = _slot(wst0, sl)
+                why.append("the %s doc (%s, %d rows; baseline %s)" % (sl, st0["status"], st0["rows"], base_of(sl) or "none"))
+            elif sl == "AS list":
+                why.append(("the AS list (%d patients dated %s; the last one %d dated %s)" % (n_today, t_date or "?", n_prev, y_date or "?"))
+                           if as_today and not a.as_missing else "no AS list")
+            elif sl == "roster":
+                why.append("the roster (%d lines; the last one %s)" % (n_ro, lists0.get("roster") or "none") if n_ro else "no roster")
+            elif sl == "service list":
+                why.append("the service list (%d patients; the last one %s)" % (n_sv, lists0.get("svc") or "none") if n_sv else "no service list patients")
+            else:
+                why.append("no handoff read stats")
+        flags.append("absence count paused: " + "; ".join(why))
+        member_q.append({"kind": "note", "text": "Absence count paused today: " + "; ".join(why)})
+    if absent:
+        state["absent_runs"] = {k: absent[k] for k in sorted(absent)}
+    else:
+        state.pop("absent_runs", None)
+    # the sources' memory, kept whoever is absent: each doc's good reads (status read, not short), the last SLOT_RUNS;
+    # the largest adult total (_ref); the docs of each census patient's last rows (_docs); the last good roster and
+    # service list counts (_lists); the sources read short on consecutive runs (_short); the morning snapshot (_was)
+    nb = {k: list(v) for k, v in base0.items()}
+    for sl, good in (w_ok or {}).items():
+        if good:
+            nb[sl] = (nb.get(sl, []) + [_slot(wst0, sl)["rows"]])[-SLOT_RUNS:]
+    ad = list(ADULT_SLOTS)
+    if w_ok and all(w_ok.get(sl) for sl in ad):
+        tot = sum(_slot(wst0, sl)["rows"] for sl in ad)
+        nb["_ref"] = max(tot, ref0 or 0)
+    elif ref0:
+        nb["_ref"] = ref0
+    dk = {k: v for k, v in docs1.items() if k in census and v}
+    if dk:
+        nb["_docs"] = {k: dk[k] for k in sorted(dk)}
+    li = dict(lists0)
+    if ro_ok:
+        li["roster"] = n_ro
+    if sv_ok:
+        li["svc"] = n_sv
+    if li:
+        nb["_lists"] = li
+    rs = {sl: v for sl, v in reset0.items() if len(nb.get(sl) or []) < SLOT_SEED}   # until SLOT_SEED good reads again
+    if rs:
+        nb["_reset"] = rs
+    # sources that paused the count on consecutive runs (read short, or missing, failed or empty), with the rows of the
+    # short reads (the size a reset takes as the doc's floor): after SHORT_NOTE runs, one settled [note] per run while a
+    # census patient is absent from every source; with no read stats, the docs' streaks stand
+    sh = {}
+    cur = {}
+    for sl in (SLOTS if w_ok else ()):
+        st0 = _slot(wst0, sl)
+        if not w_ok.get(sl):
+            cur[sl] = ("the %s doc at %d vs baseline %s" % (sl, st0["rows"], base_of(sl) or "none")) if st0["status"] == "read" and st0["rows"] > 0 \
+                else "the %s doc %s" % (sl, "missing" if st0["status"] == "missing" else "failed or empty")
+        else:
+            cur[sl] = None
+    cur["roster"] = None if ro_ok else ("the roster at %d vs baseline %s" % (n_ro, lists0.get("roster")) if n_ro else "the roster missing or empty")
+    cur["service list"] = None if sv_ok else ("the service list at %d vs baseline %s" % (n_sv, lists0.get("svc")) if n_sv
+                                              else "the service list missing or empty")
+    for src in set(short0) | set(cur):
+        if src not in cur:
+            if src in SLOTS:
+                sh[src] = short0[src]    # not read today (no stats): the streak stands
+        elif cur[src]:
+            n0, since, rows0 = short0.get(src, [0, today, []])
+            st0 = _slot(wst0, src) if src in SLOTS else {"status": "read", "rows": n_ro if src == "roster" else n_sv}
+            got = [st0["rows"]] if st0["status"] == "read" and st0["rows"] > 0 else []
+            sh[src] = [n0 + 1, since, ([x for x in rows0 if _int(x)] + got)[-SLOT_RUNS:]]
+            if n0 + 1 >= SHORT_NOTE and gone_today:   # only while a census patient is absent from every source
+                member_q.append({"kind": "note", "text": "Absence count paused: %s for %d runs (since %s); fix the source or edit the "
+                                 "roster; if it is smaller for good: run.py absence-reset --doc %s" % (cur[src], n0 + 1, ddmm(since),
+                                                                                                       "svc" if src == "service list" else src)})
+    if sh:
+        nb["_short"] = sh
+    if nb or absent or abs0 or raw_abs is not None:
+        nb.update({"_on": today, "_was": was})
+        state["absent_slots"] = nb
+    else:
+        state.pop("absent_slots", None)
+    for q in member_q:   # one place: a memo stands for a question that is in the final list
+        if q["kind"] == "readd":
+            r = reg.p[q["pid"]]; k = "asked_" + q["evidence"]
+            r[k] = q["removed_on"]; r[k + "_on"] = today; r[k + "_ev"] = q["ev_date"]
+            if q["evidence"] == "email":   # the lines quoted in the question, each with the day it was asked
+                sn0 = pre_run.get(q["pid"]) or {}
+                old = sn0.get("asked_email_seen") if sn0.get("asked_email") == q["removed_on"] and isinstance(sn0.get("asked_email_seen"), dict) else {}
+                if sn0.get("asked_email") == q["removed_on"] and not isinstance(sn0.get("asked_email_seen"), dict) and sn0.get("asked_email_ev"):
+                    # 12.12.2026: the first line memo after a memo from before the per-line keys: every line of today's
+                    # evidence dated on or before its evidence date was asked then, and is marked asked (never re-asked)
+                    old = {e["h"]: today for e in evidence.get(q["pid"], []) if e["kind"] == "email"
+                           and (e.get("date") or "") <= sn0["asked_email_ev"]}
+                r["asked_email_seen"] = dict({h: d for h, d in old.items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)},
+                                             **{h: today for h in q["lines"]})
+        elif q["kind"] == "plan_note":
+            reg.p[q["pid"]]["asked_plan"] = q["at"]; reg.p[q["pid"]]["asked_plan_on"] = today
+    for pid, r in reg.p.items():   # every run: a line asked over 30 days ago is asked again; kept 60 days for the order
+        r.pop("asked_email_part", None)   # a saved place of an earlier version: no longer used
+        if isinstance(r.get("asked_email_seen"), dict):
+            keep = {h: d for h, d in r["asked_email_seen"].items() if isinstance(d, str) and d > _days_before(today, 2 * EMAIL_SEEN_DAYS)}
+            if keep != r["asked_email_seen"]:
+                r["asked_email_seen"] = keep   # kept even when empty: a pruned memo is never read as one of the old format
+    for q in member_q:   # no dose and no long dash ever reaches a question (recon.txt is checked by checks_R text)
+        for f in ("detail", "text"):
+            if isinstance(q.get(f), str):
+                q[f] = mask_doses(q[f])
+        if q.get("also"):
+            q["also"] = [mask_doses(x) for x in q["also"]]
+    mqp = os.path.join(a.out, "membership_q.json")
+    if member_q:
+        jdump(member_q, mqp)
+    elif os.path.exists(mqp):
+        os.remove(mqp)
 
     # 4. Pending continuity check (non-blocking).
     pend_lines = []
@@ -1728,9 +2026,9 @@ def main():
     if npeds or pst:
         state["run_stats"]["ward_rows_peds"] = npeds
         state["run_stats"]["peds_left_out"] = bool(peds_out)
-    for pid, r in reg.p.items():   # what a same-day re-run restores first (see the load): app removals and their memos only
+    for pid, r in reg.p.items():   # what a same-day re-run restores first (see the load): app removals, absence drops, memos
         cur = {f: r[f] for f in RUN_FIELDS if f in r}
-        if pid in pre_run and cur != pre_run[pid] and any(str(x.get("archived_reason") or "").startswith(APP_REMOVAL) or
+        if pid in pre_run and cur != pre_run[pid] and any(str(x.get("archived_reason") or "").startswith(APP_REMOVAL + (ABSENT_REASON,)) or
                                                           any(k.startswith("asked_") for k in x) for x in (cur, pre_run[pid])):
             r["run_prev"] = dict(pre_run[pid], _date=today)
     jdump(state, os.path.join(a.out, "state_matched.json"))
