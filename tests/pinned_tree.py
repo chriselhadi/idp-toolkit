@@ -301,7 +301,7 @@ def without_vital_cultures(outputs):
     """{relpath: bytes} with the change of 13.12.2026 taken out, for a differential against a commit before it: the
     IDP Culture Alerts Drive file (out/post_ops/NN_culture_alerts.json, culture_alerts_none.txt, culture_alerts_part*.txt
     and its INDEX.txt line) left out on every side; recon.txt without its VITAL CULTURES section; recon.json without its
-    "vital" key; the run log's VITAL CULTURES line out and its two reworded culture alerts lines kept to their counts;
+    "vital" key; the run log's VITAL CULTURES lines out and its two reworded culture alerts lines kept to their counts;
     "the rebuilt file is filed" / "kept" of the post rebuild note read alike. Every other file unchanged."""
     res = {}
     for k, v in outputs.items():
@@ -325,6 +325,8 @@ def without_vital_cultures(outputs):
                 if l.startswith("VITAL CULTURES (email"):
                     if out and out[-1] == "":
                         out.pop()
+                    continue
+                if l.startswith("VITAL CULTURES records read:"):
                     continue
                 for i, rx in enumerate(_RUN_LOG_REWORDED):
                     m = rx.match(l)
