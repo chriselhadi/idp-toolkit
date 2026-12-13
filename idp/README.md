@@ -32,6 +32,7 @@ Runs in a fresh cloud container each morning: `bash bootstrap.sh <repo_url> /tmp
 | `datamodel.py` (stage 2, 10.12.2026) | `parse_abx` reads segments with their own route and frequency (a regimen change): per segment regimen, course and regimen day counts (phase); `split_segment`, `dates_only`, `dates_only_line` for the renderers, the validator, the Feed `Segments` column (schema 7) and `idp10.abx_row`; no doses |
 | `phonetic.py` | Phonetic name keys (Chris 08.12.2026): one key for the spellings of a name that sound alike (Marie / Mary, Fatima / Fatmeh). FLAG ONLY: match.py never links by sound; it writes `phonetic candidate: ... NOT linked, flag only (age, sex, MRN facts)` lines into flags.txt for the roster and synthesis agent to resolve |
 | `segdates.py` | Course segment dates across the new year (08.12.2026): the start against today, the end against its own start (20/12-03/01 runs into the next year); used by validate_synth, datamodel, render and render_wa |
+| `cultures_hist.py` | Historical, unverified culture rows (Chris 13.12.2026): the archive's `Historical (unverified)` tab (`in/cx_historical.json`) -> `out/cultures_historical.txt` (headed `HISTORICAL, UNVERIFIED`, census patients by MRN, every line tagged `(unverified historical: <source>)`, clashes with `Finalised results` or a daily Cultures file dropped); patient history only, never cultures.json, the Feed, alerts or membership; absent file: nothing read |
 
 ## Dry run
 

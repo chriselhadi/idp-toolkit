@@ -62,6 +62,11 @@ prep (after the morning gather; inputs under in/):
                  fellow edited <updated_at>"; a source only (the output rules and their checks apply to the synthesis);
                  no service list: yesterday's out/fellow_edits.* removed
   cultures       in/cultures.txt (--archive in/cx_archive.json) -> out/cultures.json, out/cultures_packets.txt
+  historical     in/cx_historical.json (the archive's 'Historical (unverified)' tab, Chris 13.12.2026) ->
+                 out/cultures_historical.txt/.json (cultures_hist.py): rows of census patients by MRN, clashes with
+                 'Finalised results' or a daily Cultures file dropped, every line tagged '(unverified historical:
+                 <source>)'; patient history only, never cultures.json, the Feed, alerts, membership, age or room;
+                 absent: not read, nothing written; missing, empty or unreadable tab: a [note] run item, never a failure
   base           idp10 base -> synth_base.py
   vqueue         in/reg_Verification.json -> out/vqueue.txt
   review         in/feed_now/review.json -> out/review_open.txt (if read)
@@ -600,6 +605,7 @@ def prep_steps(a, S):
                            "--archive", S.opt("in", "cx_archive.json")], ok="CULTURES OK")
     else:
         S.note("cultures", "no in/cultures.txt: cultures not read")
+    historical_cultures(S, D)   # Chris 13.12.2026: patient history only, its own files; never a failure
     base_fail = None
     if a.skip_base:   # T3: the base by hand; every other prep step still runs
         S.note("base", "SKIPPED (--skip-base): %s" % ("synth_base.py kept as it is" if S.has("synth_base.py")
@@ -656,6 +662,34 @@ def prep_steps(a, S):
 
 
 # ------------------------------------------------------------------ build
+def historical_cultures(S, D):
+    """prep (Chris 13.12.2026): in/cx_historical.json, the archive's 'Historical (unverified)' tab, ->
+    out/cultures_historical.txt/.json (cultures_hist.py). Absent: nothing written (a stale copy removed). A missing,
+    empty or unreadable tab, or any error, is a [note] run item, never a stage failure."""
+    try:
+        import cultures_hist
+        notes, items = cultures_hist.prep_step(S.work, D, S.logs)
+    except Exception as e:
+        notes, items = [], ["[note] Historical cultures not read: error %s: %s" % (e.__class__.__name__, str(e)[:160])]
+    for l in notes:
+        S.note("historical cultures", l[:300])
+    if items:
+        add_run_items(S, items, append=True)
+        S.note("historical cultures", "%d [note] run item(s) in out/run_items_prep.txt" % len(items))
+
+
+def historical_log(S):
+    """post (Chris 13.12.2026): 'HISTORICAL cultures read: N rows, M for census patients, K dropped as clashes'
+    appended to out/run_log.txt when prep read the tab today; never stops post."""
+    try:
+        import cultures_hist
+        line = cultures_hist.post_log(S.work)
+    except Exception as e:
+        line = "WARN not written (%s: %s)" % (e.__class__.__name__, str(e)[:120])
+    if line:
+        S.note("historical cultures", "run log: " + line)
+
+
 def write_age_items(S, validate_out):
     """Chris, 30.11.2026: 'WARN [note] age: ...' lines of validate_synth (a one_liner age prefix that differs from the AS
     list age) become run items in out/run_items_build.txt, rewritten each build; post hands them to recon --items."""
@@ -893,6 +927,7 @@ def post(a, S):
     argv += ["--run-log", S.p("out", "run_log.txt"), "--keep-state"]   # 29.11.2026: routes, hold counters into the state
     S.run("recon", argv, ok="RECON OK")
     S.run("checks_R recon", [T("checks_R.py"), "text", S.p("out", "recon.txt")], ok="CHECKS R OK")
+    historical_log(S)   # Chris 13.12.2026: the counts line, only when prep read in/cx_historical.json
     # state for tomorrow: a patch on the morning's chain, or a full base (T5: post decides, the INDEX says why)
     a.full_reasons = full_base_reasons(S, D)
     shutil.rmtree(S.p("out", "patch_parts"), ignore_errors=True)
