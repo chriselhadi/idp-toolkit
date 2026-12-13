@@ -273,15 +273,26 @@ header, an attribution) leaves the list undated. parse_as writes the date as `li
 quoted from <date>, not today`, even when byte-identical to yesterday's list), no readable date (other languages'
 month names, a US-style 12/13/2026), or a nested quote of unknown form.
 
-Reply guard: a message is a reply or forward when it has an In-Reply-To or References header, a `Re:`/`Fw:`/`Fwd:`/
-`TR:`/`WG:`/`AW:`/`RV:` subject, or a quote marker or quoted header in its body (parse_as writes the evidence as
-`reply`). For a reply or forward an inline or plain-text table outside the quote is not taken as today's list: `AS
-GATE WAIT: reply or forward without an attachment dated today or a readable quoted date: fetch the attachment or
-wait`. A pharmacist's own list e-mail is an original message or carries an attachment; a reply with only an inline
-table needs a human look, the run then searches again and at 08:00 goes to `--as-missing`. Attachments keep their
-ranking and acceptance (an xlsx in a reply still passes), and an original message with its own table is unchanged.
-Always download the attachments the message lists (spec rule, added separately). An as_today.json parsed before
-this rule with a quoted source WAITs until parse_as is re-run.
+Reply guard: a message is a reply or forward when it has an In-Reply-To or References header, a reply/forward
+subject prefix (`Re:`, `RE:`, `RES:`, `RIF:`, `R:`, `Fw:`, `Fwd:`, `TR:`, `WG:`, `AW:`, `RV:`, `SV:`, `VS:`, `I:`, `ENC:`,
+`VB:`, `Doorst:`, `PD:`, Arabic `رد:`, `إعادة توجيه:`, `تحويل:`, after any `[EXTERNAL]`-style tags), a forwarded message
+attached (message/rfc822), or in its body an `On ... wrote:` line (and its localized forms), an original or
+forwarded-message line, or a quoted header block (consecutive label lines with a From and a Sent/Date label, also in
+French, German, Dutch, Italian, Spanish and Arabic). A bare `<blockquote>` (Gmail indent), a lone `From:`/`De:` line, a
+rule of underscores or a `--- x ---` line are not evidence: an original message with them is read exactly as before
+(no false WAIT on an original). parse_as writes the evidence as `reply`. For a reply or forward an inline or
+plain-text table outside the quote is not taken as today's list: `AS GATE WAIT: reply or forward without an attachment
+dated today or a readable quoted date: fetch the attachment or wait`. A pharmacist's own list e-mail is an original
+message or carries an attachment; a reply with only an inline table needs a human look, the run then searches again
+and at 08:00 goes to `--as-missing`. Attachments keep their ranking and acceptance (an xlsx in a reply still passes),
+and an original message with its own table is unchanged. A list inside a forwarded message (message/rfc822 part) is
+dated by that message's Date (`forwarded` in as_today.json) and passes only when that is today. Always download the
+attachments the message lists (spec rule, added separately). An as_today.json parsed before this rule WAITs when its
+source is a quoted part and its subject is a reply's.
+
+Known residual risks (not handled): an original message that pastes yesterday's table under a signature dated today;
+an attachment whose filename carries an older date (it still ranks above a quoted table); an undated .htm attachment
+in a reply.
 
 **AS list deadline (rule C).** No AS list by 08:00 Beirut: `run.py prep --as-missing`. match.py takes
 rooms from `in/as_yday.json` (or the state's last list), changes no membership from it and computes no

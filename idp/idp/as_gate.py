@@ -16,15 +16,18 @@ otherwise is noted, since replies into old threads keep stale subjects); another
 a nested quote without its own header: AS GATE WAIT with the reason, and at the deadline the run goes to
 --as-missing. A quoted list identical to yesterday's therefore never passes unless the quoted message is today's.
 
-Reply guard (13.12.2026): a reply or forward (In-Reply-To/References, a Re:/Fw:/AW:/TR:... subject, or a quote in the
-body) whose list is an inline or plain-text table outside the quote is not today's list: AS GATE WAIT ("reply or
+A list in a forwarded message (message/rfc822 part) is dated by that message's Date and passes only when it is today.
+
+Reply guard (13.12.2026): a reply or forward (In-Reply-To/References, a Re:/Fw:/AW:/TR:/I:/ENC:/... subject, a
+forwarded message attached, or in the body an 'On ... wrote:' line, an original/forwarded-message line or a quoted
+header block) whose list is an inline or plain-text table outside the quote is not today's list: AS GATE WAIT ("reply or
 forward without an attachment dated today or a readable quoted date"). A pharmacist's own list e-mail is an original
 message or carries an attachment; attachments keep their ranking and acceptance.
 """
 import sys, json, os, re
 
-# a reply or forward subject (parse_as.REPLY_SUBJ_RE); kept here for an as_today.json written before the reply guard
-REPLY_SUBJ = re.compile(r"^\s*(?:\[[^\]]*\]\s*)?(?:re|fw|fwd|tr|wg|aw|rv|sv|vs|r)\s*(?:\[\d+\])?\s*:", re.I)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from parse_as import REPLY_SUBJ_RE  # noqa: E402   a reply or forward subject, also for a file parsed before the guard
 
 
 def key(a):
@@ -43,7 +46,15 @@ def main():
     dmy = "%s.%s.%s" % (day[8:10], day[5:7], day[:4])
     received = a.get("received_date")
     note = ""
-    if src.endswith("(quoted part)"):
+    reply = a.get("reply") or (REPLY_SUBJ_RE.match(a.get("subject") or "") and "subject " + (a.get("subject") or "").split(":")[0] + ":")
+    fw = a.get("forwarded")
+    if fw is not None:
+        fd = a.get("list_date")
+        if fw.get("reason") or not fd or fd != day:
+            print("AS GATE WAIT: the AS list is in a forwarded message (%s): %s; not received today (%s)"
+                  % (src, fw.get("reason") or "list forwarded from %s, not today" % fd, dmy)); return 3
+        note = "; forwarded, dated %s" % fd
+    elif src.endswith("(quoted part)") and (a.get("quoted") or reply):
         q = a.get("quoted")
         qd = a.get("list_date") if q else None
         pre = "AS GATE WAIT: the AS list is only in the quoted part of the email (%s): " % src
@@ -57,9 +68,9 @@ def main():
             print(pre + "list quoted from %s, not today (%s; the quoted Sent:/Date: date)%s; not received today"
                   % (qd, dmy, "; its subject is dated %s" % subj if subj and subj != qd else "")); return 3
         note = "; quoted, sent %s" % qd + ("; note: %s" % q["note"] if q.get("note") else "")
-    if src in ("inline html", "plain text") and (a.get("reply") or REPLY_SUBJ.match(a.get("subject") or "")):
+    if src in ("inline html", "plain text") and reply:
         print("AS GATE WAIT: reply or forward without an attachment dated today or a readable quoted date: fetch the "
-              "attachment or wait (%s; source %s)" % (a.get("reply") or "subject " + (a.get("subject") or "").split(":")[0] + ":", src))
+              "attachment or wait (%s; source %s)" % (reply, src))
         return 3
     dated = any(dmy in str(x or "") for x in (a.get("subject"), src, a.get("filename_date")))
     if received and received != day:

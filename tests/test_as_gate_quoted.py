@@ -35,7 +35,15 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "AS GATE QUOTED
       'From:/Date:' above the table. A reply carrying an xlsx dated today passes despite a stale quote; an original
       message (no Re:, no In-Reply-To) with its own table passes; a reply with no Re: subject but an In-Reply-To
       header and its own table WAITs
-  D1  against the code before this change (pinned): every fixture whose list is not from a quoted part and not a reply
+  Q14 review round 4. Original messages read exactly as before (OK): a Gmail indent <blockquote> around the table, a
+      'From: Pharmacy Department' or 'De: la pharmacie' line above it, a plain-text list under a rule of underscores
+      or a '--- AS list ---' line. Forward as attachment (message/rfc822) dated by the forwarded message: yesterday's
+      inline table or undated xlsx inside it WAITs (fresh subject, no subject date, FW: subject); a today xlsx next to
+      it passes. A header written as a table (Arabic labels) between a Gmail quote of today and yesterday's table
+      WAITs, also inside a further blockquote. Forward detection: an Arabic Outlook for Mac forward
+      ('إعادة توجيه:'), an Italian 'I:' forward, a Thunderbird Italian forward on its own: WAIT
+  D1  against the code before this change (pinned): every fixture whose list is not from a quoted part, not a reply and
+      not a forward (no message/rfc822 part)
       gives a byte-identical as_today.json and the same gate result
   Q11 an as_today.json written before this fix (quoted source, no 'quoted' key): WAIT, asks to re-run parse_as
 """
@@ -336,6 +344,74 @@ a, rc, msg = eml2("q13_inreplyto_own_table", "AS List 13.12.2026", html="<div>th
                   extra={"In-Reply-To": "<prev@example.invalid>"})
 ok("q13_in_reply_to_own_table_wait", rc == 3 and a.get("reply") == "In-Reply-To" and "reply or forward" in msg, (rc, msg, a.get("reply")))
 
+# Q14 review round 4
+def mk(name, subject, html=None, plain=None, atts=(), date_hdr=T13, hdrs=None, inner_only=False):
+    m = EmailMessage()
+    m["From"] = "Pharmacy Tester <pharmacy@example.invalid>"; m["To"] = "user@example.invalid"
+    m["Subject"] = subject; m["Date"] = date_hdr
+    for k, v in (hdrs or {}).items():
+        m[k] = v
+    if plain is not None and html is not None:
+        m.set_content(plain); m.add_alternative(html, subtype="html")
+    elif html is not None:
+        m.set_content(html, subtype="html")
+    else:
+        m.set_content(plain or "")
+    for at in atts:
+        if isinstance(at, EmailMessage):
+            m.add_attachment(at)
+        else:
+            m.add_attachment(at[1], maintype="application", subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet", filename=at[0])
+    if inner_only:
+        return m
+    p = os.path.join(W, name + ".eml"); open(p, "wb").write(bytes(m))
+    a, out = parse(p)
+    rc, msg = gate(p[:-4] + ".json", "MISSING", "2026-12-13")
+    return a, rc, msg
+
+
+ORIG = "AS List 13.12.2026"
+for nm, kw in (("q14_orig_gmail_indent_bq", dict(html='<div>List:</div><blockquote style="margin:0 0 0 40px;border:none;padding:0px">' + table(ROWS_A) + "</blockquote>")),
+               ("q14_orig_from_line", dict(html="<div>From: Pharmacy Department</div>" + table(ROWS_A))),
+               ("q14_orig_de_line", dict(html="<p>De: la pharmacie</p>" + table(ROWS_A))),
+               ("q14_orig_plain_underscore", dict(plain="AS list\n" + "_" * 20 + "\n" + PT)),
+               ("q14_orig_plain_dashes", dict(plain="--- AS list ---\n" + PT))):
+    a, rc, msg = mk(nm, ORIG, **kw)
+    ok(nm + "_ok", rc == 0 and "reply" not in a and "quoted" not in a, (rc, msg, a.get("source_used")))
+Y12 = "Sat, 12 Dec 2026 07:54:00 +0200"
+inner = mk("", "AS List 12.12.2026", html=KINDLY + table(ROWS_A), date_hdr=Y12, inner_only=True)
+inner_x = mk("", "AS List 12.12.2026", html=KINDLY, atts=[("AS list.xlsx", xlsx(ROWS_A))], date_hdr=Y12, inner_only=True)
+for nm, subj, att in (("q14_rfc822_fresh_subject", ORIG, inner), ("q14_rfc822_nosubject", "AS List", inner),
+                      ("q14_rfc822_fw_subject", "FW: AS List 12.12.2026", inner), ("q14_rfc822_inner_undated_xlsx", ORIG, inner_x)):
+    a, rc, msg = mk(nm, subj, html="<div>see attached</div>", atts=[att])
+    ok(nm + "_wait", rc == 3 and a["source_used"].startswith("forwarded message ") and a["list_date"] == "2026-12-12"
+       and "list forwarded from 2026-12-12, not today" in msg, (rc, msg, a.get("source_used")))
+a, rc, msg = mk("q14_xlsx_today_plus_rfc822", ORIG, html="<div>see attached</div>", atts=[("AS list 13.12.2026.xlsx", xlsx(ROWS_B)), inner])
+ok("q14_xlsx_today_beside_forwarded_ok", rc == 0 and a["source_used"] == "attachment:AS list 13.12.2026.xlsx", (rc, msg))
+GWT = ('<div class="gmail_quote"><div class="gmail_attr">On Sun, Dec 13, 2026 at 7:10 AM Ward &lt;w@example.invalid&gt; wrote:<br></div>'
+       '<blockquote class="gmail_quote">')
+ARTBL = ('<table><tr><td>من:</td><td>Pharmacy</td></tr><tr><td>تاريخ الإرسال:</td>'
+         '<td>السبت، 12 ديسمبر 2026 07:54</td></tr>'
+         '<tr><td>الموضوع:</td><td>AS List 12.12.2026</td></tr></table>')
+for nm, html in (("q14_gm_today_inner_hdr_table", KINDLY + GWT + ARTBL + table(ROWS_A) + "</blockquote></div>"),
+                 ("q14_gm_today_bq_inner_hdr_table", KINDLY + GWT + '<blockquote type="cite">' + ARTBL + table(ROWS_A) + "</blockquote></blockquote></div>")):
+    a, rc, msg = mk(nm, "Re: AS List", html=html)
+    ok(nm + "_wait", rc == 3 and a["list_date"] is None and ("nested quote of unknown form" in msg or "no readable Sent:/Date:" in msg), (rc, msg))
+ARMAC = ('<div id="mail-editor-reference-message-container"><b>من: </b>Pharmacy<br><b>التاريخ: </b>'
+         'السبت، 12 ديسمبر 2026 07:54<br><b>إلى: </b>Ward<br>'
+         '<b>الموضوع: </b>AS List 12.12.2026<br><br></div>')
+ITMAC = ARMAC.replace("من", "Da").replace("التاريخ", "Data").replace(
+    "السبت، 12 ديسمبر", "sabato 12 dicembre")
+TBIT = ('<div class="moz-forward-container">-------- Messaggio Inoltrato --------<table class="moz-email-headers-table"><tbody>'
+        '<tr><th>Oggetto: </th><td>AS List 12.12.2026</td></tr><tr><th>Data: </th><td>Sat, 12 Dec 2026 07:54:00 +0200</td></tr>'
+        '<tr><th>Mittente: </th><td>Pharmacy</td></tr></tbody></table><br>' + table(ROWS_A) + "</div>")
+for nm, subj, html in (("q14_ar_mac_fwd", "إعادة توجيه: AS List 12.12.2026", KINDLY + ARMAC + table(ROWS_A)),
+                       ("q14_it_fwd_I", "I: AS List 12.12.2026", KINDLY + ITMAC + table(ROWS_A)),
+                       ("q14_tb_it_fwd_alone", "I: AS List 12.12.2026", KINDLY + TBIT),
+                       ("q14_ext_tag_enc", "[EXTERNAL] ENC: AS List", KINDLY + table(ROWS_A))):
+    a, rc, msg = mk(nm, subj, html=html)
+    ok(nm + "_wait", rc == 3 and msg.startswith("AS GATE WAIT"), (rc, msg, a.get("source_used")))
+
 # D1 against the code before this change: non-quoted, non-reply fixtures are byte-identical
 import pinned_tree  # noqa: E402
 ref = pinned_tree.BEFORE_AS_GATE_QUOTED
@@ -348,7 +424,7 @@ else:
         if not f.endswith(".eml"):
             continue
         new = json.load(open(os.path.join(W, f[:-4] + ".json"), encoding="utf-8"))
-        if "quoted" in new or "reply" in new:
+        if "quoted" in new or "reply" in new or "forwarded" in new or any(t.startswith("forwarded message ") for t in new["sources_tried"]):
             continue
         o = os.path.join(W, f[:-4] + ".before.json")
         subprocess.run([PY, os.path.join(OLD, "parse_as.py"), os.path.join(W, f), o], capture_output=True)
