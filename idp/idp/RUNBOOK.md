@@ -150,44 +150,59 @@ not UTF-8, a failed rebuild or write) is a WARN: build's file is kept, and the o
 patient names: never chat or the repo). Old `IDP Culture Alerts` files on Drive are left as they are; the spec's
 pruning list may drop the name. The email carries VITAL CULTURES instead (below).
 
-**VITAL CULTURES (Chris 13.12.2026; round 2: structured rows only).** recon.py (`vital.py`, with `--archive
-in/cx_archive.json`, which post passes with every other input) adds a short section to `out/recon.txt`, after SETTLED
-BY THE RUN. Seen: only structured culture rows of census patients, never free text: the Register's block culture
-rows (`in/reg_Register.json`: column 30 `dd/mm/yy Specimen`, its leading date the collection date; 31 the result
-Positive | Negative | Contaminant | Non finalised | Pending; 32 the organism; the block put on a patient by the pid in
-its Key) and Feed Cultures (Collected, Specimen, Organisms, Pattern, by pid). The handoffs and Feed Micro are not read
-(free text; the same cultures reach the Register's structured columns). Positive: Register result Positive, or Non
-finalised with an organism (never Negative, Contaminant or Pending; an organism field reading negative, no growth,
-pending, normal flora or contaminant is no organism); Feed Cultures with an Organisms entry. Vital: a positive row of a
-sterile site by the specimen field (blood, CSF, pleural, peritoneal or ascitic, joint or synovial, pericardial fluid),
-or a positive row whose organism (or the Feed's Pattern) names CRE, CPE, CRAB, CRKP, CRPA, KPC, NDM, VIM, VRE,
-OXA-48, a carbapenemase or carbapenem R or resistant, any site, screens included. Never a culture: a virus in the
-organism or specimen field (CMV, EBV, HSV, VZV, influenza, SARS or COVID, RSV, rhinovirus, any virus or viral) or a
-specimen naming a non culture test (PCR, antigen, serology, galactomannan, rapid, toxin, cytology, BioFire,
-multiplex) without "cx" or "culture". MRSA, ESBL, AmpC, yeast or MDR alone are not vital. Undated rows are left out.
-One window: a culture collected in the last 14 days is checked against every row of the Daily Cultures Archive
-('Finalised results' only, read by `cultures.read_archive`; no Flags reader), the Culture Digest the run read
-(`in/digest.txt`, whatever date it lists) and the daily Cultures files of the last 14 days (`in/cultures.txt`;
-specimens and Daily Report rows). Matching: same patient (MRN, or two name words in common), same normalised specimen
-word (Blood, CSF, ..., Urine, Respiratory, Stool, Catheter tip, Wound, Fluid; every screen site matches every other
-screen; an unrecognised specimen matches any), collection date within 2 days either way (a record with no date, such
-as a Daily Report row, matches on patient and kind). One line per culture, every source once:
-`<room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]`; the kind is a fixed label
-(", CRE" or another word added for a carbapenem resistant or VRE row), so no dose and no dash reaches the email
-(checks_R text gates it with the rest). Informational: not under NEEDS YOU, not numbered, not in the NEEDS YOU counts
-or keys; the key `v` + 8 hex of sha1(pid | kind | collection date) stays the same from day to day. **Answering:**
-Chris dismisses a line by replying `v1a2b3c4d: <answer>` (or writing under the quoted line); `recon_reply.py` reads
-it (prev keeps the lines as "vital"), writes it to `out/answered_rows.json` like any item (fill "Applied as"), and
-recon leaves a key in Answered Items out the next day; an unknown v-key is unparsed. `recon_reply.py prev` ends NEEDS
-YOU at the section heading. The section is left out when nothing is listed, and when the archive was not read (no
-`in/cx_archive.json`, or no SID header row); the run log then says "VITAL CULTURES (email, ...): not checked, ...",
-else how many lines, seen and on record. Accepted misses: a positive culture whose Register row is still Pending or Non
-finalised without an organism (e.g. "flagged positive" in the notes only), one written only in a handoff or the
-synthesis, an organism named only in the antibiogram or notes columns, and a row whose specimen field names a test
-word without "cx". The `[culture]` run items and the missing_cultures lines stay in the run log under CULTURE ALERTS,
-as before. Tests: `tests/test_vital_cultures.py` (in run_e2e.sh; with no arguments it runs V1 and V2 on its own;
-`VITAL_ALL=1` lists every failure), with a differential against `pinned_tree.BEFORE_VITAL_CULTURES`: post on the stage
-is byte-identical once the culture alerts file and the section are taken out.
+**VITAL CULTURES (Chris 13.12.2026; structured rows only since review round 2).** recon.py (`vital.py`, with
+`--archive in/cx_archive.json`, which post passes with every other input) adds a short section to `out/recon.txt`,
+after SETTLED BY THE RUN.
+- Seen: only structured culture rows of census patients, never free text: the Register's block culture rows
+  (`in/reg_Register.json`: column 30 `dd/mm/yy Specimen`, its leading date the collection date; 31 the result
+  Positive | Negative | Contaminant | Non finalised | Pending; 32 the organism; the block put on a patient by the pid in
+  its Key) and Feed Cultures (Collected, Specimen, Organisms, Pattern, by pid; a row without a Collected date is never
+  checked). The handoffs and Feed Micro are not read (free text; the same cultures reach the Register's columns).
+- Positive: Register result Positive, or Non finalised with an organism (never Negative, Contaminant or Pending; an
+  organism field that reads as a result, negative, neg, no growth, negative so far, pending, normal or mixed flora,
+  contaminant, is no organism, while Gram-negative, Lactose-negative, Coagulase-negative or "carbapenemase neg"
+  describe an organism); Feed Cultures with an Organisms entry.
+- Vital: a positive row of a sterile site by the specimen field (blood, BC, H/C, hemoculture; CSF, LP, lumbar
+  puncture, spinal fluid, EVD, shunt; pleural, peritoneal or ascitic, joint or synovial, pericardial fluid), or a
+  positive row whose organism (or the Feed's Pattern) names CRE, CPE, CRAB, CRKP, CRPA, KPC, NDM, VIM, VRE (any case),
+  OXA-48, a carbapenemase (not "carbapenemase neg"), carbapenem R or resistant, or vancomycin resistant, any site,
+  screens included. Never a culture: a virus in the organism or specimen field (CMV, EBV, HSV, VZV, influenza, SARS or
+  COVID, RSV, rhinovirus, any virus or viral) or a specimen naming a non culture test (PCR, antigen, serology,
+  galactomannan, rapid, toxin, cytology, BioFire, multiplex) without "cx" or "culture". MRSA, ESBL, AmpC, yeast or MDR
+  alone are not vital. Undated rows are left out.
+- One window: a culture collected in the last 14 days is checked against every row of the Daily Cultures Archive
+  ('Finalised results' only, read by `cultures.read_archive`; no Flags reader), the Culture Digest the run read
+  (`in/digest.txt`, whatever date it lists: the plain text email body read by `vital.read_digest_email`, DAILY REPORT
+  rows, RESULTS BY PATIENT `Name (MRN n)` and `- [TAG] <specimen> (coll. dd/mm ...)` lines of every tag, INCOMPLETE,
+  NO UPDATE lines; the WhatsApp form too; PENDING PER RECAP and CULTURE ALERTS lines are not records) and the daily
+  Cultures files of the last 14 days (`in/cultures.txt`; specimens and Daily Report rows).
+- Matching: same patient (MRN equal; never when both MRNs are known and differ; else two name words in common, or a
+  one word name that names exactly one census patient; a surname alone never matches), same normalised specimen word
+  (Blood, CSF, ..., Urine, Respiratory, Stool, Catheter tip, Wound, Fluid; every screen site matches every other
+  screen; an unrecognised specimen matches any), collection date within 2 days either way (a record with no date, such
+  as a Daily Report row, matches on patient and kind).
+- One line per culture (one patient, one kind, every screen site one kind, collection dates within 2 days of its first
+  date; every source once; the resistance word, the strongest when sources differ, is a label, not part of the key):
+  `<room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]`; the kind is a fixed
+  label, so no dose and no dash reaches the email (checks_R text gates it with the rest). Informational: not under
+  NEEDS YOU, not numbered, not in the NEEDS YOU counts or keys; the key `v` + 8 hex of sha1(pid | kind | first
+  collection date) stays the same from day to day.
+- **Answering:** Chris dismisses a line by replying `v1a2b3c4d: <answer>` (any line starting with the key), or by
+  writing under the quoted line; `recon_reply.py` reads it (prev keeps the lines as "vital"), writes it to
+  `out/answered_rows.json` like any item (fill "Applied as"), and recon leaves a key in Answered Items out the next
+  day. An unknown v-key, or an answer under a quoted line whose key is unknown, is unparsed; a line starting with a
+  v-key never answers a NEEDS YOU item. `recon_reply.py prev` ends NEEDS YOU at the section heading.
+- The section is left out when nothing is listed, and when the archive was not read (no `in/cx_archive.json`, or no
+  SID header row); the run log then says "VITAL CULTURES (email, ...): not checked, ...", else how many lines, seen
+  and on record.
+- Accepted misses: a new positive within 2 days of a record of the same patient and kind (an earlier negative masks
+  it); a Feed Cultures row without a Collected date; a Register row still Pending or Non finalised without an
+  organism ("flagged positive" in the notes only); a culture written only in a handoff or the synthesis; an organism
+  or resistance named only in the antibiogram or notes columns ("Mero R"); a specimen naming a test word without "cx".
+- The `[culture]` run items and the missing_cultures lines stay in the run log under CULTURE ALERTS, as before.
+  Tests: `tests/test_vital_cultures.py` (in run_e2e.sh; with no arguments it runs V1 and V2 on its own; `VITAL_ALL=1`
+  lists every failure), with a differential against `pinned_tree.BEFORE_VITAL_CULTURES`: post on the stage is
+  byte-identical once the culture alerts file and the section are taken out.
 
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
 answered_rows, rule_rows, undo_ops, rule_promote, state_parts (files with no op are left out; no culture_alerts

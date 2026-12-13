@@ -54,7 +54,7 @@ RULE = re.compile(r"^\s*rule\s*:\s*(.*\S)\s*$", re.I)
 QITEM = re.compile(r"^(L?\d{1,3})\.\s+(.*)$", re.I)
 KEY = re.compile(r"\[(k[0-9a-f]{8})\]\s*$")
 VKEY = re.compile(r"\[(v[0-9a-f]{8})\]\s*$")            # a VITAL CULTURES line's key (13.12.2026)
-VNUM = re.compile(r"^\s*\[?(v[0-9a-f]{8})\]?\s*(?::\s*|[.)]\s+|\s+-\s+)(.*)$", re.I)
+VNUM = re.compile(r"^\s*\[?(v[0-9a-f]{8})\]?(?![0-9a-z])[\s:.)\-]*(.*)$", re.I)   # any line starting with a v-token
 WROTE_START = re.compile(r"^\s*On\s.+")
 UNDO = re.compile(r"^\s*undo\b[\s.!]*$", re.I)
 
@@ -96,8 +96,8 @@ def parse(text, items, learned_nums):
             b = body.strip()
             m = QITEM.match(b)
             vk = VKEY.search(b)
-            if vk and not m:   # a quoted VITAL CULTURES line: lines written under it answer it
-                ctx = ("item", vk.group(1)) if vk.group(1) in items else None
+            if vk and not m:   # a quoted VITAL CULTURES line: lines written under it answer it (unknown key: unparsed)
+                ctx = ("item", vk.group(1)) if vk.group(1) in items else ("unknown", vk.group(1))
                 continue
             if m:
                 tag = m.group(1).upper()
@@ -131,7 +131,8 @@ def parse(text, items, learned_nums):
                 answers.setdefault(ctx[1], []).append(s.strip())
             continue
         m = VNUM.match(s)
-        if m:   # "v1a2b3c4d: on file" answers a VITAL CULTURES line; an unknown v-key is unparsed, never another item's
+        if m:   # a line starting with a v-token ("v1a2b3c4d: on file", "v1a2b3c4d on file") answers that VITAL CULTURES
+                # line; an unknown v-key or an empty answer is unparsed, never another item's context text
             if m.group(1).lower() in items and m.group(2).strip():
                 answers.setdefault(m.group(1).lower(), []).append(m.group(2).strip())
             else:
@@ -159,6 +160,8 @@ def parse(text, items, learned_nums):
                 unparsed.append(s.strip()); continue
         if ctx:
             kind, ref = ctx
+            if kind == "unknown":   # written under a quoted vital line that is not in yesterday's email
+                unparsed.append("%s: %s" % (ref, s.strip())); continue
             if kind == "rule":
                 if UNDO.match(s):
                     undo.append(ref) if ref in learned_nums else unparsed.append("%s: %s" % (ref, s.strip()))

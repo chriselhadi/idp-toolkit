@@ -13,11 +13,17 @@ Prints "CHECK <name> OK" per check; exit 1 on a failure; "VITAL CULTURES TESTS O
       listed when its only daily file is older than 14 days; not listed when collected before the 14 day window,
       Negative, Pending, Contaminant, Non finalised without an organism, a non sterile site, a viral PCR or antigen,
       MRSA or ESBL alone, undated, or of a patient not on the census; a carbapenem resistant screen or isolate is
-      listed; screens of any site match each other; the date tolerance is 2 days either way; the key is stable
+      listed; screens of any site match each other; the date tolerance is 2 days either way; the key is stable;
+      round 3: Gram-negative, Lactose-negative, Coagulase-negative and "carbapenemase neg" organisms are positive; LP,
+      lumbar puncture and spinal fluid are CSF (an archived "LP fluid" matches a CSF row); one culture seen with two
+      resistance words is one line with one key; differing MRNs and a surname alone never match; the Culture Digest
+      EMAIL form (the real shape, invented data) is read, INCOMPLETE lines included, PENDING PER RECAP not
   V2  recon.py: the section after SETTLED BY THE RUN with its [v...] keys, checks_R clean; NEEDS YOU (numbers, keys,
       text), RECON OK counts and every other section byte-identical with and without --archive; no section without
       the archive or when nothing is listed; recon_reply prev reads the same NEEDS YOU items plus the vital lines; a
-      reply "v<key>: ..." (or written under the quoted line) lands in Answered Items and the line is gone the next day
+      reply "v<key>: ..." (or written under the quoted line) lands in Answered Items and the line is gone the next day; a line
+      starting with a v-token is a vital answer or unparsed, never a NEEDS YOU item's context; an answer under a quoted
+      vital line whose key is unknown is unparsed
   V3  run.py post on the stage with an archive and a positive blood culture in Feed Cultures: STAGE OK, the section in
       out/recon.txt, no culture alerts op file and no IDP Culture Alerts line in INDEX.txt
   D1  against the code before this change (commit pinned in tests/pinned_tree.py): run.py post on the stage (no
@@ -207,6 +213,58 @@ ok("v1_patient_not_on_census_ignored", n(vc(reg=reg1("05/09/26 Blood cx", "Posit
                                             feed=[feed_row("P0099", "05/09/26", "Blood", "E. coli")])) == 0)
 ok("v1_name_hyphen_folded", texts(vc(reg=reg1("06/09/26 Blood cx", "Positive", "Staphylococcus aureus", key="Bravo | P0002 | 100002")))
    == ["ICU4B Bravo Tester Two | Blood | collected 06/09/26 | seen in the Register"])
+# round 3: organism descriptors are not negatives; LP is CSF; one culture, one line; the digest EMAIL form
+for tag, cult, status, org in (("gram_negative_bacilli", "05/09/26 Blood cx", "Positive", "Gram-negative bacilli"),
+                               ("gram_negative_rods_non_final", "05/09/26 Blood cx", "Non finalised", "Gram negative rods"),
+                               ("lactose_negative", "05/09/26 Blood cx", "Non finalised", "Lactose-negative Gram-negative bacilli"),
+                               ("cons", "05/09/26 Blood cx", "Positive", "Coagulase-negative Staphylococcus"),
+                               ("carbapenemase_neg", "05/09/26 Blood cx", "Positive", "K. pneumoniae, carbapenemase neg")):
+    ok("v1_vital_descriptor_" + tag, texts(vc(reg=reg1(cult, status, org))) ==
+       ["708B Alpha Tester One | Blood | collected 05/09/26 | seen in the Register"], (org, vc(reg=reg1(cult, status, org))))
+ok("v1_feed_gram_negative_blood", n(vc(feed=[feed_row("P0001", "05/09/26", "Blood", "Gram negative bacilli")])) == 1)
+for tag, cult in (("lp", "05/09/26 LP"), ("lumbar_puncture", "05/09/26 Lumbar puncture"), ("spinal_fluid", "05/09/26 Spinal fluid cx")):
+    ok("v1_csf_" + tag, texts(vc(reg=reg1(cult, "Positive", "Streptococcus pneumoniae"))) ==
+       ["708B Alpha Tester One | CSF | collected 05/09/26 | seen in the Register"])
+ok("v1_archive_lp_fluid_is_csf", n(vc(reg=reg1("05/09/26 CSF cx", "Positive", "Neisseria meningitidis"),
+                                      arch=archive([arch_row("900101", "Alpha Tester One", "100001", "LP fluid", "05/09")]))) == 0)
+ok("v1_vre_written_out", texts(vc(reg=reg1("05/09/26 Rectal swab", "Positive", "E. faecium vancomycin resistant"))) ==
+   ["708B Alpha Tester One | Rectal screen, VRE | collected 05/09/26 | seen in the Register"])
+ok("v1_carbapenem_resistant_written_out", texts(vc(reg=reg1("05/09/26 Urine", "Positive", "K. pneumoniae carbapenem-resistant"))) ==
+   ["708B Alpha Tester One | Urine, carbapenem R | collected 05/09/26 | seen in the Register"])
+one = vc(reg=reg1("05/09/26 Rectal screen", "Positive", "Klebsiella pneumoniae (CRE)"),
+         feed=[feed_row("P0001", "06/09/26", "Rectal swab", "Klebsiella pneumoniae", "carbapenem R")])
+ok("v1_one_culture_one_line", texts(one) == ["708B Alpha Tester One | Rectal screen, CRE | collected 05/09/26 | seen in the Register, the Feed"]
+   and [x["key"] for x in one["lines"]] == [vital.vital_key("P0001", "Screen", "2026-09-05")], one)
+one = vc(reg=reg1("05/09/26 Blood cx", "Positive", "Klebsiella pneumoniae"),
+         feed=[feed_row("P0001", "05/09/26", "Blood", "Klebsiella pneumoniae", "CRE")])
+ok("v1_one_blood_one_line_strongest_reason", texts(one) == ["708B Alpha Tester One | Blood, CRE | collected 05/09/26 | seen in the Register, the Feed"]
+   and [x["key"] for x in one["lines"]] == [K1], one)
+ok("v1_two_cultures_apart_two_lines", n(vc(reg=reg_sheet([("Alpha | P0001 | 100001", "01/09/26 Blood cx", "Positive", "E. coli"),
+                                                          ("", "05/09/26 Blood cx", "Positive", "E. coli")]))) == 2)
+ok("v1_mrns_differ_name_does_not_match", n(vc(reg=A_REG, arch=archive([arch_row("900101", "Alpha Tester One", "999999", "Blood", "05/09")]))) == 1)
+ok("v1_surname_only_does_not_match", n(vc(reg=A_REG, arch=archive([arch_row("900101", "Tester", "", "Blood", "05/09")]))) == 1)
+# the Culture Digest EMAIL body (in/digest.txt): the real shape, invented data
+EMAIL = ("Culture Digest 06/09/2026\nCulture Digest 06/09/2026\n3 patients · 2 POS · 1 PRELIM · 1 new finals\n\n"
+         "DAILY REPORT\n5001 Delta Example Four (?): Urine: >100,000 col/ml, lac+\n\n"
+         "RESULTS BY PATIENT\nAlpha Tester One (MRN 100001)\n"
+         "- [POS] Blood, set I (central) (coll. 05/09, DR 5002) [TODAY]: Gram GNB. Final 06/09.\n"
+         "  Klebsiella pneumoniae [VITAL: Mero S] | S: Amik\n"
+         "- [NEG] Urine (coll. 04/09, DR 5003): no growth. Final 06/09.\n"
+         "Bravo Tester Two (MRN not on file)\n- [SCREEN +] Rectal (coll. 05/09): K. pneumoniae (CRE)\n\n"
+         "INCOMPLETE, NO UPDATE\n- Charlie: Blood (coll. 04/09)\n\n"
+         "PENDING PER RECAP, NO RECORD YET\n- Alpha Tester One: CSF culture\n")
+recs = vital.read_digest_email(EMAIL, CX.day("07/09", __import__("datetime").date(2026, 9, 7)))
+ok("v1_email_digest_records", [(r["patient"], r["mrn"], r["kind"], r["collected"]) for r in recs] == [
+    ("Delta Example Four", "", "Urine", None), ("Alpha Tester One", "100001", "Blood", "2026-09-05"),
+    ("Alpha Tester One", "100001", "Urine", "2026-09-04"), ("Bravo Tester Two", "", "Rectal screen", "2026-09-05"),
+    ("Charlie", "", "Blood", "2026-09-04")], recs)
+ok("v1_email_digest_is_a_record", n(vc(reg=A_REG, digest=EMAIL)) == 0
+   and n(vc(reg=reg1("05/09/26 Rectal screen", "Positive", "K. pneumoniae (CRE)", key="Bravo | P0002 | 100002"), digest=EMAIL)) == 0)
+ok("v1_email_incomplete_unique_first_name", n(vc(reg=reg1("04/09/26 Blood cx", "Positive", "E. coli", key="Charlie | P0003 | 100003"),
+                                                digest=EMAIL)) == 0)
+ok("v1_email_pending_per_recap_not_a_record", n(vc(reg=reg1("05/09/26 CSF cx", "Positive", "E. coli"), digest=EMAIL)) == 1)
+ok("v1_whatsapp_digest_without_title", n(vc(reg=A_REG, digest="Culture Digest 06/09/2026\n*Alpha Tester One* (MRN _100001_)\n"
+                                                              "- [POS] *Blood* (coll. _05/09_, DR 1): GNB\n")) == 0)
 ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), reg=A_REG)["checked"])
 _bad = os.path.join(W, "bad_arch.json")
 J(_bad, {"values": [["not", "the", "header"], ["1", "2", "3"]]})
@@ -272,14 +330,28 @@ ok("v2_parse_prev_section_ends_need", J(os.path.join(R, "prev2.json"))["need"] =
 lines_q = ["> " + l for l in t1.splitlines()]
 iB = next(i for i, l in enumerate(lines_q) if l.endswith("[%s]" % KB))
 lines_q.insert(iB + 1, "seen by the lab, on file under another name")   # an answer written under the quoted line
-reply = ("2: same stay, merge them\n%s: on file in the archive\nv0123abcd: no such line\n\n"
+reply = ("2: same stay, merge them\n%s: on file in the archive\nv0123abcd: no such line\nvdeadbeef on file\n\n"
          "On Mon, 7 Sep 2026 at 07:10, X <user@example.invalid> wrote:\n%s\n" % (KA, "\n".join(lines_q)))
 write(os.path.join(R, "reply.txt"), reply)
 rc, o = run(os.path.join(I, "recon_reply.py"), os.path.join(R, "reply.txt"), p1, os.path.join(R, "reply_out"), "--date", "2026-09-08")
 ans = J(os.path.join(R, "reply_out", "chris_answers.json")) if rc == 0 else {}
 ok("v2_reply_answers_items_and_vital_lines", rc == 0 and [(x["n"], x["key"]) for x in ans.get("answers", [])] ==
-   [(2, J(p1)["need"][1]["key"]), (KA, KA), (KB, KB)] and ans["unparsed"] == ["v0123abcd: no such line"], (o, ans))
+   [(2, J(p1)["need"][1]["key"]), (KA, KA), (KB, KB)] and ans["unparsed"] == ["v0123abcd: no such line", "vdeadbeef on file"], (o, ans))
 rows = J(os.path.join(R, "reply_out", "answered_rows.json")) if rc == 0 else []
+# a v-token line under a quoted NEEDS YOU item, without a colon: the vital answer or unparsed, never the item's context
+lq = ["> " + l for l in t1.splitlines()]
+i2 = next(i for i, l in enumerate(lq) if l.startswith("> 2. "))
+lq.insert(i2 + 1, "%s on file" % KA)
+lq.insert(i2 + 2, "v1234abcd on file")
+lq2 = lq[:]
+iU = next(i for i, l in enumerate(lq2) if l.endswith("[%s]" % KB))
+lq2[iU] = lq2[iU].replace(KB, "vfeedf00d")   # a quoted vital line whose key is not in yesterday's email
+lq2.insert(iU + 1, "this one is on file too")
+write(os.path.join(R, "reply_v.txt"), "On Mon, 7 Sep 2026 at 07:10, X <user@example.invalid> wrote:\n" + "\n".join(lq2) + "\n")
+rc6, o6 = run(os.path.join(I, "recon_reply.py"), os.path.join(R, "reply_v.txt"), p1, os.path.join(R, "reply_v_out"), "--date", "2026-09-08")
+av = J(os.path.join(R, "reply_v_out", "chris_answers.json")) if rc6 == 0 else {}
+ok("v2_v_token_line_never_item_context", rc6 == 0 and [(x["n"], x["answer"]) for x in av.get("answers", [])] == [(KA, "on file")]
+   and av["unparsed"] == ["v1234abcd on file", "vfeedf00d: this one is on file too"], (o6, av))
 ok("v2_vital_answer_is_an_answered_row", [r_[0] for r_ in rows] == [J(p1)["need"][1]["key"], KA, KB]
    and rows[1][2].startswith("708B Alpha Tester One | Blood"), rows)
 # the next day, with the answered rows as the Answered Items tab: both vital lines are gone
