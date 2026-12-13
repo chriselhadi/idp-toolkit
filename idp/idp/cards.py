@@ -6,8 +6,8 @@ Clinical items that are not technical (conflicts, plans not applied) go ONLY on 
 Reconciliation email (recon.py routes them out, and only those build rendered):
   !! ID rec not applied, <drug>: <reason>        synth not_applied
   !! Conflict: <a> vs <b>                         synth conflicts
-Culture alerts (Chris 07.12.2026: no culture "!!" line on either card any more, and never in the email; the alerts go
-to the Culture Digest session through the Drive file post writes) are written by build to out/culture_alerts.txt,
+Culture alerts (Chris 07.12.2026: no culture "!!" line on either card any more, and never in the email; a local run log
+file since 13.12.2026, no Drive file) are written by build to out/culture_alerts.txt,
 every one of them, no cap, one line per alert:
   <room> | <name> | <kind> | <specimen or item> | collected <dd/mm> | d<n> | <source>
   kinds: "Culture not on file"          a line of out/missing_cultures.txt (source: where it was reported)

@@ -133,7 +133,7 @@ ok("route_notes", R.get("note") == ["Run: Quebec Example Five ICU6B: orphan, no 
 log = open(P("run_log.txt")).read()
 ok("run_log_written", all(h in log for h in ("CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout) (5)",
                                              "CULTURE ALERTS (Chris 07.12.2026: never in the email or on the cards; every alert is in "
-                                             "out/culture_alerts.txt, filed to Drive for the Culture Digest session) (4)",
+                                             "out/culture_alerts.txt, a local run log file; the email has VITAL CULTURES, 13.12.2026) (4)",
                                              "HELD WITH GEMINI (in the email only once unsolved for 3 runs) (3)",
                                              "RUN NOTES (technical, no decision needed) (2)"))
    and all("[%s]" % x["key"] in log for x in j["routed"]) and "(raised 1 of the last 3 runs)" in log, log)

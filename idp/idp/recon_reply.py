@@ -9,6 +9,9 @@ reply_plain.txt is the plain text of the reply (Gmail plaintextBody); quoted lin
 Read from the unquoted lines:
   "N: answer", "N. answer", "N) answer", "N - answer"   answer to item N of yesterday's recon.json
   lines written directly under a quoted "N. ..." item   answer to item N (consecutive lines joined)
+  "v1a2b3c4d: answer" (a VITAL CULTURES line's key), or lines written under a quoted VITAL CULTURES line
+                                                        answer to that line (13.12.2026): its key goes to Answered
+                                                        Items like any item's, and recon leaves the line out after
   "RULE: text" (any case)                               a general rule; under an item ("N: RULE: text") it is
                                                         a rule learned from that item
   "L2: undo" (or "2: undo" when 2 is a learned rule)    drop learned rule L2
@@ -33,7 +36,8 @@ Other commands:
   recon_reply.py prev <recon_prev.txt> <out recon_prev.json>
       yesterday's sent ID Reconciliation body -> {"date", "need": [{n, key, text}], "learned": [{n, text}]}: lines
       "N. text [kXXXXXXXX]" under NEEDS YOU (wrapped lines joined); an item without a key gets
-      key = "k" + sha1(text)[:8]; "L<No>. text (...)" lines under RULES LEARNED. Prints "PREV OK: n items, m learned".
+      key = "k" + sha1(text)[:8]; "L<No>. text (...)" lines under RULES LEARNED; "text [vXXXXXXXX]" lines under
+      VITAL CULTURES as "vital": [{key, text}] (NEEDS YOU ends at that heading). Prints "PREV OK: n items, m learned".
   recon_reply.py addrule <outdir> --date YYYY-MM-DD --from <item key> [--rules-tab <tab json>] "<rule text>"
       appends a row to outdir/rule_rows.json with Status "proposed" (No continues after the tab and the file).
   recon_reply.py promote <outdir> --date YYYY-MM-DD --rules-tab <tab json> [--answers outdir/chris_answers.json]
@@ -49,6 +53,8 @@ NUM = re.compile(r"^\s*\(?(L?\d{1,3})\s*(?::\s*|[.)]\s+|\s+-\s+|\s+(?=undo\b))(.
 RULE = re.compile(r"^\s*rule\s*:\s*(.*\S)\s*$", re.I)
 QITEM = re.compile(r"^(L?\d{1,3})\.\s+(.*)$", re.I)
 KEY = re.compile(r"\[(k[0-9a-f]{8})\]\s*$")
+VKEY = re.compile(r"\[(v[0-9a-f]{8})\]\s*$")            # a VITAL CULTURES line's key (13.12.2026)
+VNUM = re.compile(r"^\s*\[?(v[0-9a-f]{8})\]?(?![0-9a-z])[\s:.)\-]*(.*)$", re.I)   # any line starting with a v-token
 WROTE_START = re.compile(r"^\s*On\s.+")
 UNDO = re.compile(r"^\s*undo\b[\s.!]*$", re.I)
 
@@ -74,8 +80,8 @@ def quote_depth(line):
 
 
 def parse(text, items, learned_nums):
-    """items: {n: {n, key, text}}; learned_nums: set of "L<No>". Returns answers {n: [text]}, rules [(text, from)],
-    undo [Ln], unparsed [line]."""
+    """items: {n: {n, key, text}}, plus {key: {...}} for yesterday's VITAL CULTURES lines (keyed by their v-key);
+    learned_nums: set of "L<No>". Returns answers {n or v-key: [text]}, rules [(text, from)], undo [Ln], unparsed [line]."""
     answers, rules, undo, unparsed = {}, [], [], []
     by_key = {it["key"]: n for n, it in items.items() if it.get("key")}
     lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -89,6 +95,10 @@ def parse(text, items, learned_nums):
             in_sig = False
             b = body.strip()
             m = QITEM.match(b)
+            vk = VKEY.search(b)
+            if vk and not m:   # a quoted VITAL CULTURES line: lines written under it answer it (unknown key: unparsed)
+                ctx = ("item", vk.group(1)) if vk.group(1) in items else ("unknown", vk.group(1))
+                continue
             if m:
                 tag = m.group(1).upper()
                 k = KEY.search(b)
@@ -120,6 +130,14 @@ def parse(text, items, learned_nums):
             if src != "RULE":   # a rule written under an item also answers it
                 answers.setdefault(ctx[1], []).append(s.strip())
             continue
+        m = VNUM.match(s)
+        if m:   # a line starting with a v-token ("v1a2b3c4d: on file", "v1a2b3c4d on file") answers that VITAL CULTURES
+                # line; an unknown v-key or an empty answer is unparsed, never another item's context text
+            if m.group(1).lower() in items and m.group(2).strip():
+                answers.setdefault(m.group(1).lower(), []).append(m.group(2).strip())
+            else:
+                unparsed.append(s.strip())
+            continue
         m = NUM.match(s)
         if m:
             tag, ans = m.group(1).upper(), m.group(2).strip()
@@ -142,6 +160,8 @@ def parse(text, items, learned_nums):
                 unparsed.append(s.strip()); continue
         if ctx:
             kind, ref = ctx
+            if kind == "unknown":   # written under a quoted vital line that is not in yesterday's email
+                unparsed.append("%s: %s" % (ref, s.strip())); continue
             if kind == "rule":
                 if UNDO.match(s):
                     undo.append(ref) if ref in learned_nums else unparsed.append("%s: %s" % (ref, s.strip()))
@@ -187,8 +207,9 @@ def active_rules(path, extra_rows=None):
 
 
 def parse_prev(text):
-    """Sent ID Reconciliation body -> {"date", "need": [{n, key, text}], "learned": [{n, text}]}."""
-    sec, need, learned, date = None, [], [], ""
+    """Sent ID Reconciliation body -> {"date", "need": [{n, key, text}], "learned": [{n, text}],
+    "vital": [{key, text}]} (the VITAL CULTURES lines, 13.12.2026; the key only when the section is there)."""
+    sec, need, learned, date, vital = None, [], [], "", []
     m = re.search(r"ID Reconciliation (\d\d)\.(\d\d)\.(\d{4})", text or "")
     if m:
         date = "%s-%s-%s" % (m.group(3), m.group(2), m.group(1))
@@ -198,6 +219,8 @@ def parse_prev(text):
             sec = "need"; continue
         if re.match(r"^RULES LEARNED\b", ln):
             sec = "learned"; continue
+        if re.match(r"^VITAL CULTURES\b", ln):
+            sec = "vital"; continue
         if re.match(r"^(SETTLED BY THE RUN|CHECKED, IN AGREEMENT|NOT CHECKED TODAY|HOW TO ANSWER)\b", ln):
             sec = None; continue
         if not ln:
@@ -208,6 +231,10 @@ def parse_prev(text):
                 need.append({"n": int(mm.group(1)), "text": mm.group(2)})
             elif need and ln.lower() != "none":
                 need[-1]["text"] += " " + ln          # a line wrapped by the mail client
+        elif sec == "vital":
+            mv = VKEY.search(ln)
+            if mv:
+                vital.append({"key": mv.group(1), "text": ln[:mv.start()].rstrip()})
         elif sec == "learned":
             mm = re.match(r"^(L\d+)\.\s+(.*)$", ln, re.I)
             if mm:
@@ -218,7 +245,10 @@ def parse_prev(text):
             x["key"] = k.group(1); x["text"] = x["text"][:k.start()].rstrip()
         else:
             x["key"] = "k" + hashlib.sha1(x["text"].strip().encode("utf-8")).hexdigest()[:8]
-    return {"date": date, "need": [{"n": x["n"], "key": x["key"], "text": x["text"]} for x in need], "learned": learned}
+    out = {"date": date, "need": [{"n": x["n"], "key": x["key"], "text": x["text"]} for x in need], "learned": learned}
+    if vital:   # only with a VITAL CULTURES section, so a body without one parses as before
+        out["vital"] = vital
+    return out
 
 
 def cmd_prev(argv):
@@ -302,12 +332,17 @@ def main():
     for i, x in enumerate(rec.get("need") or [], 1):
         x = x if isinstance(x, dict) else {"n": i, "key": "", "text": x}
         items[int(x.get("n") or i)] = {"n": int(x.get("n") or i), "key": x.get("key", ""), "text": x.get("text", "")}
+    vit = rec.get("vital") or []
+    for x in (vit.get("lines") or []) if isinstance(vit, dict) else vit:   # recon.json or recon_reply prev
+        if isinstance(x, dict) and re.fullmatch(r"v[0-9a-f]{8}", x.get("key") or ""):
+            items[x["key"]] = {"n": x["key"], "key": x["key"], "text": x.get("text", "")}
     rules_tab = tab_rows(a.rules_tab, "No")
     active = {"L" + r[0].upper().lstrip("L"): row for row, r in rules_tab if r[0] and r[4].lower() in ("", "active", "proposed")}
     learned_nums = set(active) | {r.get("n", "") for r in rec.get("learned") or []}
     answers, rules, undo, unparsed = parse(text, items, learned_nums)
 
-    ans = [{"n": n, "key": items[n]["key"], "item": items[n]["text"], "answer": " ".join(v)} for n, v in sorted(answers.items())]
+    ans = [{"n": n, "key": items[n]["key"], "item": items[n]["text"], "answer": " ".join(v)}
+           for n, v in sorted(answers.items(), key=lambda kv: list(items).index(kv[0]))]   # the email's order
     out = {"answers": ans, "rules": [t for t, _ in rules], "undo": undo, "unparsed": unparsed,
            "rule_sources": [{"rule": t, "from": src} for t, src in rules],
            "undo_not_in_tab": [u for u in undo if u not in active] if a.rules_tab else []}
@@ -324,7 +359,7 @@ def main():
     J("undo_ops.json", [{"range": "'Learned Rules'!E%d" % active[u], "values": [["undone"]]} for u in undo if u in active])
 
     tl = ["Chris's answers to the ID Reconciliation of %s, read %s" % (rec.get("date", "yesterday"), a.date), ""]
-    tl += ["ANSWERS (%d)" % len(ans)] + ["%d. [%s] %s\n   Chris: %s" % (x["n"], x["key"], x["item"], x["answer"]) for x in ans] or ["none"]
+    tl += ["ANSWERS (%d)" % len(ans)] + ["%s. [%s] %s\n   Chris: %s" % (x["n"], x["key"], x["item"], x["answer"]) for x in ans] or ["none"]
     tl += ["", "RULES (%d)" % len(rules)] + ["- %s (%s)" % (t, "general" if src == "RULE" else "from item " + src) for t, src in rules]
     tl += ["", "UNDO (%d)" % len(undo)] + ["- " + u for u in undo]
     tl += ["", "UNPARSED (%d)" % len(unparsed)] + ["- " + u for u in unparsed]

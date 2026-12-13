@@ -121,7 +121,7 @@ the apostrophe, i.e. a RAW write, is a CHKW MISMATCH) and `State: FULL BASE IDP 
 titles `IDP State <date> (part i of n)` and their bytes.
 
 **Culture alerts (Chris 07.12.2026: "stop sending alerts for non updated cultures; both kinds; the alerts go to the
-Culture Digest session, not to the run's emails").** build no longer renders a culture or test "!!" line on either card
+Culture Digest session, not to the run's emails"; the Drive file was dropped 13.12.2026, see below).** build no longer renders a culture or test "!!" line on either card
 (Recap text and html, WhatsApp Handout); the clinical "!!" lines (conflicts, not applied) stay. Culture items are those
 the toolkit's router already classified as culture before this change, unchanged: the `[culture]` tag, or a line
 starting "no record after N d", "possible missing culture" or "culture(s) not on file / not updated", and every line
@@ -136,27 +136,125 @@ and `Test not updated, no record after 5 d` (pendings open 5 days or more; sourc
 file, on no card: <reason>` and `Culture not on file, line not read (neither form)` (missing_cultures lines on no
 patient), and `Culture alert, run item` for every run item the router sent to the culture route, verbatim, with room,
 name, date and day count `?` and no de-duplication. A "|" inside a field becomes "/". The file holds patient names:
-Drive only, never chat or the repo. It never stops build or post: dashes are folded, the text is otherwise left as
+never chat or the repo. It never stops build or post: dashes are folded, the text is otherwise left as
 written, and checks_R text on it is a warning line only. build keeps a copy as `out/culture_alerts_build.txt`; a run
 item file it cannot read is a WARN (no run item lines). post first rebuilds the file with build's function
 (`render_wa.py ... --alerts-only`, from out/missing_cultures.txt, the synthesis pendings and the culture run items;
-nothing sent is rebuilt), folds dashes the same way and files that; when it differs
+nothing sent is rebuilt) and folds dashes the same way; when it differs
 from build's copy, the run item `[note] out/culture_alerts.txt rebuilt by post differs from build's ...` goes to
 `out/run_items_post.txt` (merged for recon). Any error in this step (an unusable cards_rendered.json, bytes that are
-not UTF-8, a failed rebuild or write) is a WARN: the file is kept or not filed, and the other post ops and INDEX.txt
-are written. post adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>` after the state parts: `NN_culture_alerts.json`
-holds `{title, path, bytes}` entries for the IDP_State folder (create_file, text/plain, disableConversionToGoogleType
-true, textContent = the file verbatim; fileSize == bytes; download_file_content it, save the raw tool result as
-`in/readback/culture_alerts_<n>.json` like a state part and run `python3 $T/drive_state.py verify
-in/readback/culture_alerts_<n>.json <path>`: drive part MATCH). With no alert that day the path is
-`out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 25000 bytes (UTF-8, as the state
-parts keep 25000 for the writer's typed payload) the file goes as
-`IDP Culture Alerts <date> (part n of N)` files cut at line boundaries (a single longer line is cut and ends with
-"(cut)"), a single file keeping the plain title. Pruning lives in the spec (no pruning helper in code): add `IDP
-Culture Alerts` to the 14 day list there.
+not UTF-8, a failed rebuild or write) is a WARN: build's file is kept, and the other post ops and INDEX.txt are written.
+**No Drive file since 13.12.2026 (Chris):** post no longer writes `IDP Culture Alerts <date>` (no
+`NN_culture_alerts.json`, no INDEX line, no verify step); `out/culture_alerts.txt` stays a local run log file (it holds
+patient names: never chat or the repo). Old `IDP Culture Alerts` files on Drive are left as they are; the spec's
+pruning list may drop the name. The email carries VITAL CULTURES instead (below).
+
+**VITAL CULTURES (Chris 13.12.2026; structured rows only since review round 2).** recon.py (`vital.py`, with
+`--archive in/cx_archive.json`, which post passes with every other input) adds a short section to `out/recon.txt`,
+after SETTLED BY THE RUN.
+- Seen: only structured culture rows of census patients, never free text: the Register's block culture rows
+  (`in/reg_Register.json`: column 30 `dd/mm/yy Specimen`, its leading date the collection date; 31 the result
+  Positive | Negative | Contaminant | Non finalised | Pending; 32 the organism; the block put on a patient by the pid in
+  its Key) and Feed Cultures (Collected, Specimen, Organisms, Pattern, by pid; a row without a Collected date is never
+  checked). The handoffs and Feed Micro are not read (free text; the same cultures reach the Register's columns).
+- Positive: Register result Positive (dropped only when the organism field says negative, no growth, negative so
+  far, sterile, normal or mixed flora, or contaminant; "Pending identification" keeps it positive), or Non finalised
+  with an organism (an organism field reading as a result, those words or pending, is no organism); Gram-negative,
+  Lactose-negative, Coagulase-negative or "carbapenemase neg" describe an organism; Feed Cultures with an Organisms
+  entry.
+- Vital: a positive row of a sterile site by the specimen field (blood, BC, H/C, hemoculture; CSF, LP, lumbar
+  puncture, spinal or ventricular fluid, EVD, shunt; pleural fluid or thoracentesis; peritoneal or ascitic fluid or
+  paracentesis; joint or synovial fluid, arthrocentesis, knee or hip aspirate; pericardial fluid), or a positive row
+  whose organism (or the Feed's Pattern) names CRE, CPE, CRAB, CRKP, CRPA, KPC, NDM, VIM, IMP, VRE (any case),
+  OXA-48, OXA-181, OXA-232, VanA or VanB, a carbapenemase (not "carbapenemase neg"), carbapenem R or resistant, or
+  vancomycin resistant, any site,
+  screens included. Never a culture: a virus in the organism or specimen field (CMV, EBV, HSV, VZV, influenza, SARS or
+  COVID, RSV, rhinovirus, any virus or viral) or a specimen naming a non culture test (PCR, antigen, serology,
+  galactomannan, rapid, toxin, cytology, BioFire, multiplex) without "cx" or "culture". MRSA, ESBL, AmpC, yeast or MDR
+  alone are not vital. Undated rows are left out.
+- One window: a culture collected in the last 14 days is checked against every row of the Daily Cultures Archive
+  ('Finalised results' only, read by `cultures.read_archive`; no Flags reader), the Culture Digest the run read
+  (`in/digest.txt`, whatever date it lists: the plain text email body read by `vital.read_digest_email`, DAILY REPORT
+  rows, RESULTS BY PATIENT `Name (MRN n)` and `- [TAG] <specimen> (coll. dd/mm ...)` lines of every tag, INCOMPLETE,
+  NO UPDATE lines; the WhatsApp form too; PENDING PER RECAP and CULTURE ALERTS lines are not records) and the daily
+  Cultures files of the last 14 days (`in/cultures.txt`; specimens and Daily Report rows). A Daily Report row or a
+  digest line without "coll." is dated by its file's or digest's date (see Matching). The run log gives the records read (archive,
+  digest, daily files); recon warns when a digest was read but gave no record.
+- Matching: same patient (MRN equal, leading zeros ignored; never when both MRNs are known and differ; without an
+  MRN the same first and last name words, "Baby (X) Surname" read as X Surname (the naming the lists use for
+  newborns), Mohamad/Mohammad/Mohammed, Hussein/Hussain, Ahmad/Ahmed as one; a one word record name, an INCOMPLETE
+  line, when it is in the patient's name; a record that two census patients could be is nobody's, so siblings and
+  twins never mask each other); specimen kinds that meet: a specimen field gives every kind it names (`kinds_of`:
+  "Throat/nose" is throat and nasal, "Axilla/inguinal" axillary and groin; Blood, CSF, ..., Urine, Mycology,
+  Respiratory, Throat, Genital, Ear, Eye, Bile with gallbladder, Stool, Catheter tip, Wound with foot, heel, toe,
+  sacral, pressure, decubitus, stump; the generic words screen, swab, drain, fluid, aspirate, blood "sets" only when
+  no specific kind is named; an abscess or pus at the axilla or groin is a wound, not a screen) and two specimens
+  meet when any kind is shared (screen sites apart: rectal and perianal one site, axilla, groin, nasal each their
+  own; a plain "screen" meets any site only on the Culture Digest, elsewhere only a plain screen). An archive or
+  daily-file record holds a culture only on its decisive kinds: a sterile site culture only when the record names
+  that sterile site ("Blood culture CVC" is not held by a "CVC tip", "Blood & urine" not by a "Urine"), a screen of
+  several sites only when the patient's records within the tolerance together name every site (the archive files one
+  site per row); a digest record holds a sterile site culture only by naming its own sterile kind (the kind the line
+  shows), other cultures on any shared kind. A record's site word that the table lacks is its own kind (it meets only
+  the same word, so it never holds a sterile site culture; the run log counts such digest records as "digest sites
+  unknown" so the table can be extended), and so is a generic fluid that names its site ("Fluid (breast)"). Only an
+  unspecified wording ("Site not specified", "Unspecified site", "sample not legible", "type not written", LIQ, "?")
+  leaves a record without a kind, and a "site not on label" statement does so whatever else the text names
+  ("Mycology, site not on label" holds any culture; "Mycology" alone is a named kind).
+  A label note in any written form ("(...; label: pus swab)", "(labelled Pus Swab)", ', label "Pus Swab"') is not
+  read as the site when the rest names one; a Culture Digest record keeps every screen site it names even beside a
+  wound word ("Pus swab, axillary"), and a generic digest fluid naming no site ("Drain fluid") holds a pleural,
+  peritoneal, joint or pericardial fluid culture (never blood or CSF); archive and daily records keep the
+  same-sterile-site rule. Sterile site synonyms: cerebrospinal;
+  chest tube, empyema; PD fluid, PD effluent, dialysate; "set N", aerobic, anaerobic and paediatric bottles read as
+  blood only when nothing else is named ("Ascitic fluid (aerobic bottle)" is peritoneal fluid), a text starting with
+  "set" is a blood set ("Set 1 (L arm)"), and a bare "bottle" is not blood. Wound also covers leg, thigh, calf,
+  arm, hand, finger, coccyx, buttock, gluteal, knee and hip surfaces (a knee or hip aspirate, fluid or tap is joint
+  fluid); KT is a catheter; a shunt tip is a catheter tip, not CSF; "blood pressure" is not blood. Collection date
+  within 2 days either way.
+- A culture on a recent Culture Digest is never questioned: a dated digest record of the patient within 2 days holds
+  a culture without a kind ("Isolate"), and a digest record whose site is unspecified ("Site not specified") holds
+  any kind.
+  Elsewhere an Isolate is held only by a dated record without a kind, and a record without a kind holds nothing else.
+- A record without a date holds nothing. A Daily Report row or digest line without "coll." takes its file's or
+  digest's date (2 or 4 digit year; today when the digest header has none), an archive row without a Collected date
+  its Sign-off, else First reported date; a date taken from a report holds only cultures collected on or before it.
+- A row naming several cultures ("Blood cx + Urine cx", "Blood cx, Urine cx & CSF cx", split at &, +, ;, "," and
+  "and" outside parentheses) gives one vital culture per sterile culture it names, each held only on its own kind;
+  with a carbapenem resistant or VRE organism also one per other culture (the screen sites of the row together as
+  one screen). A specimen in a blood culture bottle is that specimen ("Pleural fluid in BCx bottles" is pleural fluid,
+  "Pus in BCx bottle" pus); a line named without a tip ("CVC", "Central line", "Port-a-cath", "A-line") is blood drawn
+  through it; pus of a sterile site ("Intra-op peritoneal pus") is held on the Culture Digest also by a pus or wound
+  record that names no other body site. A generic fluid naming a body region reads as its sterile fluid ("Fluid
+  (chest)", "Fluid (left side)" pleural; "Abdominal fluid", "Fluid (pelvic)" peritoneal; "Fluid (left knee)" joint;
+  "(bottle)", "(aerobic)" nothing); only a genuine non-sterile site ("Fluid (breast)") is its own kind, and a drain
+  fluid culture naming no site is held by such a digest record. A plain digest screen also holds a throat culture.
+- One line per culture (one patient, one kind, each screen site its own, collection dates within 2 days of its first
+  date; every source once; the resistance word, the strongest when sources differ, is a label, not part of the key):
+  `<room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]`; the kind is a fixed
+  label, so no dose and no dash reaches the email (checks_R text gates it with the rest). Informational: not under
+  NEEDS YOU, not numbered, not in the NEEDS YOU counts or keys; the key `v` + 8 hex of sha1(pid | kind | first
+  collection date) stays the same from day to day.
+- **Answering:** Chris dismisses a line by replying `v1a2b3c4d: <answer>` (any line starting with the key), or by
+  writing under the quoted line; `recon_reply.py` reads it (prev keeps the lines as "vital"), writes it to
+  `out/answered_rows.json` like any item (fill "Applied as"), and recon leaves a key in Answered Items out the next
+  day. An unknown v-key, or an answer under a quoted line whose key is unknown, is unparsed; a line starting with a
+  v-key never answers a NEEDS YOU item. `recon_reply.py prev` ends NEEDS YOU at the section heading.
+- The section is left out when nothing is listed, and when the archive was not read (no `in/cx_archive.json`, or no
+  SID header row); the run log then says "VITAL CULTURES (email, ...): not checked, ...", else how many lines, seen
+  and on record.
+- Accepted misses: a new positive within 2 days of a record of the same patient and kind (an earlier negative masks
+  it); a Feed Cultures row without a Collected date; a Register row still Pending or Non finalised without an
+  organism ("flagged positive" in the notes only); a culture written only in a handoff or the synthesis; an organism
+  or resistance named only in the antibiogram or notes columns ("Mero R"); a specimen naming a test word without "cx".
+- The `[culture]` run items and the missing_cultures lines stay in the run log under CULTURE ALERTS, as before.
+  Tests: `tests/test_vital_cultures.py` (in run_e2e.sh; with no arguments it runs V1 and V2 on its own; `VITAL_ALL=1`
+  lists every failure), with a differential against `pinned_tree.BEFORE_VITAL_CULTURES`: post on the stage is
+  byte-identical once the culture alerts file and the section are taken out.
 
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
-answered_rows, rule_rows, undo_ops, rule_promote, state_parts, culture_alerts (files with no op are left out). The ids
+answered_rows, rule_rows, undo_ops, rule_promote, state_parts (files with no op are left out; no culture_alerts
+since 13.12.2026). The ids
 come from `in/targets.json` (`{"feed": ..., "register": ..., "state_folder": ...}`, written by the agent,
 never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/feed/ops.json`,
 `vrows_ops.json`, `vreq_ops.json`, ...) are still written.
