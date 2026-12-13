@@ -388,7 +388,9 @@ for tag, cult, org, rec in (("blood_cvc_vs_cvc_tip", "05/09/26 Blood culture CVC
        n(vc(reg=reg1(cult, "Positive", org), arch=archive([arch_row("900101", "Alpha Tester One", "100001", rec, "05/09")]))) == 1, (cult, rec))
     ok("v1_r7_daily_file_does_not_hold_" + tag, n(vc(reg=reg1(cult, "Positive", org), cultures=daily("2026-09-06", block(
         "Alpha Tester One", "100001", ["- [POS] *%s* (SID _900101_, coll. _05/09_): x" % rec], "06/09/2026")))) == 1, (cult, rec))
-    ok("v1_r7_digest_holds_" + tag, n(vc(reg=reg1(cult, "Positive", org), digest=dig(["- [POS] %s (coll. 05/09): x" % rec]))) == 0, (cult, rec))
+    # round 10: a digest record holds a sterile site culture only by its own sterile kind (the screen case still holds)
+    ok("v1_r7_digest_" + tag, n(vc(reg=reg1(cult, "Positive", org), digest=dig(["- [POS] %s (coll. 05/09): x" % rec])))
+       == (0 if tag == "nose_rectal_vs_nasal" else 1), (cult, rec))
 ok("v1_r7_feed_blood_cvc_vs_cvc_tip", n(vc(feed=[feed_row("P0001", "05/09/26", "Blood culture CVC", "Staphylococcus aureus")],
                                          arch=archive([arch_row("900101", "Alpha Tester One", "100001", "CVC tip", "05/09")]))) == 1)
 ok("v1_r7_archive_with_the_sterile_site_holds", n(vc(reg=reg1("05/09/26 Blood culture CVC", "Positive", "S. aureus"),
@@ -423,8 +425,8 @@ for seen_spec, rec_spec, kind in (("Pleural fluid", "Chest tube fluid", "Pleural
                                          digest=dig(["- [POS] %s (coll. 05/09/2026): GNB" % rec_spec]))) == 0, rec_spec)
     ok("v1_r8_daily_holds_" + tag, n(vc(reg=reg1("05/09/26 " + seen_spec, "Positive", "Klebsiella pneumoniae"), cultures=daily("2026-09-06", block(
         "Alpha Tester One", "100001", ["- [PRELIM] *%s* (SID _900101_, coll. _05/09_): GNB" % rec_spec], "06/09/2026")))) == 0, rec_spec)
-ok("v1_r8_digest_unknown_word_holds_sterile_not_screen",
-   n(vc(feed=[feed_row("P0001", "05/09/26", "Blood", "Staphylococcus aureus")], digest=dig(["- [POS] Popliteal (coll. 05/09): x"]))) == 0
+ok("v1_r10_digest_unknown_word_holds_nothing_sterile",   # round 10: an unknown digest site word is a named kind
+   n(vc(feed=[feed_row("P0001", "05/09/26", "Blood", "Staphylococcus aureus")], digest=dig(["- [POS] Popliteal (coll. 05/09): x"]))) == 1
    and n(vc(reg=reg1("05/09/26 Rectal screen", "Positive", "K. pneumoniae (CRE)"), digest=dig(["- [POS] Popliteal (coll. 05/09): x"]))) == 1)
 ok("v1_r8_liquid_type_not_written_is_unspecified", vital.record_kinds("Liquid (type not written; label LIQ)") == set()
    and n(vc(reg=reg1("05/09/26 Rectal screen", "Positive", "K. pneumoniae (CRE)"),
@@ -478,6 +480,25 @@ ok("v1_r9_archive_drain_fluid_does_not_hold_pleural",
 ok("v1_r9_bottles_and_sets", vital.kinds_of("Ascitic fluid (aerobic bottle)") == {"Peritoneal fluid"}
    and vital.kinds_of("Pus in aerobic bottle") == {"Wound"} and vital.kinds_of("Paediatric bottle") == {"Blood"}
    and vital.kinds_of("Set 1 (L arm)") == {"Blood"} and vital.kinds_of("Peripheral set, hand") == {"Blood"})
+# round 10: "site not on label" beats a named word; a generic fluid naming its site is that site
+for tag, seen_c, org, line in (("mycology_csf", "05/09/26 CSF", "Cryptococcus neoformans", "- [POS] Mycology, site not on label (coll. 05/09, DR 1): yeast"),
+                               ("mycology_blood", "05/09/26 Blood", "Candida albicans", "- [POS] Mycology, site not on label (coll. 05/09, DR 1): Sab +, yeast"),
+                               ("urine_site_not_on_label", "05/09/26 Blood", "Staphylococcus aureus", "- [POS] Urine, specimen site not on label (coll. 05/09, DR 1): GPC")):
+    ok("v1_r10_site_unknown_statement_holds_" + tag, n(vc(reg=reg1(seen_c, "Positive", org), digest=dig([line]))) == 0, line)
+ok("v1_r10_mycology_alone_is_a_named_kind", n(vc(reg=reg1("05/09/26 Blood", "Positive", "Candida albicans"),
+                                               digest=dig(["- [POS] Mycology (coll. 05/09, DR 1): yeast"]))) == 1)
+for tag, seen_c, line in (("breast_pleural", "05/09/26 Pleural fluid", "- [POS] Fluid (breast) (coll. 05/09, DR 1): GPC"),
+                          ("breast_synovial", "05/09/26 Synovial fluid cx", "- [POS] Fluid (breast) (coll. 05/09, DR 1): GPC"),
+                          ("seroma_pleural", "05/09/26 Pleural fluid", "- [POS] Fluid (seroma) (coll. 05/09, DR 1): GPC"),
+                          ("wound_fluid_pleural", "05/09/26 Pleural fluid", "- [POS] Wound fluid (coll. 05/09, DR 1): GPC")):
+    ok("v1_r10_named_fluid_does_not_hold_" + tag, n(vc(reg=reg1(seen_c, "Positive", "Staphylococcus aureus"), digest=dig([line]))) == 1, line)
+ok("v1_r10_drain_fluid_still_holds_pleural", n(vc(reg=reg1("05/09/26 Pleural fluid", "Positive", "Staphylococcus aureus"),
+                                                digest=dig(["- [POS] Drain fluid (coll. 05/09, DR 1): GPC"]))) == 0)
+ok("v1_r10_record_kinds", vital.record_kinds("Fluid (breast)", True) == {"Site:breast"} and vital.record_kinds("Drain fluid", True) == {"Fluid"}
+   and vital.record_kinds("Mycology, site not on label", True) == set() and vital.record_kinds("Mycology", True) == {"Mycology"})
+ok("v1_r10_digest_sterile_only_by_its_own_kind", n(vc(reg=reg1("05/09/26 Blood cx, Urine cx & CSF cx", "Positive", "E. coli"),
+                                                    digest=dig(["- [POS] CSF (coll. 05/09): x"]))) == 1
+   and n(vc(reg=reg1("05/09/26 Blood cx, Urine cx & CSF cx", "Positive", "E. coli"), digest=dig(["- [POS] Blood (coll. 05/09): x"]))) == 0)
 ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), reg=A_REG)["checked"])
 _bad = os.path.join(W, "bad_arch.json")
 J(_bad, {"values": [["not", "the", "header"], ["1", "2", "3"]]})

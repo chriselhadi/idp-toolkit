@@ -239,11 +239,25 @@ SITE_STOP = {"left", "right", "prior", "cx", "culture", "cultures", "specimen", 
              "outpatient", "repeat", "second", "first", "new", "old"}
 
 
+# a statement that the site is not known wins over any named word: "Mycology, site not on label" holds any culture
+SITE_UNKNOWN = re.compile(r"\bsite\s+not\s+on\s+label\b|\bnot\s+on\s+(?:the\s+)?label\b|\bsite\s+not\s+specified\b|"
+                          r"\bunspecified\s+site\b|\bsite\s+unspecified\b|\btype\s+not\s+written\b|\b(?:type|site)\s+illegible\b|"
+                          r"\bsample\s+not\s+legible\b", re.I)
+GENERIC_WORDS = {"drain", "drainage", "fluid", "fluids", "aspirate", "aspirates", "swab", "swabs", "screen", "screens", "screening"}
+
+
 def record_kinds(spec, digest=False):
     """The kinds of a RECORD's specimen: kinds_of(); a readable site word that no kind knows ("Coccyx" before it was
     a wound word) becomes its own kind "Site:<word>" (it meets only the same word); only a truly unspecified wording
     ("Site not specified", "sample not legible", "?", empty) or a word-less one leaves the record without a kind."""
+    if SITE_UNKNOWN.search(spec or ""):
+        return frozenset()
     k = kinds_of(spec, keep_sites=digest)
+    if k == {"Fluid"}:   # a generic fluid that names its site ("Fluid (breast)"): that site, not the generic kind
+        other = [w for w in re.findall(r"[a-z]{3,}", LABEL_NOTE.sub(" ", (spec or "").lower()))
+                 if w not in SITE_STOP and w not in GENERIC_WORDS]
+        if other:
+            return frozenset({"Site:" + other[0]})
     if k or UNSPECIFIED.search(re.sub(r"\(\?\)", "", spec or "").strip()):
         return k
     words = [w for w in re.findall(r"[a-z]{2,}", (spec or "").lower()) if w not in SITE_STOP]
@@ -468,12 +482,13 @@ def on_record(pid, it, recs):
     """The source of the first record that holds this culture, or None. Every record must be this patient's
     (rec["pids"]) and dated (an undated record holds nothing; a date taken from a report holds only cultures collected
     on or before it) within DATE_TOL_DAYS. Then:
-      Culture Digest records (a culture on a recent digest is never questioned): any shared kind (kinds_meet; a plain
-      screen meets any screen site); an unspecified site (no kind) holds any culture; a site word the table lacks
-      ("Site:<word>") holds a sterile site culture or a culture without a kind, never a screen or another named kind;
-      any dated digest record holds a culture without a kind (an Isolate); a generic digest fluid ("Drain fluid")
-      holds a pleural, peritoneal, joint or pericardial fluid culture (not blood or CSF); a digest record keeps every
-      screen site it names even beside a wound word ("Pus swab, axillary").
+      Culture Digest records (a culture on a recent digest is never questioned): an unspecified site (no kind, or a
+      "site not on label" statement whatever else it names) holds any culture; any dated digest record holds a
+      culture without a kind (an Isolate); a sterile site culture is held by the record naming its own sterile kind
+      (the kind the line shows), or by a generic digest fluid ("Drain fluid", no site named) for a pleural,
+      peritoneal, joint or pericardial fluid; other cultures on any shared kind (kinds_meet; a plain screen meets any
+      screen site); a digest record keeps every screen site it names even beside a wound word ("Pus swab, axillary");
+      a site word the table lacks ("Site:<word>", also "Fluid (breast)") meets only the same word.
       Archive and daily-file records: a culture naming a sterile site only by a record naming that sterile site; a
       screen of several sites only when the patient's records together (within the tolerance) name every site (the
       archive files one site per row); other cultures on any shared kind; an Isolate only by a record without a kind;
@@ -496,13 +511,11 @@ def on_record(pid, it, recs):
         if r["src"] == "digest":
             if not seen or not rk:
                 return r["src"]
-            if all(k.startswith("Site:") for k in rk):
-                if sterile:
+            if sterile:   # a sterile site culture: only by its own sterile kind, or a generic digest fluid for a fluid
+                if it["base"] in rk or ("Fluid" in rk and it["base"] in STERILE_FLUIDS):
                     return r["src"]
                 continue
             if kinds_meet(seen, rk, True):
-                return r["src"]
-            if "Fluid" in rk and seen & STERILE_FLUIDS:   # a digest "Drain fluid" holds a pleural, peritoneal, joint fluid
                 return r["src"]
             continue
         if not seen:

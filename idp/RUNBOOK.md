@@ -194,14 +194,18 @@ after SETTLED BY THE RUN.
   daily-file record holds a culture only on its decisive kinds: a sterile site culture only when the record names
   that sterile site ("Blood culture CVC" is not held by a "CVC tip", "Blood & urine" not by a "Urine"), a screen of
   several sites only when the patient's records within the tolerance together name every site (the archive files one
-  site per row); a digest record on any shared kind. A record's site word that the table lacks is its own kind (it
-  meets only the same word; on the Culture Digest it also holds any sterile site culture, never a screen, and the run
-  log counts it as "digest sites unknown" so the table can be extended); only an unspecified wording ("Site not
-  specified", "Unspecified site", "sample not legible", "type not written", LIQ, "?") leaves a record without a kind.
+  site per row); a digest record holds a sterile site culture only by naming its own sterile kind (the kind the line
+  shows), other cultures on any shared kind. A record's site word that the table lacks is its own kind (it meets only
+  the same word, so it never holds a sterile site culture; the run log counts such digest records as "digest sites
+  unknown" so the table can be extended), and so is a generic fluid that names its site ("Fluid (breast)"). Only an
+  unspecified wording ("Site not specified", "Unspecified site", "sample not legible", "type not written", LIQ, "?")
+  leaves a record without a kind, and a "site not on label" statement does so whatever else the text names
+  ("Mycology, site not on label" holds any culture; "Mycology" alone is a named kind).
   A label note in any written form ("(...; label: pus swab)", "(labelled Pus Swab)", ', label "Pus Swab"') is not
   read as the site when the rest names one; a Culture Digest record keeps every screen site it names even beside a
-  wound word ("Pus swab, axillary"), and a generic digest fluid ("Drain fluid") holds a pleural, peritoneal, joint or
-  pericardial fluid culture (never blood or CSF); archive and daily records keep the same-sterile-site rule. Sterile site synonyms: cerebrospinal;
+  wound word ("Pus swab, axillary"), and a generic digest fluid naming no site ("Drain fluid") holds a pleural,
+  peritoneal, joint or pericardial fluid culture (never blood or CSF); archive and daily records keep the
+  same-sterile-site rule. Sterile site synonyms: cerebrospinal;
   chest tube, empyema; PD fluid, PD effluent, dialysate; "set N", aerobic, anaerobic and paediatric bottles read as
   blood only when nothing else is named ("Ascitic fluid (aerobic bottle)" is peritoneal fluid), a text starting with
   "set" is a blood set ("Set 1 (L arm)"), and a bare "bottle" is not blood. Wound also covers leg, thigh, calf,
