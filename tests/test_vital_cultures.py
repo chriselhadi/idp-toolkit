@@ -264,7 +264,7 @@ p0, p1 = os.path.join(R, "prev0.json"), os.path.join(R, "prev1.json")
 run(os.path.join(I, "recon_reply.py"), "prev", os.path.join(R, "recon_none.txt"), p0)
 rc, o = run(os.path.join(I, "recon_reply.py"), "prev", os.path.join(R, "recon_vital.txt"), p1)
 ok("v2_parse_prev_same_items_plus_vital", rc == 0 and J(p0)["need"] == J(p1)["need"] and len(J(p1)["need"]) == 2
-   and [x["key"] for x in J(p1)["vital"]] == [KA, KB] and J(p0)["vital"] == [], (J(p0), J(p1)))
+   and [x["key"] for x in J(p1)["vital"]] == [KA, KB] and "vital" not in J(p0), (J(p0), J(p1)))
 moved = t1.replace("\nSETTLED BY THE RUN", "\n" + "\n".join(["VITAL CULTURES (2)"] + SEC[1:]) + "\n\nSETTLED BY THE RUN", 1)
 write(os.path.join(R, "recon_moved.txt"), moved)
 run(os.path.join(I, "recon_reply.py"), "prev", os.path.join(R, "recon_moved.txt"), os.path.join(R, "prev2.json"))

@@ -205,7 +205,7 @@ def active_rules(path, extra_rows=None):
 
 def parse_prev(text):
     """Sent ID Reconciliation body -> {"date", "need": [{n, key, text}], "learned": [{n, text}],
-    "vital": [{key, text}]} (the VITAL CULTURES lines, 13.12.2026)."""
+    "vital": [{key, text}]} (the VITAL CULTURES lines, 13.12.2026; the key only when the section is there)."""
     sec, need, learned, date, vital = None, [], [], "", []
     m = re.search(r"ID Reconciliation (\d\d)\.(\d\d)\.(\d{4})", text or "")
     if m:
@@ -242,8 +242,10 @@ def parse_prev(text):
             x["key"] = k.group(1); x["text"] = x["text"][:k.start()].rstrip()
         else:
             x["key"] = "k" + hashlib.sha1(x["text"].strip().encode("utf-8")).hexdigest()[:8]
-    return {"date": date, "need": [{"n": x["n"], "key": x["key"], "text": x["text"]} for x in need], "learned": learned,
-            "vital": vital}
+    out = {"date": date, "need": [{"n": x["n"], "key": x["key"], "text": x["text"]} for x in need], "learned": learned}
+    if vital:   # only with a VITAL CULTURES section, so a body without one parses as before
+        out["vital"] = vital
+    return out
 
 
 def cmd_prev(argv):
