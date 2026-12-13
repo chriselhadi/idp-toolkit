@@ -24,6 +24,7 @@ BEFORE_YEAR_BOUNDARY = "ee97b5b"                                # before the yea
 BEFORE_SHORT_COURSES = "ba50e4b"                                # before antimicrobials under 24 hours (Chris 10.12.2026)
 BEFORE_TOOLKIT_FIXES_1212 = "f4c684e"                           # before the toolkit fixes of 12.12.2026 (AS age unit, room '?', recover, memos, sendcheck)
 BEFORE_VITAL_CULTURES = "704b5a0"                               # before VITAL CULTURES and no IDP Culture Alerts Drive file (Chris 13.12.2026)
+BEFORE_AS_GATE_QUOTED = "704b5a0"                               # before the AS gate on quoted lists and replies (13.12.2026)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 

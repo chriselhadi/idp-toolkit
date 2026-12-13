@@ -394,6 +394,9 @@ python3 "$T/tests/test_absence.py" "$I" "$W/absence" || fail absence "tests/test
 # ---------------- Toolkit fixes (12.12.2026): AS age unit, room '?', recover, memos, sendcheck ----------------
 python3 "$T/tests/test_fixes_1212.py" "$I" "$W/fixes_1212" "$W/stages/stage" || fail fixes_1212 "tests/test_fixes_1212.py failed"
 
+# ---------------- AS gate: a list only in the quoted part of a reply/forward is dated by the quoted header (13.12.2026) ----------------
+python3 "$T/tests/test_as_gate_quoted.py" "$I" "$W/as_gate_quoted" || fail as_gate_quoted "tests/test_as_gate_quoted.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
