@@ -273,7 +273,8 @@ header, an attribution) leaves the list undated. parse_as writes the date as `li
 quoted from <date>, not today`, even when byte-identical to yesterday's list), no readable date (other languages'
 month names, a US-style 12/13/2026), or a nested quote of unknown form.
 
-Reply guard: a message is a reply or forward when it has an In-Reply-To or References header, a reply/forward
+Reply guard: a message is a reply or forward when it has an In-Reply-To, References, Resent-Date or Resent-From
+header (a gateway re-send), a reply/forward
 subject prefix (`Re:`, `RE:`, `RES:`, `RIF:`, `R:`, `Fw:`, `Fwd:`, `TR:`, `WG:`, `AW:`, `RV:`, `SV:`, `VS:`, `I:`, `ENC:`,
 `VB:`, `Doorst:`, `PD:`, Arabic `رد:`, `إعادة توجيه:`, `تحويل:`, after any `[EXTERNAL]`-style tags), a forwarded message
 attached (message/rfc822), or in its body an `On ... wrote:` line (and its localized forms), an original or

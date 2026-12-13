@@ -373,7 +373,7 @@ def _body_evidence(lines):
 
 def reply_evidence(msg, subject, htmls, plains, forwarded=False):
     """Why the message is a reply or forward ('' when it is not)."""
-    why = [h for h in ("In-Reply-To", "References") if msg.get(h)]
+    why = [h for h in ("In-Reply-To", "References", "Resent-Date", "Resent-From") if msg.get(h)]   # Resent-*: a re-send
     if REPLY_SUBJ_RE.match(subject or ""):
         why.append("subject %s" % (subject or "").strip().split(":")[0] + ":")
     if forwarded:

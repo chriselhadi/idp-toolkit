@@ -18,7 +18,7 @@ a nested quote without its own header: AS GATE WAIT with the reason, and at the 
 
 A list in a forwarded message (message/rfc822 part) is dated by that message's Date and passes only when it is today.
 
-Reply guard (13.12.2026): a reply or forward (In-Reply-To/References, a Re:/Fw:/AW:/TR:/I:/ENC:/... subject, a
+Reply guard (13.12.2026): a reply or forward (In-Reply-To/References/Resent-*, a Re:/Fw:/AW:/TR:/I:/ENC:/... subject, a
 forwarded message attached, or in the body an 'On ... wrote:' line, an original/forwarded-message line or a quoted
 header block) whose list is an inline or plain-text table outside the quote is not today's list: AS GATE WAIT ("reply or
 forward without an attachment dated today or a readable quoted date"). A pharmacist's own list e-mail is an original

@@ -48,6 +48,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "AS GATE QUOTED
       Czech, Greek or Chinese): WAIT. Original messages whose body carries From/Date-style lines without a Subject
       (a list footer, html or plain; Arabic letterhead lines; a From/Date report table; Italian 'Da:/Data:' lines):
       OK, as on main
+  Q16 a gateway re-send of yesterday's original (Resent-Date and Resent-From headers, inline table): WAIT (reply
+      guard); the same original without Resent headers: OK
   D1  against the code before this change (pinned): every fixture whose list is not from a quoted part, not a reply and
       not a forward (no message/rfc822 part)
       gives a byte-identical as_today.json and the same gate result
@@ -456,6 +458,13 @@ for nm, kw in (("q15_orig_listfooter", dict(html=KINDLY + table(ROWS_A) + "<div>
     ok(nm + "_ok", rc == 0 and "reply" not in a and "quoted" not in a, (rc, msg, a.get("reply")))
 a, rc, msg = mk("q15_orig_gmail_indent_bq_marked", ORIG, html='<div>List:</div><blockquote style="margin:0 0 0 40px;border:none;padding:0px">' + table(ROWS_A) + "</blockquote>")
 ok("q15_bare_blockquote_original_ok", rc == 0 and a["quoted"].get("original") is True and a["list_date"] == "2026-12-13", (rc, msg))
+
+# Q16 Resent-* headers are forward evidence
+a, rc, msg = mk("q16_resent_yday_orig", "AS List 12.12.2026", html=KINDLY + table(ROWS_A),
+                hdrs={"Resent-Date": T13, "Resent-From": "gw@example.invalid"})
+ok("q16_resent_original_wait", rc == 3 and "Resent-Date" in (a.get("reply") or "") and "reply or forward" in msg, (rc, msg))
+a, rc, msg = mk("q16_original_no_resent", ORIG, html=KINDLY + table(ROWS_A))
+ok("q16_original_without_resent_ok", rc == 0 and "reply" not in a and "quoted" not in a, (rc, msg))
 
 # D1 against the code before this change: non-quoted, non-reply fixtures are byte-identical
 import pinned_tree  # noqa: E402
