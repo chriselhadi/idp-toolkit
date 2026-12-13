@@ -40,13 +40,15 @@ On record (never questioned), all compared the same way:
     <specimen> (coll. dd/mm ...)" lines of every tag, INCOMPLETE, NO UPDATE) and the WhatsApp form (cultures.parse_digest);
   - every specimen and Daily Report row of the daily Cultures files (in/cultures.txt) dated in the last WINDOW_DAYS
     (14) days (the same window as the lookback; a file whose title has no date counts).
-  Matching: the same patient (MRN equal; when both MRNs are known and differ, never; else two name words in common,
-  or a one word record name, such as an INCOMPLETE line, that names exactly one census patient; a surname shared by
-  two patients never matches) and the same specimen word (kind_of() on the
+  Matching: the same patient (record_pids: MRN equal, leading zeros ignored; when both MRNs are known and differ,
+  never; without an MRN the same first and last name words (name_tokens: "Baby (X)" read as X, a small table of
+  spelling variants), or a one word record name held by the patient's name; a record two census patients could be is
+  nobody's) and the same specimen word (kind_of() on the
   specimen field: Blood, CSF, ..., Urine, Respiratory, Stool, Catheter tip, Wound, Fluid; every screen site matches
   every other screen and a plain "screen"; a record whose specimen reads as no kind matches any kind) and a
-  collection date within DATE_TOL_DAYS (2) days either way; a record with no collection date (a Daily Report row, an
-  undated digest line) matches on patient and kind alone.
+  collection date within DATE_TOL_DAYS (2) days either way. A Daily Report row or a line without "coll." is dated by
+  its file's (or the digest's) date. A record with no kind never holds a sterile site culture, nor anything when it
+  has no date either.
 
 One line per culture: one patient, one specimen kind (every screen site one kind) and collection dates within 2 days
 of the culture's first date; every source that saw it listed once; the resistance word is a label, not part of the key:
@@ -77,21 +79,24 @@ WINDOW_DAYS = 14
 DATE_TOL_DAYS = 2
 
 STERILE = (("Blood", r"\bblood\b|\bb\.?cx\w*|\bbc\b|\bh/c\b|\bbactec\b|\bh[a\u00e9e]?[e\u00e9]?mocult\w*"),
-           ("CSF", r"\bcsf\b|\blp\b|\blumbar\s+puncture\b|\bspinal\s+fluid\b|\bevd\b|\bventricular\s+drain\b|\bshunt\b"),
-           ("Pleural fluid", r"\bpleural\b"), ("Peritoneal fluid", r"\bascit\w*|\bperitone\w*"),
-           ("Joint fluid", r"\bsynovi\w*|\bjoint\b"), ("Pericardial fluid", r"\bpericardi\w*"))
+           ("CSF", r"\bcsf\b|\blp\b|\blumbar\s+puncture\b|\bspinal\s+fluid\b|\bevd\b|\bventricular\s+(?:drain|fluid)\b|\bshunt\b"),
+           ("Pleural fluid", r"\bpleural\b|\bthoracentesis\b"), ("Peritoneal fluid", r"\bascit\w*|\bperitone\w*|\bparacentesis\b"),
+           ("Joint fluid", r"\bsynovi\w*|\bjoint\b|\barthrocentesis\b|\b(?:knee|hip|shoulder|ankle|elbow|wrist)\s+(?:aspirate|fluid|tap)\b"),
+           ("Pericardial fluid", r"\bpericardi\w*"))
 SCREEN = (("Rectal screen", r"\brectal\b|\bperi.?rectal\b|\bperianal\b|\banal\b"), ("Nasal screen", r"\bnasal\b|\bnose\b|\bnares\b"),
           ("Axillary screen", r"\baxill\w*"), ("Groin screen", r"\bgroin\b|\binguinal\b"), ("Screen", r"\bscreens?\b"))
-OTHER = (("Urine", r"\burine\b|\bucx\b|\burinary\b"), ("Respiratory", r"\bsput\w*|\bspx\b|\bdta\b|\btrache\w*|\bbal\b|"
+OTHER = (("Urine", r"\burine\b|\bucx\b|\burinary\b"), ("Mycology", r"\bmycolog\w*|\bfung(?:al|us|i)\b"),
+         ("Respiratory", r"\brespirat\w*|\bsput\w*|\bspx\b|\bdta\b|\btrache\w*|\bbal\b|"
                                                                   r"\bbronch\w*|\baspirate\b|\bsuction\b"),
          ("Stool", r"\bstool\b|\bc\.?\s?diff\w*"), ("Catheter tip", r"\btip\b|\bcatheter\b|\bcvc\b"),
          ("Wound", r"\bwound\b|\bpus\b|\bswabs?\b|\babscess\b|\btissue\b|\bbone\b|\bulcer\b"), ("Fluid", r"\bdrain\w*|\bfluid\b"))
 STERILE_KINDS = {k for k, _ in STERILE}
 # read only on the organism and pattern fields, so any letter case
-CR_CASE = re.compile(r"\b(CRE|CPE|CRAB|CRKP|CRPA|KPC|NDM|VIM|VRE)s?\b", re.I)
-CR_LONG = re.compile(r"\bOXA.?48\b|\bcarbapenemase\b(?!\s*(?:neg\w*|-|not detected))|\bcarbapenem.?(?:R\b|resist\w*)|"
+CR_CASE = re.compile(r"\b(CRE|CPE|CRAB|CRKP|CRPA|KPC|NDM|VIM|IMP|VRE)s?\b", re.I)
+CR_LONG = re.compile(r"\bOXA.?(?:48|181|232)\b|\bvan\s?[AB]\b|\bcarbapenemase\b(?!\s*(?:neg\w*|-|not detected))|\bcarbapenem.?(?:R\b|resist\w*)|"
                      r"\bvanco(?:mycin)?.?resist\w*", re.I)
-CR_ORDER = ("CRE", "CPE", "KPC", "NDM", "OXA 48", "VIM", "CRAB", "CRKP", "CRPA", "carbapenemase", "carbapenem R", "VRE")
+CR_ORDER = ("CRE", "CPE", "KPC", "NDM", "OXA 48", "OXA 181", "OXA 232", "VIM", "IMP", "CRAB", "CRKP", "CRPA", "carbapenemase",
+            "carbapenem R", "VRE")
 VIRUS = re.compile(r"virus|viral|\bcmv\b|\bebv\b|\bhsv\b|\bvzv\b|\bhhv|adeno|influenza|\bflu\b|\bsars\b|covid|\brsv\b|"
                    r"rhino|enterovir|parvo|norovir|rotavir|metapneumo|herpes|corona", re.I)
 NONCULT = re.compile(r"\bpcr\b|antigen|\bag\b|serolog|galactomannan|\brapid\b|toxin|cytology|biofire|multiplex", re.I)
@@ -100,6 +105,8 @@ CULT_WORD = re.compile(r"\bcx\b|\bcultures?\b|\bbcx\w*|\bucx\b", re.I)
 # organism: taken out before the field is read as a negative result
 DESCRIPTOR = re.compile(r"\b(?:gram|lactose|lac|coagulase|coag|oxidase|catalase|indole|carbapenemase|toxin(?:\s+a/b)?|"
                         r"urease|mannitol|esbl|ampc)[\s-]*(?:negative|neg|-|\u2296)", re.I)
+POS_NEG = re.compile(r"^\s*(?:negative|neg|sterile|normal flora|mixed flora)\b|\bno growth\b|\b(?:negative|neg)\s+so\s+far\b|"
+                     r"\bcontaminant\b", re.I)   # what overrules a "Positive" result; "pending identification" never does
 ORG_NEG = re.compile(r"^\s*(?:negative|neg|no growth|nil|none|pending|normal flora|mixed flora|contaminant|sterile)\b|"
                      r"\bno growth\b|\b(?:negative|neg)\s+so\s+far\b", re.I)
 LEAD_DATE = re.compile(r"^\s*(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?)\b")
@@ -126,14 +133,48 @@ def toks(name):
     return {t for t in re.sub(r"[^a-z ]+", " ", (name or "").lower()).split() if len(t) >= 3}
 
 
-def same_person(record_name, census_name, unique=()):
-    """Two name words in common (one only when the census name has one word). A record of one name word (the digest's
-    INCOMPLETE lines) matches only when that word names exactly one census patient (`unique`); a surname shared by
-    two census patients never matches."""
-    ta, tb = toks(record_name), toks(census_name)
-    if len(ta) == 1 and ta <= tb and next(iter(ta)) in unique:
-        return True
-    return bool(ta and tb) and len(ta & tb) >= min(2, len(tb))
+NAME_VARIANTS = {"mohamad": "mohammad", "mohammed": "mohammad", "mohamed": "mohammad", "muhammad": "mohammad",
+                 "muhammed": "mohammad", "mohammad": "mohammad", "hussain": "hussein", "husain": "hussein",
+                 "hussein": "hussein", "ahmed": "ahmad", "ahmad": "ahmad"}
+
+
+def name_tokens(n):
+    """Name words in order: lower case, "Baby (X) Surname" read as "X Surname", other parentheses and "(?)" out,
+    hyphens and dots as spaces, one letter initials out, a few spelling variants made one (NAME_VARIANTS)."""
+    n = (n or "").lower()
+    m = re.match(r"^\s*baby\s*\(([^)]+)\)\s*(.*)$", n)
+    if m:
+        n = m.group(1) + " " + m.group(2)
+    n = re.sub(r"\([^)]*\)", " ", n)
+    return [NAME_VARIANTS.get(t, t) for t in re.sub(r"[^a-z]+", " ", n).split() if len(t) >= 2]
+
+
+def name_match(record_name, census_name):
+    """A record name (no usable MRN) names this census patient: the same first and last name words; a one word record
+    name (the digest's INCOMPLETE lines) when the patient's name holds it. Whether only one patient matches is
+    checked over the whole census (record_pids)."""
+    a, b = name_tokens(census_name), name_tokens(record_name)
+    if not a or not b:
+        return False
+    if len(b) == 1:
+        return b[0] in a
+    return a[0] == b[0] and a[-1] == b[-1]
+
+
+def norm_mrn(m):
+    return re.sub(r"\D", "", str(m or "")).lstrip("0")
+
+
+def record_pids(r, pats):
+    """The census patients a record can be: the one with its MRN; else every patient whose name matches and whose
+    MRN does not differ from the record's. A record that two patients could be is nobody's (listing wins)."""
+    rm = norm_mrn(r.get("mrn"))
+    if rm:
+        same = {p["pid"] for p in pats if norm_mrn(p.get("mrn")) == rm}
+        if same:
+            return same
+    c = {p["pid"] for p in pats if not (rm and norm_mrn(p.get("mrn"))) and name_match(r.get("patient"), p.get("name"))}
+    return c if len(c) == 1 else set()
 
 
 def org_negative(org):
@@ -167,9 +208,11 @@ def cr_word(t):
     if not m:
         return ""
     w = m.group(0).lower()
-    if w.startswith("vanco"):
+    if w.startswith("van"):
         return "VRE"
-    return "OXA 48" if w.startswith("oxa") else ("carbapenemase" if w.startswith("carbapenemase") else "carbapenem R")
+    if w.startswith("oxa"):
+        return "OXA " + re.search(r"(48|181|232)", w).group(1)
+    return ("carbapenemase" if w.startswith("carbapenemase") else "carbapenem R")
 
 
 def has_organism(org):
@@ -207,7 +250,8 @@ def register_rows(reg, pids, ref):
             continue
         m = LEAD_DATE.match(r[30])
         status, org = r[31].strip().lower(), r[32]
-        positive = (status == "positive" and not (org.strip() and org_negative(org))) or (status == "non finalised" and has_organism(org))
+        positive = (status == "positive" and not POS_NEG.search(DESCRIPTOR.sub(" organism ", org))) or \
+            (status == "non finalised" and has_organism(org))
         it = vital_row(r[30][m.end():] if m else r[30], org, positive, re.sub(r"[.-]", "/", m.group(1)) if m else "", ref)
         if it:
             out.append((cur, it, "Register"))
@@ -234,8 +278,8 @@ def file_date(title, text):
     m = CX.FILE_RE.search(title or "")
     if m:
         return m.group(1)
-    m = re.search(r"(?:Culture Digest|Micro Digest|Daily Report)\*?\s+(\d{2})/(\d{2})/(\d{4})", text or "")
-    return "%s-%s-%s" % (m.group(3), m.group(2), m.group(1)) if m else ""
+    m = re.search(r"(?:Culture Digest|Micro Digest|Daily Report)\*?\s+(\d{1,2})/(\d{1,2})/(\d{4})", text or "", re.I)
+    return "%04d-%02d-%02d" % (int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else ""
 
 
 EMAIL_SECTION = re.compile(r"^[A-Z][A-Z ,]+$")
@@ -303,40 +347,45 @@ def records(archive_rows, digest_text, cultures_text, ref):
     if digest_text:   # a WhatsApp form digest without its *Micro Digest* title still reads as one
         dg = digest_text if re.search(r"\*Micro Digest|\*Daily Report", digest_text) else \
             "*Micro Digest %s*\n%s" % (ref.strftime("%d/%m/%Y"), digest_text)
-        files.append(("digest", "", dg))
+        files.append(("digest", "", dg, file_date("", digest_text)))   # dated by its own header, not the added title
     if cultures_text:
         lo = (ref - dt.timedelta(days=WINDOW_DAYS)).isoformat()
         for title, text in CX.split_files(cultures_text):
             d = file_date(title, text)
             if not d or d >= lo:
-                files.append(("daily file", title, text))
-    for src, title, text in files:
-        recs += [dict(x, src=src) for x in read_digest_email(text, ref)]   # the plain text email form
+                files.append(("daily file", title, text, d))
+    for src, title, text, fd in files:
+        new = [dict(x, src=src) for x in read_digest_email(text, ref)]       # the plain text email form
         sp, rep, _, _ = CX.parse_digest(title, text)                         # the WhatsApp form (and the daily files)
-        recs += [{"mrn": s.get("mrn") or "", "patient": s.get("patient") or "", "kind": kind_of(s.get("specimen")),
-                  "collected": s.get("collected"), "src": src} for s in sp]
-        recs += [{"mrn": "", "patient": x.get("patient") or "", "kind": kind_of((x.get("result") or "").split(":")[0]),
-                  "collected": None, "src": src} for x in rep]
+        new += [{"mrn": s.get("mrn") or "", "patient": s.get("patient") or "", "kind": kind_of(s.get("specimen")),
+                 "collected": s.get("collected"), "src": src} for s in sp]
+        new += [{"mrn": "", "patient": x.get("patient") or "", "kind": kind_of((x.get("result") or "").split(":")[0]),
+                 "collected": None, "src": src} for x in rep]
+        for x in new:   # a Daily Report row or a line without "coll." is dated by its file or digest
+            if not x["collected"]:
+                x["collected"] = fd or None
+        recs += new
     return recs
 
 
-def on_record(p, it, recs, unique=()):
-    mrn = re.sub(r"\D", "", str(p.get("mrn") or ""))
+def on_record(pid, it, recs):
+    """The source of the first record of this patient (rec["pids"]), kind and date that holds the culture, or None.
+    A record without a kind never holds a sterile site culture, and never anything when it has no date either."""
     d = it["collected"]
+    sterile = it["base"] in STERILE_KINDS
     for r in recs:
-        if mrn and r["mrn"]:
-            if r["mrn"] != mrn:   # both MRNs known and different: never the same patient, whatever the name
-                continue
-        elif not same_person(r["patient"], p.get("name"), unique):
+        if pid not in r["pids"]:
             continue
-        if it["base"] != "Isolate" and not same_kind(r["kind"], it["base"]):
+        if not r["kind"] and (sterile or not r["collected"]):
+            continue
+        if r["kind"] and it["base"] != "Isolate" and not same_kind(r["kind"], it["base"]):
             continue
         if r["collected"]:
             try:
                 rd = dt.date.fromisoformat(r["collected"])
             except ValueError:
-                rd = None
-            if rd and abs((rd - d).days) > DATE_TOL_DAYS:
+                continue
+            if abs((rd - d).days) > DATE_TOL_DAYS:
                 continue
         return r["src"]
     return None
@@ -357,7 +406,9 @@ def vital_cultures(today, census, archive_path, digest_text=None, cultures_text=
     arch = CX.read_archive(archive_path, ref) if archive_path else []
     if not arch:
         why = "no Daily Cultures Archive read (in/cx_archive.json missing or without its 'Finalised results' header)"
-        return {"checked": False, "why": why, "lines": [], "seen": 0, "on_record": 0}
+        recs = records([], digest_text, cultures_text, ref)
+        return {"checked": False, "why": why, "lines": [], "seen": 0, "on_record": 0,
+                "records": {k: sum(1 for r in recs if r["src"] == k) for k in ("archive", "digest", "daily file")}}
     pats = [p for p in (census or {}).get("patients") or [] if p.get("pid")]
     if not pats:
         return {"checked": False, "why": "no census", "lines": [], "seen": 0, "on_record": 0}
@@ -378,16 +429,14 @@ def vital_cultures(today, census, archive_path, digest_text=None, cultures_text=
         if src not in g["srcs"]:
             g["srcs"].append(src)
     recs = records(arch, digest_text, cultures_text, ref)
-    cnt = {}
-    for p in pats:
-        for t in toks(p.get("name")):
-            cnt[t] = cnt.get(t, 0) + 1
-    unique = {t for t, c in cnt.items() if c == 1}
+    for r in recs:
+        r["pids"] = record_pids(r, pats)
+    counts = {k: sum(1 for r in recs if r["src"] == k) for k in ("archive", "digest", "daily file")}
     lines, nrec = [], 0
     order = {"Register": 0, "Feed": 1}
     for g in sorted(groups, key=lambda g: ((byp[g["pid"]].get("room") or "~"), g["pid"], g["d"], g["fam"])):
         pid, d = g["pid"], g["d"]
-        if any(on_record(byp[pid], it, recs, unique) for it in g["items"]):
+        if any(on_record(pid, it, recs) for it in g["items"]):
             nrec += 1
             continue
         key = vital_key(pid, g["fam"], d.isoformat())
@@ -401,7 +450,7 @@ def vital_cultures(today, census, archive_path, digest_text=None, cultures_text=
             p.get("room") or "?", display_name(p.get("name")), base + (", " + cr if cr else ""), d.strftime("%d/%m/%y"),
             ", ".join({"Register": "the Register", "Feed": "the Feed"}[s] for s in sorted(g["srcs"], key=lambda s: order.get(s, 9))))
         lines.append({"key": key, "pid": pid, "text": text})
-    return {"checked": True, "why": "", "lines": lines, "seen": len(groups), "on_record": nrec}
+    return {"checked": True, "why": "", "lines": lines, "seen": len(groups), "on_record": nrec, "records": counts}
 
 
 SECTION_HEAD = "VITAL CULTURES"

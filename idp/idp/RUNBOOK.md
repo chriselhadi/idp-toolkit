@@ -158,14 +158,17 @@ after SETTLED BY THE RUN.
   Positive | Negative | Contaminant | Non finalised | Pending; 32 the organism; the block put on a patient by the pid in
   its Key) and Feed Cultures (Collected, Specimen, Organisms, Pattern, by pid; a row without a Collected date is never
   checked). The handoffs and Feed Micro are not read (free text; the same cultures reach the Register's columns).
-- Positive: Register result Positive, or Non finalised with an organism (never Negative, Contaminant or Pending; an
-  organism field that reads as a result, negative, neg, no growth, negative so far, pending, normal or mixed flora,
-  contaminant, is no organism, while Gram-negative, Lactose-negative, Coagulase-negative or "carbapenemase neg"
-  describe an organism); Feed Cultures with an Organisms entry.
+- Positive: Register result Positive (dropped only when the organism field says negative, no growth, negative so
+  far, sterile, normal or mixed flora, or contaminant; "Pending identification" keeps it positive), or Non finalised
+  with an organism (an organism field reading as a result, those words or pending, is no organism); Gram-negative,
+  Lactose-negative, Coagulase-negative or "carbapenemase neg" describe an organism; Feed Cultures with an Organisms
+  entry.
 - Vital: a positive row of a sterile site by the specimen field (blood, BC, H/C, hemoculture; CSF, LP, lumbar
-  puncture, spinal fluid, EVD, shunt; pleural, peritoneal or ascitic, joint or synovial, pericardial fluid), or a
-  positive row whose organism (or the Feed's Pattern) names CRE, CPE, CRAB, CRKP, CRPA, KPC, NDM, VIM, VRE (any case),
-  OXA-48, a carbapenemase (not "carbapenemase neg"), carbapenem R or resistant, or vancomycin resistant, any site,
+  puncture, spinal or ventricular fluid, EVD, shunt; pleural fluid or thoracentesis; peritoneal or ascitic fluid or
+  paracentesis; joint or synovial fluid, arthrocentesis, knee or hip aspirate; pericardial fluid), or a positive row
+  whose organism (or the Feed's Pattern) names CRE, CPE, CRAB, CRKP, CRPA, KPC, NDM, VIM, IMP, VRE (any case),
+  OXA-48, OXA-181, OXA-232, VanA or VanB, a carbapenemase (not "carbapenemase neg"), carbapenem R or resistant, or
+  vancomycin resistant, any site,
   screens included. Never a culture: a virus in the organism or specimen field (CMV, EBV, HSV, VZV, influenza, SARS or
   COVID, RSV, rhinovirus, any virus or viral) or a specimen naming a non culture test (PCR, antigen, serology,
   galactomannan, rapid, toxin, cytology, BioFire, multiplex) without "cx" or "culture". MRSA, ESBL, AmpC, yeast or MDR
@@ -175,12 +178,16 @@ after SETTLED BY THE RUN.
   (`in/digest.txt`, whatever date it lists: the plain text email body read by `vital.read_digest_email`, DAILY REPORT
   rows, RESULTS BY PATIENT `Name (MRN n)` and `- [TAG] <specimen> (coll. dd/mm ...)` lines of every tag, INCOMPLETE,
   NO UPDATE lines; the WhatsApp form too; PENDING PER RECAP and CULTURE ALERTS lines are not records) and the daily
-  Cultures files of the last 14 days (`in/cultures.txt`; specimens and Daily Report rows).
-- Matching: same patient (MRN equal; never when both MRNs are known and differ; else two name words in common, or a
-  one word name that names exactly one census patient; a surname alone never matches), same normalised specimen word
-  (Blood, CSF, ..., Urine, Respiratory, Stool, Catheter tip, Wound, Fluid; every screen site matches every other
-  screen; an unrecognised specimen matches any), collection date within 2 days either way (a record with no date, such
-  as a Daily Report row, matches on patient and kind).
+  Cultures files of the last 14 days (`in/cultures.txt`; specimens and Daily Report rows). A Daily Report row or a
+  digest line without "coll." is dated by its file's or digest's date. The run log gives the records read (archive,
+  digest, daily files); recon warns when a digest was read but gave no record.
+- Matching: same patient (MRN equal, leading zeros ignored; never when both MRNs are known and differ; without an
+  MRN the same first and last name words, "Baby (X) Surname" read as X Surname, Mohamad/Mohammad/Mohammed,
+  Hussein/Hussain, Ahmad/Ahmed as one; a one word record name, an INCOMPLETE line, when it is in the patient's name; a
+  record that two census patients could be is nobody's, so siblings and twins never mask each other), same normalised
+  specimen word (Blood, CSF, ..., Urine, Mycology, Respiratory, Stool, Catheter tip, Wound, Fluid; every screen site
+  matches every other screen), collection date within 2 days either way. A record whose specimen reads as no kind
+  ("Site not specified", throat, ear ...) never holds a sterile site culture, and holds nothing when it has no date.
 - One line per culture (one patient, one kind, every screen site one kind, collection dates within 2 days of its first
   date; every source once; the resistance word, the strongest when sources differ, is a label, not part of the key):
   `<room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]`; the kind is a fixed

@@ -697,6 +697,9 @@ def main():
         log += ["", "VITAL CULTURES (email, Chris 13.12.2026): " + (
             "%d line(s) in the email; %d vital culture(s) seen, %d of them on record" % (len(vit["lines"]), vit["seen"], vit["on_record"])
             if vit["checked"] else "not checked, " + vit["why"])]
+        rc_ = vit.get("records") or {}
+        log += ["VITAL CULTURES records read: archive %d, digest %d, daily files %d (a digest that was read but gives 0 "
+                "records means its format was not understood)" % (rc_.get("archive", 0), rc_.get("digest", 0), rc_.get("daily file", 0))]
     al = os.path.join(os.path.dirname(os.path.abspath(a.out)), "culture_alerts.txt")
     if os.path.isfile(al):
         try:
@@ -724,6 +727,8 @@ def main():
     if vit:
         print("VITAL CULTURES: " + ("%d in the email (%d seen, %d on record)" % (len(vit["lines"]), vit["seen"], vit["on_record"])
                                     if vit["checked"] else "not checked, " + vit["why"]))
+        if a.digest and os.path.exists(a.digest) and not (vit.get("records") or {}).get("digest"):
+            print("WARN VITAL CULTURES: in/digest.txt read but no record understood in it (format?)")
 
 if __name__ == "__main__":
     main()

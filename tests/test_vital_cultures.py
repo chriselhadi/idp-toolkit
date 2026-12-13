@@ -17,7 +17,11 @@ Prints "CHECK <name> OK" per check; exit 1 on a failure; "VITAL CULTURES TESTS O
       round 3: Gram-negative, Lactose-negative, Coagulase-negative and "carbapenemase neg" organisms are positive; LP,
       lumbar puncture and spinal fluid are CSF (an archived "LP fluid" matches a CSF row); one culture seen with two
       resistance words is one line with one key; differing MRNs and a surname alone never match; the Culture Digest
-      EMAIL form (the real shape, invented data) is read, INCOMPLETE lines included, PENDING PER RECAP not
+      EMAIL form (the real shape, invented data) is read, INCOMPLETE lines included, PENDING PER RECAP not;
+      round 4: a Daily Report row or undated line is dated by its file or digest date (an old one never masks); a
+      record without a kind never holds a sterile site culture, nor anything when undated; Respiratory and Mycology
+      are kinds; without an MRN the first and last names must match, siblings never do, two plausible patients
+      match neither; "Positive" with "Pending identification" stays positive; OXA-181, IMP, VanA
   V2  recon.py: the section after SETTLED BY THE RUN with its [v...] keys, checks_R clean; NEEDS YOU (numbers, keys,
       text), RECON OK counts and every other section byte-identical with and without --archive; no section without
       the archive or when nothing is listed; recon_reply prev reads the same NEEDS YOU items plus the vital lines; a
@@ -118,13 +122,13 @@ def feed_row(pid, coll, spec, org, pattern=""):
     return [pid, coll, spec, "900201", org, org, "", "", pattern, "Not final, latest 06/09/26", "Cultures 2026-09-06", ""]
 
 
-def vc(reg=None, feed=None, arch=None, digest=None, cultures=None, today=TODAY, resolved=()):
+def vc(reg=None, feed=None, arch=None, digest=None, cultures=None, today=TODAY, resolved=(), census=None):
     fd = None
     if feed is not None:
         fd = os.path.join(W, "feed_%d" % len(os.listdir(W)))
         os.makedirs(fd)
         J(os.path.join(fd, "labcx.json"), {"values": [FEED_HDR] + feed})
-    return vital.vital_cultures(today, CENSUS, arch or EMPTY_ARCH, digest_text=digest, cultures_text=cultures, feed_dir=fd,
+    return vital.vital_cultures(today, census or CENSUS, arch or EMPTY_ARCH, digest_text=digest, cultures_text=cultures, feed_dir=fd,
                                 reg=reg, resolved=set(resolved))
 
 
@@ -265,6 +269,45 @@ ok("v1_email_incomplete_unique_first_name", n(vc(reg=reg1("04/09/26 Blood cx", "
 ok("v1_email_pending_per_recap_not_a_record", n(vc(reg=reg1("05/09/26 CSF cx", "Positive", "E. coli"), digest=EMAIL)) == 1)
 ok("v1_whatsapp_digest_without_title", n(vc(reg=A_REG, digest="Culture Digest 06/09/2026\n*Alpha Tester One* (MRN _100001_)\n"
                                                               "- [POS] *Blood* (coll. _05/09_, DR 1): GNB\n")) == 0)
+# round 4: undated rows are dated by their file; kind-less records; Respiratory; siblings; Positive with "pending"
+BLOOD = reg1("05/09/26 Blood cx", "Positive", "E. coli")
+DR_NG = "*Daily Report %s*\n- 5001 *Alpha Tester One* (b. _1956_ | R708B): Blood: no growth\n"
+ok("v1_r4_old_daily_report_row_does_not_mask", n(vc(reg=BLOOD, cultures=daily("2026-08-26", DR_NG % "26/08/2026"))) == 1)
+ok("v1_r4_daily_report_row_dated_by_its_file", n(vc(reg=BLOOD, cultures=daily("2026-09-06", DR_NG % "06/09/2026"))) == 0)
+EM_DR = "Culture Digest %s\n\nDAILY REPORT\n5001 Alpha Tester One: Blood: no growth\n"
+ok("v1_r4_old_email_daily_report_does_not_mask", n(vc(reg=BLOOD, digest=EM_DR % "08/08/2026")) == 1)
+ok("v1_r4_email_daily_report_dated_by_digest", n(vc(reg=BLOOD, digest=EM_DR % "06/09/2026")) == 0)
+for spec in ("Throat swab", "Ear", "Semen", "Leg", "Vaginal swab", "Site not specified"):
+    ok("v1_r4_kindless_record_never_holds_blood_%s" % spec.split()[0].lower(),
+       n(vc(reg=BLOOD, arch=archive([arch_row("900101", "Alpha Tester One", "100001", spec, "05/09")]))) == 1)
+CRE_U = reg1("05/09/26 Urine cx", "Positive", "K. pneumoniae (CRE)")
+ok("v1_r4_kindless_undated_record_never_matches", n(vc(reg=CRE_U, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Semen", "")]))) == 1)
+ok("v1_r4_kindless_dated_record_holds_non_sterile", n(vc(reg=CRE_U, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Semen", "05/09")]))) == 0)
+ok("v1_r4_kinds", [vital.kind_of(x) for x in ("Respiratory", "Respiratory secretions", "Mycology", "Fungal culture", "Site not specified",
+                                              "Thoracentesis fluid", "Knee aspirate", "Arthrocentesis", "Paracentesis", "Ventricular fluid",
+                                              "Ascitic drain fluid")] ==
+   ["Respiratory", "Respiratory", "Mycology", "Mycology", "", "Pleural fluid", "Joint fluid", "Joint fluid", "Peritoneal fluid", "CSF",
+    "Peritoneal fluid"])
+ok("v1_r4_respiratory_record_does_not_hold_blood", n(vc(reg=BLOOD, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Respiratory", "05/09")]))) == 1)
+TWINS = {"patients": [{"pid": "P0011", "room": "N1", "name": "Baby (Maya) Tester Nemr", "mrn": ""},
+                      {"pid": "P0012", "room": "N2", "name": "Baby (Lina) Tester Nemr", "mrn": ""},
+                      {"pid": "P0013", "room": "301", "name": "Ali Hassan Kassem", "mrn": ""},
+                      {"pid": "P0014", "room": "302", "name": "Mohamad Tester Saleh", "mrn": "0100014"},
+                      {"pid": "P0015", "room": "303", "name": "Rami Tester Haddad", "mrn": ""},
+                      {"pid": "P0016", "room": "304", "name": "Rami Haddad", "mrn": ""}]}
+def tw(pid, rec_name, rec_mrn=""):
+    return n(vc(census=TWINS, reg=reg1("05/09/26 Blood cx", "Positive", "E. coli", key="x | %s | " % pid),
+                arch=archive([arch_row("900101", rec_name, rec_mrn, "Blood", "05/09")])))
+ok("v1_r4_twin_record_does_not_mask_sibling", tw("P0011", "Baby (Lina) Tester Nemr") == 1 and tw("P0011", "Baby (Maya) Tester Nemr") == 0)
+ok("v1_r4_patronymic_sibling_does_not_mask", tw("P0013", "Fatima Hassan Kassem") == 1 and tw("P0013", "Ali Kassem") == 0)
+ok("v1_r4_spelling_variant_and_mrn_zeros", tw("P0014", "Mohammed Saleh") == 0 and tw("P0014", "Someone Else", "100014") == 0)
+ok("v1_r4_two_plausible_patients_match_neither", tw("P0015", "Rami Haddad") == 1 and tw("P0016", "Rami Haddad") == 1)
+ok("v1_r4_positive_pending_identification", n(vc(reg=reg1("05/09/26 Blood cx", "Positive", "Pending identification"))) == 1
+   and n(vc(reg=reg1("05/09/26 Blood cx", "Positive", "no growth"))) == 0)
+for tag, org, word in (("oxa181", "K. pneumoniae (OXA-181)", "OXA 181"), ("imp", "P. aeruginosa (IMP)", "IMP"),
+                       ("vana", "E. faecium VanA", "VRE")):
+    ok("v1_r4_resistance_" + tag, texts(vc(reg=reg1("05/09/26 Urine cx", "Positive", org))) ==
+       ["708B Alpha Tester One | Urine, %s | collected 05/09/26 | seen in the Register" % word])
 ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), reg=A_REG)["checked"])
 _bad = os.path.join(W, "bad_arch.json")
 J(_bad, {"values": [["not", "the", "header"], ["1", "2", "3"]]})
@@ -312,6 +355,7 @@ ok("v2_need_unchanged", j0["need"] == j1["need"] and len(j1["need"]) == 2 and "v
 rc, o = run(os.path.join(I, "checks_R.py"), "text", os.path.join(R, "recon_vital.txt"))
 ok("v2_checks_R_clean", rc == 0 and "CHECKS R OK" in o and "—" not in t1, o)
 ok("v2_run_log", "VITAL CULTURES (email, Chris 13.12.2026): 2 line(s) in the email; 3 vital culture(s) seen, 1 of them on record"
+   in open(os.path.join(R, "run_log_vital.txt")).read() and "VITAL CULTURES records read: archive 1, digest 0, daily files 0"
    in open(os.path.join(R, "run_log_vital.txt")).read())
 J(os.path.join(R, "reg_neg.json"), reg_sheet([("Charlie | P0003 | 100003", "05/09/26 Blood cx", "Negative", "")]))
 rc3, o3, t3 = recon("empty", "--archive", ARCH, "--reg-sheet", os.path.join(R, "reg_neg.json"))
