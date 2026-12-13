@@ -255,20 +255,29 @@ a reset doc's floor until it seeds; `_on`, `_was`: the day and the morning snaps
 the last AS list}. A same-day re-run, with the same or other inputs, recomputes from `_was`, so it gives what a
 first run on its inputs would. An app-removed patient is off the census and never counted.
 
-**AS gate on a quoted list (13.12.2026, `as_gate.py`, `parse_as.py`).** A list whose rows come only from the
-quoted part of a reply or forward (`source=inline html (quoted part)`) is dated by the quoted message's own header,
-never by the reply's Date header or its `Re: AS List <today>` subject. parse_as cuts the quoted part at every quoted
-header (`From:` and `De`/`Von`/`Van`, a forwarded-message line, `On <date> ... wrote:` and `Le`/`Am` forms) and at
-every quote marker; the table takes the date of the header its own piece starts with (or of the header-only piece
-just before a marker, as Gmail's `On ... wrote:` before its blockquote). The machine-written `Sent:`/`Date:` (or
-wrote-line) date decides, read as written; a quoted subject dated otherwise is noted, not trusted (replies into old
-threads keep stale subjects). parse_as writes the date as `list_date` and the evidence under `quoted`. AS GATE OK
-only when that date is today. `AS GATE WAIT` (exit 3), so the search goes on and at 08:00 the run goes to
-`--as-missing`: quoted from another day (`list quoted from <date>, not today`, even when byte-identical to yesterday's
-list), no readable date (other languages' month names, a US-style 12/13/2026), or a table in a nested quote without
-a header of its own. A reply carrying its own table above the quote, an original sent today, and a reply or forward
-quoting a list sent today pass as before; an as_today.json parsed before this rule with a quoted source WAITs until
-parse_as is re-run.
+**AS gate on a quoted list and the reply guard (13.12.2026, `as_gate.py`, `parse_as.py`).** A list whose rows
+come only from the quoted part of a reply or forward (`source=inline html (quoted part)`) is dated by the quoted
+message's own header, never by the reply's Date header or its `Re: AS List <today>` subject. parse_as cuts the quoted
+part at every quoted header (`From:` and `De`/`Von`/`Van`, a forwarded-message line, `On <date> ... wrote:` and
+`Le`/`Am` forms) and at every quote marker; the table takes the date of the header its own piece starts with (or of
+the header-only piece just before a marker, as Gmail's `On ... wrote:` before its blockquote). The machine-written
+`Sent:`/`Date:` (or wrote-line) date decides, read as written; a quoted subject dated otherwise is noted, not trusted
+(replies into old threads keep stale subjects). Fail closed: a header block of fewer than 3 lines (a signature
+`From:/Date:`), a second dated header line, or text above the table in a piece of its own (another language's
+header, an attribution) leaves the list undated. parse_as writes the date as `list_date` and the evidence under
+`quoted`. AS GATE OK only when that date is today. Otherwise `AS GATE WAIT` (exit 3): quoted from another day (`list
+quoted from <date>, not today`, even when byte-identical to yesterday's list), no readable date (other languages'
+month names, a US-style 12/13/2026), or a nested quote of unknown form.
+
+Reply guard: a message is a reply or forward when it has an In-Reply-To or References header, a `Re:`/`Fw:`/`Fwd:`/
+`TR:`/`WG:`/`AW:`/`RV:` subject, or a quote marker or quoted header in its body (parse_as writes the evidence as
+`reply`). For a reply or forward an inline or plain-text table outside the quote is not taken as today's list: `AS
+GATE WAIT: reply or forward without an attachment dated today or a readable quoted date: fetch the attachment or
+wait`. A pharmacist's own list e-mail is an original message or carries an attachment; a reply with only an inline
+table needs a human look, the run then searches again and at 08:00 goes to `--as-missing`. Attachments keep their
+ranking and acceptance (an xlsx in a reply still passes), and an original message with its own table is unchanged.
+Always download the attachments the message lists (spec rule, added separately). An as_today.json parsed before
+this rule with a quoted source WAITs until parse_as is re-run.
 
 **AS list deadline (rule C).** No AS list by 08:00 Beirut: `run.py prep --as-missing`. match.py takes
 rooms from `in/as_yday.json` (or the state's last list), changes no membership from it and computes no
