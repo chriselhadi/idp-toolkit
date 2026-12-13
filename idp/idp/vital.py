@@ -84,7 +84,7 @@ import cultures as CX  # noqa: E402
 WINDOW_DAYS = 14
 DATE_TOL_DAYS = 2
 
-STERILE = (("Blood", r"\bblood\b(?!\s+pressure)|\b(?:an)?aerobic\s+bottles?\b|\bp(?:a)?ediatric\s+bottles?\b|\bb\.?cx\w*|\bbc\b|\bb/c\b|\bh/c\b|\bbactec\b|\bh[a\u00e9e]?[e\u00e9]?mocult\w*"),
+STERILE = (("Blood", r"\bblood\b(?!\s+pressure)|\bb\.?cx\w*|\bbc\b|\bb/c\b|\bh/c\b|\bbactec\b|\bh[a\u00e9e]?[e\u00e9]?mocult\w*"),
            ("CSF", r"\bcsf\b|\bcerebro.?spinal\b|\blp\b|\blumbar\s+puncture\b|\bspinal\s+fluid\b|\bevd\b|\bventricular\s+(?:drain|fluid)\b|\bshunt\b(?!\s+tip)"),
            ("Pleural fluid", r"\bpleural\b|\bthoracentesis\b|\bempyema\b|\bchest\s+(?:tube|drain)\b"),
            ("Peritoneal fluid", r"\bascit\w*|\bperitone\w*|\bparacentesis\b|\bpd\s+(?:fluid|effluent)\b|\bdialysate\b"),
@@ -105,11 +105,12 @@ OTHER = (("Urine", r"\burine\b|\bucx\b|\burinary\b"), ("Mycology", r"\bmycolog\w
 # generic words: a kind only when the specimen names no specific one ("Rectal and nose screen" is two sites, not a
 # plain screen; "Throat swab" is a throat)
 # a blood culture's bottle and set words: blood only when the specimen names nothing else ("Drain fluid (set 1)" is fluid)
-GENERIC_BLOOD = re.compile(r"\b(?:peripheral|central)\s+sets?\b|\bsets?\s+(?:i{1,3}|iv|[1-4])\b|\b(?:an)?aerobic\b")   # a bare "bottle" is not blood
+GENERIC_BLOOD = re.compile(r"\b(?:peripheral|central)\s+sets?\b|\bsets?\s+(?:i{1,3}|iv|[1-4])\b|\b(?:an)?aerobic\b|\bp(?:a)?ediatric\s+bottles?\b")   # a bare "bottle" is not blood
 GENERIC = (("Screen", r"\bscreens?\b|\bscreening\b|\bmdro\b|\bsurveillance\b"), ("Wound", r"\bswabs?\b"),
            ("Fluid", r"\bdrain\w*|\bfluid\b|\baspirate\b"))
 SCREEN_KINDS = {k for k, _ in SCREEN} | {"Screen"}
 STERILE_KINDS = {k for k, _ in STERILE}
+STERILE_FLUIDS = {"Pleural fluid", "Peritoneal fluid", "Joint fluid", "Pericardial fluid"}
 # read only on the organism and pattern fields, so any letter case
 CR_CASE = re.compile(r"\b(CRE|CPE|CRAB|CRKP|CRPA|KPC|NDM|VIM|IMP|VRE)s?\b", re.I)
 CR_LONG = re.compile(r"\bOXA.?(?:48|181|232)\b|\bvan\s?[AB]\b|\bcarbapenemase\b(?!\s*(?:neg\w*|-|not detected))|\bcarbapenem.?(?:R\b|resist\w*)|"
@@ -202,18 +203,32 @@ def org_negative(org):
     return not o or bool(ORG_NEG.search(o))
 
 
-def kinds_of(spec):
+LABEL_NOTE = re.compile(r"\([^)]*\blabel(?:l?ed)?\b[^)]*\)"                       # "(...; label: pus swab)"
+                        r"|[,;]?\s*\blabel(?:l?ed)?\b\s*:?\s*(?:\"[^\"]*\"|'[^']*'|[^,;()]*)", re.I)   # ', labelled Pus Swab'
+STARTS_WITH_SET = re.compile(r"^\s*(?:peripheral\s+|central\s+)?sets?\b", re.I)   # "Set 1 (L arm)": a blood set
+
+
+def kinds_of(spec, keep_sites=False):
     """Every specimen kind a specimen field names (a set of fixed labels: "Throat/nose" is {Throat, Nasal screen});
-    the generic words (screen, swab, drain, fluid, aspirate) only when no specific kind is named; empty when none."""
+    the generic words (screen, swab, drain, fluid, aspirate) only when no specific kind is named; empty when none.
+    A label note ("(label: pus swab)", ", labelled Pus Swab", 'label "Pus Swab"') is not read when the rest of the
+    text names a kind. A wound word drops the screen sites ("Axillary abscess pus") unless "screen" is written or
+    keep_sites (Culture Digest records keep every site they name). A text starting with "set" is a blood set."""
     low = (spec or "").lower()
-    bare = re.sub(r"\(\s*label\b[^)]*\)", " ", low)   # "Axilla/inguinal (label: pus swab)": the site, not the label
-    if bare != low and any(re.search(rx, bare) for _, rx in STERILE + SCREEN + OTHER):
+    if STARTS_WITH_SET.match(low):
+        return frozenset({"Blood"})
+    bare = LABEL_NOTE.sub(" ", low)
+    if bare != low and _kinds(bare, keep_sites):
         low = bare
+    return _kinds(low, keep_sites)
+
+
+def _kinds(low, keep_sites):
     found = {lab for lab, rx in STERILE + SCREEN + OTHER if re.search(rx, low)}
-    if "Wound" in found and not re.search(r"\bscreen", low):   # "Axillary abscess pus" is a wound, not a screen
+    if "Wound" in found and not keep_sites and not re.search(r"\bscreen", low):
         found -= {k for k, _ in SCREEN}
-    if not found:
-        found = {lab for lab, rx in GENERIC if re.search(rx, low)}
+    if not found:   # the first generic word only: a "Screening swab" is a screen, not a wound
+        found = {next((lab for lab, rx in GENERIC if re.search(rx, low)), None)} - {None}
     if not found and GENERIC_BLOOD.search(low):
         found = {"Blood"}
     return frozenset(found)
@@ -224,11 +239,11 @@ SITE_STOP = {"left", "right", "prior", "cx", "culture", "cultures", "specimen", 
              "outpatient", "repeat", "second", "first", "new", "old"}
 
 
-def record_kinds(spec):
+def record_kinds(spec, digest=False):
     """The kinds of a RECORD's specimen: kinds_of(); a readable site word that no kind knows ("Coccyx" before it was
     a wound word) becomes its own kind "Site:<word>" (it meets only the same word); only a truly unspecified wording
     ("Site not specified", "sample not legible", "?", empty) or a word-less one leaves the record without a kind."""
-    k = kinds_of(spec)
+    k = kinds_of(spec, keep_sites=digest)
     if k or UNSPECIFIED.search(re.sub(r"\(\?\)", "", spec or "").strip()):
         return k
     words = [w for w in re.findall(r"[a-z]{2,}", (spec or "").lower()) if w not in SITE_STOP]
@@ -351,7 +366,7 @@ def clean_name(n):
     return re.sub(r"\s+", " ", n).strip()
 
 
-def read_digest_email(text, ref):
+def read_digest_email(text, ref, digest=True):
     """Records of the Culture Digest EMAIL body (in/digest.txt, plain text): "Culture Digest dd/mm/yyyy", then the
     sections DAILY REPORT ("<bench> Name: Sample: result"), RESULTS BY PATIENT ("Name (MRN n)" or "(MRN not on file)",
     then "- [POS|PRELIM|NEG|SCREEN +|SCREEN -|...] <specimen> (coll. dd/mm[/yyyy], DR n) ...") and INCOMPLETE, NO UPDATE
@@ -373,7 +388,7 @@ def read_digest_email(text, ref):
         if sec == "DAILY REPORT":
             m = EMAIL_DR.match(line)
             if m:
-                out.append({"mrn": "", "patient": clean_name(m.group("name")), "kind": kind_of(m.group("sample")), "kinds": record_kinds(m.group("sample")), "collected": None})
+                out.append({"mrn": "", "patient": clean_name(m.group("name")), "kind": kind_of(m.group("sample")), "kinds": record_kinds(m.group("sample"), digest), "collected": None})
         elif sec == "RESULTS BY PATIENT":
             if not line.startswith((" ", "\t", "-")):
                 mm = re.search(r"\(MRN\s*([^)]*)\)", line)
@@ -385,13 +400,13 @@ def read_digest_email(text, ref):
             m = EMAIL_SPEC.match(line) or EMAIL_SPEC_NODATE.match(line)
             if m:
                 d = CX.day(m.groupdict().get("coll"), dref) if m.groupdict().get("coll") else None
-                out.append({"mrn": pat["mrn"], "patient": pat["patient"], "kind": kind_of(m.group("spec")), "kinds": record_kinds(m.group("spec")),
+                out.append({"mrn": pat["mrn"], "patient": pat["patient"], "kind": kind_of(m.group("spec")), "kinds": record_kinds(m.group("spec"), digest),
                             "collected": d.isoformat() if d else None})
         elif sec == "INCOMPLETE, NO UPDATE":
             m = EMAIL_INCOMPLETE.match(line)
             if m:
                 d = CX.day(m.group("coll"), dref)
-                out.append({"mrn": "", "patient": clean_name(m.group("name")), "kind": kind_of(m.group("spec")), "kinds": record_kinds(m.group("spec")),
+                out.append({"mrn": "", "patient": clean_name(m.group("name")), "kind": kind_of(m.group("spec")), "kinds": record_kinds(m.group("spec"), digest),
                             "collected": d.isoformat() if d else None})
     return out
 
@@ -436,11 +451,11 @@ def records(archive_rows, digest_text, cultures_text, ref, archive_path=None):
             if not d or d >= lo:
                 files.append(("daily file", title, text, d))
     for src, title, text, fd in files:
-        new = [dict(x, src=src) for x in read_digest_email(text, ref)]       # the plain text email form
+        new = [dict(x, src=src) for x in read_digest_email(text, ref, src == "digest")]       # the plain text email form
         sp, rep, _, _ = CX.parse_digest(title, text)                         # the WhatsApp form (and the daily files)
-        new += [{"mrn": s.get("mrn") or "", "patient": s.get("patient") or "", "kind": kind_of(s.get("specimen")), "kinds": record_kinds(s.get("specimen")),
+        new += [{"mrn": s.get("mrn") or "", "patient": s.get("patient") or "", "kind": kind_of(s.get("specimen")), "kinds": record_kinds(s.get("specimen"), src == "digest"),
                  "collected": s.get("collected"), "src": src} for s in sp]
-        new += [{"mrn": "", "patient": x.get("patient") or "", "kind": kind_of((x.get("result") or "").split(":")[0]), "kinds": record_kinds((x.get("result") or "").split(":")[0]),
+        new += [{"mrn": "", "patient": x.get("patient") or "", "kind": kind_of((x.get("result") or "").split(":")[0]), "kinds": record_kinds((x.get("result") or "").split(":")[0], src == "digest"),
                  "collected": None, "src": src} for x in rep]
         for x in new:   # a Daily Report row or a line without "coll." is dated by its file or digest
             if not x["collected"]:
@@ -456,7 +471,9 @@ def on_record(pid, it, recs):
       Culture Digest records (a culture on a recent digest is never questioned): any shared kind (kinds_meet; a plain
       screen meets any screen site); an unspecified site (no kind) holds any culture; a site word the table lacks
       ("Site:<word>") holds a sterile site culture or a culture without a kind, never a screen or another named kind;
-      any dated digest record holds a culture without a kind (an Isolate).
+      any dated digest record holds a culture without a kind (an Isolate); a generic digest fluid ("Drain fluid")
+      holds a pleural, peritoneal, joint or pericardial fluid culture (not blood or CSF); a digest record keeps every
+      screen site it names even beside a wound word ("Pus swab, axillary").
       Archive and daily-file records: a culture naming a sterile site only by a record naming that sterile site; a
       screen of several sites only when the patient's records together (within the tolerance) name every site (the
       archive files one site per row); other cultures on any shared kind; an Isolate only by a record without a kind;
@@ -484,6 +501,8 @@ def on_record(pid, it, recs):
                     return r["src"]
                 continue
             if kinds_meet(seen, rk, True):
+                return r["src"]
+            if "Fluid" in rk and seen & STERILE_FLUIDS:   # a digest "Drain fluid" holds a pleural, peritoneal, joint fluid
                 return r["src"]
             continue
         if not seen:

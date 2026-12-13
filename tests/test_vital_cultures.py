@@ -442,6 +442,42 @@ ok("v1_r8_set_n_is_blood_only_alone", vital.kinds_of("Drain fluid cx (set 1)") =
    and vital.kinds_of("Aerobic bottle") == {"Blood"} and vital.kinds_of("Wound anaerobic culture") == {"Wound"}
    and n(vc(reg=reg1("05/09/26 Drain fluid cx (set 1)", "Positive", "Escherichia coli"))) == 0)
 ok("v1_r8_digest_unknown_sites_counted", vc(reg=A_REG, digest=dig(["- [POS] Popliteal (coll. 05/09): x"]))["records"]["digest sites unknown"] == 1)
+# round 9: label notes in any written form; digest records keep their screen sites; a digest drain fluid holds
+# sterile fluid cultures; bottle and set words
+for tag, cult, org, line in (("label_semicolon", "05/09/26 Rectal screen", "K. pneumoniae (CRE)",
+                              "- [SCREEN +] Rectal, set (b) (second notebook page; label: pus swab) (coll. 05/09): CRE"),
+                             ("labelled_paren", "05/09/26 Rectal screen", "K. pneumoniae (CRE)",
+                              "- [SCREEN +] Rectal, Throat/Nose and Axilla/Inguinal (labelled Pus Swab) (coll. 05/09): CRE"),
+                             ("label_quoted", "05/09/26 Groin swab", "E. faecium (VRE)",
+                              '- [SCREEN +] Axilla/inguinal, label "Pus Swab" (coll. 05/09): VRE'),
+                             ("labelled_comma", "05/09/26 Rectal screen", "K. pneumoniae (CRE)",
+                              "- [SCREEN +] Screening swab, labelled Pus Swab (coll. 05/09): CRE"),
+                             ("pus_swab_axillary", "05/09/26 Axillary screen", "K. pneumoniae (CRE)",
+                              "- [SCREEN +] Pus swab, axillary (coll. 05/09): CRE")):
+    ok("v1_r9_digest_holds_" + tag, n(vc(reg=reg1(cult, "Positive", org), digest=dig([line]))) == 0, line)
+ok("v1_r9_label_note_forms", vital.kinds_of("Rectal, set (b) (second notebook page; label: pus swab)") == {"Rectal screen"}
+   and vital.kinds_of("Axilla/inguinal, label \"Pus Swab\"") == {"Axillary screen", "Groin screen"}
+   and vital.kinds_of("Screening swab, labelled Pus Swab") == {"Screen"}
+   and vital.record_kinds("Pus swab, axillary", digest=True) == {"Wound", "Axillary screen"}
+   and vital.record_kinds("Pus swab, axillary") == {"Wound"})
+FLUIDS = ("Chest drain fluid", "Empyema", "Chest tube fluid", "PD effluent", "Pleural fluid", "Peritoneal fluid", "Ascitic fluid", "Knee aspirate")
+for seen_f in FLUIDS:
+    tag = seen_f.lower().replace(" ", "_")
+    ok("v1_r9_digest_drain_fluid_holds_" + tag, n(vc(reg=reg1("05/09/26 " + seen_f, "Positive", "Klebsiella pneumoniae"),
+                                                   digest=dig(["- [POS] Drain fluid (coll. 05/09): GNB"]))) == 0, seen_f)
+ok("v1_r9_digest_fluid_synonyms_both_ways", all(n(vc(reg=reg1("05/09/26 " + a_, "Positive", "Klebsiella pneumoniae"),
+                                                   digest=dig(["- [POS] %s (coll. 05/09): GNB" % b_]))) == 0
+                                             for a_, b_ in (("Empyema", "Chest tube fluid"), ("Chest tube fluid", "Empyema"),
+                                                            ("PD effluent", "Ascitic fluid"), ("Ascitic fluid", "PD effluent"),
+                                                            ("Pleural fluid", "Empyema"), ("Peritoneal fluid", "PD effluent"))))
+ok("v1_r9_digest_drain_fluid_does_not_hold_blood_or_csf",
+   n(vc(reg=reg1("05/09/26 Blood cx", "Positive", "E. coli"), digest=dig(["- [POS] Drain fluid (coll. 05/09): GNB"]))) == 1
+   and n(vc(reg=reg1("05/09/26 CSF cx", "Positive", "E. coli"), digest=dig(["- [POS] Drain fluid (coll. 05/09): GNB"]))) == 1)
+ok("v1_r9_archive_drain_fluid_does_not_hold_pleural",
+   n(vc(reg=reg1("05/09/26 Pleural fluid", "Positive", "K. pneumoniae"), arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Drain fluid", "05/09")]))) == 1)
+ok("v1_r9_bottles_and_sets", vital.kinds_of("Ascitic fluid (aerobic bottle)") == {"Peritoneal fluid"}
+   and vital.kinds_of("Pus in aerobic bottle") == {"Wound"} and vital.kinds_of("Paediatric bottle") == {"Blood"}
+   and vital.kinds_of("Set 1 (L arm)") == {"Blood"} and vital.kinds_of("Peripheral set, hand") == {"Blood"})
 ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), reg=A_REG)["checked"])
 _bad = os.path.join(W, "bad_arch.json")
 J(_bad, {"values": [["not", "the", "header"], ["1", "2", "3"]]})

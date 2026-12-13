@@ -198,9 +198,13 @@ after SETTLED BY THE RUN.
   meets only the same word; on the Culture Digest it also holds any sterile site culture, never a screen, and the run
   log counts it as "digest sites unknown" so the table can be extended); only an unspecified wording ("Site not
   specified", "Unspecified site", "sample not legible", "type not written", LIQ, "?") leaves a record without a kind.
-  A "(label: ...)" annotation is not read as the site when the rest names one. Sterile site synonyms: cerebrospinal;
-  chest tube, empyema; PD fluid, PD effluent, dialysate; aerobic, anaerobic and paediatric bottles; "set N", aerobic
-  and anaerobic read as blood only when nothing else is named, and a bare "bottle" is not blood. Wound also covers leg, thigh, calf,
+  A label note in any written form ("(...; label: pus swab)", "(labelled Pus Swab)", ', label "Pus Swab"') is not
+  read as the site when the rest names one; a Culture Digest record keeps every screen site it names even beside a
+  wound word ("Pus swab, axillary"), and a generic digest fluid ("Drain fluid") holds a pleural, peritoneal, joint or
+  pericardial fluid culture (never blood or CSF); archive and daily records keep the same-sterile-site rule. Sterile site synonyms: cerebrospinal;
+  chest tube, empyema; PD fluid, PD effluent, dialysate; "set N", aerobic, anaerobic and paediatric bottles read as
+  blood only when nothing else is named ("Ascitic fluid (aerobic bottle)" is peritoneal fluid), a text starting with
+  "set" is a blood set ("Set 1 (L arm)"), and a bare "bottle" is not blood. Wound also covers leg, thigh, calf,
   arm, hand, finger, coccyx, buttock, gluteal, knee and hip surfaces (a knee or hip aspirate, fluid or tap is joint
   fluid); KT is a catheter; a shunt tip is a catheter tip, not CSF; "blood pressure" is not blood. Collection date
   within 2 days either way.
