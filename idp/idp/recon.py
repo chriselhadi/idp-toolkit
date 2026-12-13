@@ -18,11 +18,11 @@ Usage:
                                  "merge P0001 into P0002"); each non-empty line is an item with its own key, routed
                                  by its tag or by run_item_route() (see Routing)
            [--run-log <file>]    the run log (default run_log.txt next to --out)
-           [--archive in/cx_archive.json] [--wards in/wards.json]   VITAL CULTURES (Chris 13.12.2026, vital.py): positive
-                                 sterile site cultures and CRE or MDRO lines of census patients seen in the handoffs
-                                 (--wards), the Feed (--feed-dir) or the Register (--reg-sheet), on no record in the
-                                 archive's 'Finalised results' and in no Culture Digest (--digest) or daily Cultures
-                                 file (--cultures) of the last 7 days: a section after SETTLED BY THE RUN, one line
+           [--archive in/cx_archive.json]   VITAL CULTURES (Chris 13.12.2026, vital.py): positive sterile site cultures
+                                 and carbapenem resistant or VRE isolates of census patients in the structured culture
+                                 rows of the Register (--reg-sheet) and Feed Cultures (--feed-dir), on no record in the
+                                 archive's 'Finalised results', the Culture Digest (--digest) or the daily Cultures
+                                 files of the last 14 days (--cultures): a section after SETTLED BY THE RUN, one line
                                  each with its own key [v<8 hex>], never under NEEDS YOU and never counted there, left
                                  out when empty; without --archive (or with no archive read) no section
            [--keep-state]        write the "recon" block (hold counters and today's log) into the --state file
@@ -315,7 +315,7 @@ def main():
     ap = argparse.ArgumentParser()
     for k in ("date", "out", "svc", "roster_yday", "recaps", "state", "census", "coverage", "vqueue", "queue", "glog",
               "digest", "cultures", "missing", "fixed", "reg_sheet", "feed_dir", "evolution", "review", "resolved", "learned", "items",
-              "run_log", "archive", "wards"):
+              "run_log", "archive"):
         ap.add_argument("--" + k.replace("_", "-"), dest=k, required=k in ("date", "out"))
     ap.add_argument("--keep-state", dest="keep_state", action="store_true")
     a = ap.parse_args()
@@ -653,7 +653,7 @@ def main():
         import vital
         try:
             vit = vital.vital_cultures(today, cen, a.archive, digest_text=dg, cultures_text=cx, feed_dir=a.feed_dir,
-                                       reg=load(a.reg_sheet), wards=load_any(a.wards), resolved=resolved)
+                                       reg=load(a.reg_sheet), resolved=resolved)
         except Exception as e:   # never stops recon: the run log says so
             vit = {"checked": False, "why": "vital cultures check failed (%s: %s)" % (e.__class__.__name__, str(e)[:120]),
                    "lines": [], "seen": 0, "on_record": 0}

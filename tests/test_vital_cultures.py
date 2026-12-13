@@ -2,35 +2,40 @@
 """VITAL CULTURES in the ID Reconciliation email, and no IDP Culture Alerts Drive file (Chris 13.12.2026).
 Fictional data only.
 
-Usage: test_vital_cultures.py <toolkit idp/idp dir> <workdir> <stage dir of test_stages.py>
-Prints "CHECK <name> OK" per check; exit 1 on the first failure (VITAL_ALL=1: every check runs, failures listed at the
-end); "VITAL CULTURES TESTS OK" at the end.
+Usage: test_vital_cultures.py [<toolkit idp/idp dir> [<workdir> [<stage dir of test_stages.py>]]]
+  Without arguments: this checkout's idp/idp, a new temporary workdir, and no stage (V3 and D1 are skipped with a
+  note; run_e2e.sh passes the stage). VITAL_ALL=1: every check runs and the failures are listed at the end.
+Prints "CHECK <name> OK" per check; exit 1 on a failure; "VITAL CULTURES TESTS OK" at the end.
 
-  V1  vital.vital_cultures on synthetic sources: a positive blood culture seen in the handoffs, the Feed and the
-      Register is listed once with every source; not listed when it is in the archive ('Finalised results'), in the
-      Culture Digest, in a daily Cultures file of the last 7 days or in a Daily Report row; listed when its only daily
-      file is older than 7 days; not listed when collected before the 14 day window, negative, pending, a negative CRE
-      screen, a non sterile site, undated, or of a patient not on the census; a positive CRE screen is listed; the
-      date tolerance is 2 days either way; the key is stable from day to day and a key in the answered items is left out
-  V2  recon.py: the section after SETTLED BY THE RUN, one line per culture with its [v...] key, no dose, no dash
-      (checks_R text OK); NEEDS YOU (numbers, keys, text), RECON OK counts and every other section byte-identical with
-      and without --archive; no section without the archive or when nothing is listed; recon_reply prev reads the
-      same NEEDS YOU items with and without the section, and a reply quoting it answers the right item
-  V3  run.py post on the stage with an archive and a positive blood culture in a handoff: STAGE OK, the section in
+  V1  vital.vital_cultures on synthetic structured rows (Register culture columns, Feed Cultures): a positive blood
+      culture seen in both is listed once with both sources; not listed when on record in the archive (by MRN or
+      name), in the Culture Digest (any date), in a daily Cultures file of the last 14 days or a Daily Report row;
+      listed when its only daily file is older than 14 days; not listed when collected before the 14 day window,
+      Negative, Pending, Contaminant, Non finalised without an organism, a non sterile site, a viral PCR or antigen,
+      MRSA or ESBL alone, undated, or of a patient not on the census; a carbapenem resistant screen or isolate is
+      listed; screens of any site match each other; the date tolerance is 2 days either way; the key is stable
+  V2  recon.py: the section after SETTLED BY THE RUN with its [v...] keys, checks_R clean; NEEDS YOU (numbers, keys,
+      text), RECON OK counts and every other section byte-identical with and without --archive; no section without
+      the archive or when nothing is listed; recon_reply prev reads the same NEEDS YOU items plus the vital lines; a
+      reply "v<key>: ..." (or written under the quoted line) lands in Answered Items and the line is gone the next day
+  V3  run.py post on the stage with an archive and a positive blood culture in Feed Cultures: STAGE OK, the section in
       out/recon.txt, no culture alerts op file and no IDP Culture Alerts line in INDEX.txt
   D1  against the code before this change (commit pinned in tests/pinned_tree.py): run.py post on the stage (no
       archive) gives the same files once the culture alerts op file, its INDEX line and the reworded run log lines are
       taken out (pinned_tree.without_vital_cultures); with an archive, recon.txt is the pinned one plus the section
 """
-import datetime as dt, hashlib, json, os, re, shutil, subprocess, sys
+import hashlib, json, os, re, shutil, subprocess, sys, tempfile
 
-I, W, STAGE = os.path.abspath(sys.argv[1]), sys.argv[2], sys.argv[3]
 _REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+I = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else os.path.join(_REPO, "idp", "idp")
+W = sys.argv[2] if len(sys.argv) > 2 else tempfile.mkdtemp(prefix="vital_cultures_")
+STAGE = sys.argv[3] if len(sys.argv) > 3 else None
 if not os.path.isabs(W) or os.path.abspath(W) in (_REPO, os.path.dirname(_REPO), "/") or os.path.abspath(W).startswith(_REPO + os.sep):
     sys.exit("refusing workdir %r: give an absolute path outside the repository (it is deleted first)" % W)
 W = os.path.abspath(W)
 shutil.rmtree(W, ignore_errors=True)
 os.makedirs(W)
+os.environ.setdefault("IDP_RECIPIENT", "user@example.invalid")
 PY = sys.executable
 sys.path.insert(0, I)
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -73,214 +78,248 @@ CENSUS = {"date": TODAY, "patients": [
     {"pid": "P0001", "room": "708B", "name": "Alpha Tester One", "mrn": "100001"},
     {"pid": "P0002", "room": "ICU4B", "name": "BRAVO Tester-Two", "mrn": "100002"},
     {"pid": "P0003", "room": "425", "name": "Charlie Tester Three", "mrn": "100003"}]}
-ARCH_HDR = CX.ARCHIVE_COLS
+FEED_HDR = ["pid", "Collected", "Specimen", "SID", "Summary", "Organisms", "S", "R", "Pattern", "Status", "Source", "Notes", "Updated"]
 
 
 def arch_row(sid, name, mrn, spec, coll, org=""):
-    r = [sid, name, "01/01/1950", mrn, "Unit", spec, coll, "POS", org, org, "", "", "", "", "", "", ""]
-    return r
+    return [sid, name, "01/01/1950", mrn, "Unit", spec, coll, "POS", org, org, "", "", "", "", "", "", ""]
 
 
 def archive(rows, p=None):
     p = p or os.path.join(W, "arch_%s.json" % hashlib.sha1(json.dumps(rows).encode()).hexdigest()[:8])
-    J(p, {"range": "'Finalised results'!A1:Q100", "values": [ARCH_HDR] + rows})
+    J(p, {"range": "'Finalised results'!A1:Q100", "values": [CX.ARCHIVE_COLS] + rows})
     return p
 
 
 EMPTY_ARCH = archive([arch_row("900000", "Somebody Else", "199999", "Urine", "01/09", "E. coli")])
 
 
-def ward(room, name, text, mrn=None):
-    r = {"doc": "floors", "section": "", "room": room, "name": name, "cells": {"SYNTHESIS": text}, "text": "", "dated_lines": []}
-    if mrn:
-        r["mrn"] = mrn
-    return r
+def reg_sheet(rows):
+    """rows: (key, "dd/mm/yy Specimen", result, organism)."""
+    out = [["Key", "Status"] + ["c%d" % i for i in range(2, 35)]]
+    for key, cult, status, org in rows:
+        r = [""] * 35
+        r[0], r[30], r[31], r[32] = key, cult, status, org
+        out.append(r)
+    return {"values": out}
 
 
-def digest_block(name, mrn, lines, date="07/09/2026"):
-    return "*Micro Digest %s*\n*%s* (DOB _01/01/1950_ | MRN _%s_ | _Unit_)\n%s\n" % (date, name, mrn, "\n".join(lines))
+def reg1(cult, status, org, key="Alpha Tester One | P0001 | 100001"):
+    return reg_sheet([(key, cult, status, org)])
 
 
-def vc(wards=(), arch=None, digest=None, cultures=None, feed=None, reg=None, today=TODAY, resolved=()):
+def feed_row(pid, coll, spec, org, pattern=""):
+    return [pid, coll, spec, "900201", org, org, "", "", pattern, "Not final, latest 06/09/26", "Cultures 2026-09-06", ""]
+
+
+def vc(reg=None, feed=None, arch=None, digest=None, cultures=None, today=TODAY, resolved=()):
     fd = None
     if feed is not None:
         fd = os.path.join(W, "feed_%d" % len(os.listdir(W)))
         os.makedirs(fd)
-        J(os.path.join(fd, "micro.json"), {"values": [["pid", "Collected", "Specimen", "Result", "Status", "Late", "Updated"]] + feed.get("micro", [])})
-        J(os.path.join(fd, "labcx.json"), {"values": [["pid", "Collected", "Specimen", "SID", "Summary", "Organisms", "S", "R", "Pattern",
-                                                        "Status", "Source", "Notes", "Updated"]] + feed.get("labcx", [])})
+        J(os.path.join(fd, "labcx.json"), {"values": [FEED_HDR] + feed})
     return vital.vital_cultures(today, CENSUS, arch or EMPTY_ARCH, digest_text=digest, cultures_text=cultures, feed_dir=fd,
-                                reg=reg, wards=list(wards), resolved=set(resolved))
+                                reg=reg, resolved=set(resolved))
 
 
 def texts(res):
     return [x["text"] for x in res["lines"]]
 
 
-def reg_sheet(rows):
-    hdr = ["Key", "Status"] + ["c%d" % i for i in range(2, 35)]
-    out = [hdr]
-    for key, cult, status, res in rows:
-        r = [""] * 35
-        r[0], r[30], r[31], r[32] = key, cult, status, res
-        out.append(r)
-    return {"values": out}
+def n(res):
+    return len(res["lines"])
 
 
 # ======================================================================= V1 the definition and the matching
-A_BCX = ward("708B", "Alpha Tester One", "Adm 27/08. BCx 05/09: GNB, ID pending.")
-r = vc([A_BCX], feed={"micro": [["P0001", "05/09/26", "BCx", "GNB", "Preliminary", "N"]]},
-       reg=reg_sheet([("Alpha Tester One | P0001 | 100001", "05/09/26 Blood", "Preliminary", "GNB")]))
-ok("v1_listed_once_every_source", r["checked"] and texts(r) == [
-    "708B Alpha Tester One | Blood | collected 05/09/26 | seen in the handoffs, the Feed, the Register"], r)
+A_REG = reg1("05/09/26 Blood cx (set 1)", "Positive", "Klebsiella pneumoniae")
+A_FEED = [feed_row("P0001", "05/09/26", "Blood", "Klebsiella pneumoniae")]
+r = vc(reg=A_REG, feed=A_FEED)
+ok("v1_listed_once_both_sources", r["checked"] and texts(r) == [
+    "708B Alpha Tester One | Blood | collected 05/09/26 | seen in the Register, the Feed"], r)
 K1 = r["lines"][0]["key"]
 ok("v1_key_form", re.fullmatch(r"v[0-9a-f]{8}", K1) and K1 == vital.vital_key("P0001", "Blood", "2026-09-05"), K1)
-r2 = vc([A_BCX], today="2026-09-08")
-ok("v1_key_stable_next_day", [x["key"] for x in r2["lines"]] == [K1], r2)
-ok("v1_answered_key_left_out", vc([A_BCX], resolved=[K1])["lines"] == [])
-ok("v1_in_archive", vc([A_BCX], arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Blood I", "05/09", "K. pneumoniae")]))["lines"] == [])
-ok("v1_in_archive_by_name_without_mrn", vc([A_BCX], arch=archive([arch_row("900101", "Alpha Tester One", "", "Blood", "05/09")]))["lines"] == [])
-ok("v1_other_patient_in_archive_not_a_record", len(vc([A_BCX], arch=archive([arch_row("900101", "Charlie Tester Three", "100003", "Blood", "05/09")]))["lines"]) == 1)
-ok("v1_other_kind_in_archive_not_a_record", len(vc([A_BCX], arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Urine", "05/09")]))["lines"]) == 1)
-# date tolerance: 2 days either way
-for coll, n in (("03/09", 0), ("07/09", 0), ("02/09", 1), ("08/09", 1)):
-    ok("v1_tolerance_%s" % coll.replace("/", ""), len(vc([A_BCX], arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Blood", coll)]))["lines"]) == n)
-DIG = "Culture Digest 07/09/2026\n" + digest_block("Alpha Tester One", "100001", ["- [PRELIM] *Blood* (SID _900101_, coll. _05/09_): GNB"])
-ok("v1_in_culture_digest", vc([A_BCX], digest=DIG)["lines"] == [])
+ok("v1_key_stable_next_day", [x["key"] for x in vc(reg=A_REG, today="2026-09-08")["lines"]] == [K1])
+ok("v1_answered_key_left_out", vc(reg=A_REG, resolved=[K1])["lines"] == [])
+ok("v1_in_archive", n(vc(reg=A_REG, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Blood I", "05/09", "K. pneumoniae")]))) == 0)
+ok("v1_in_archive_by_name_without_mrn", n(vc(reg=A_REG, arch=archive([arch_row("900101", "Alpha Tester One", "", "BCx", "05/09")]))) == 0)
+ok("v1_other_patient_in_archive", n(vc(reg=A_REG, arch=archive([arch_row("900101", "Charlie Tester Three", "100003", "Blood", "05/09")]))) == 1)
+ok("v1_other_specimen_in_archive", n(vc(reg=A_REG, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Urine", "05/09")]))) == 1)
+for coll, k in (("03/09", 0), ("07/09", 0), ("02/09", 1), ("08/09", 1)):   # tolerance: 2 days either way
+    ok("v1_tolerance_%s" % coll.replace("/", ""),
+       n(vc(reg=A_REG, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Blood", coll)]))) == k)
 
 
-def daily(date_iso, block):
-    return "### Cultures %s (f1, modified %sT09:00:00Z)\n%s" % (date_iso, date_iso, block)
+def block(name, mrn, lines, date):
+    return "*Micro Digest %s*\n*%s* (DOB _01/01/1950_ | MRN _%s_ | _Unit_)\n%s\n" % (date, name, mrn, "\n".join(lines))
 
 
-BLK = digest_block("Alpha Tester One", "100001", ["- [PRELIM] *Blood* (SID _900101_, coll. _05/09_): GNB"], "06/09/2026")
-ok("v1_in_daily_file_within_7_days", vc([A_BCX], cultures=daily("2026-09-06", BLK))["lines"] == [])
-ok("v1_in_daily_file_7_days_old", vc([A_BCX], cultures=daily("2026-08-31", BLK))["lines"] == [])
-ok("v1_daily_file_older_than_7_days_listed", len(vc([A_BCX], cultures=daily("2026-08-30", BLK))["lines"]) == 1)
-DR = "*Daily Report 06/09/2026*\n- 5001 *Alpha Tester One* (b. _1956_ | R708B): Blood: GNB\n"
-ok("v1_daily_report_row_is_a_record", vc([A_BCX], cultures=daily("2026-09-06", DR))["lines"] == [])
-ok("v1_old_collection_not_listed", vc([ward("708B", "Alpha Tester One", "BCx 20/08: S. aureus")])["lines"] == [])
-ok("v1_window_edge_listed", len(vc([ward("708B", "Alpha Tester One", "BCx 24/08: S. aureus")])["lines"]) == 1)
-for tag, t in (("negative", "BCx 05/09 negative"), ("no_growth", "BCx 05/09: no growth so far"), ("pending", "BCx 06/09 pending"),
-               ("sent", "Line infection suspected 05/09, BCx sent."), ("cre_screen_negative", "Rectal screen 05/09: CRE not detected"),
-               ("cre_screen_pending", "CRE screen 05/09 pending"), ("urine", "UCx 04/09 ESBL E. coli"),
-               ("drain", "Drain fluid 04/09 E. coli"), ("mrsa_nasal", "Nasal screen 04/09: MRSA"), ("undated", "BCx: GNB"),
-               ("pos_then_neg", "BCx 03/09 K. pneumoniae, repeat negative")):
-    ok("v1_not_vital_" + tag, vc([ward("708B", "Alpha Tester One", t)])["lines"] == [], t)
-for tag, t, kind in (("cre_screen", "Rectal screen 05/09: CRE", "Rectal screen, CRE"),
-                     ("screen_plus", "rectal screen + 05/09", "Rectal screen, MDRO"),
-                     ("kpc_blood", "BCx 05/09 KPC Klebsiella", "Blood, KPC"),
-                     ("urine_cre", "UCx 05/09 grew CRE", "Urine, CRE"),
-                     ("csf", "CSF 05/09 GPC", "CSF"), ("pleural", "Pleural fluid 05/09 grew S. aureus", "Pleural fluid"),
-                     ("ascites", "Ascitic fluid 05/09 E. coli", "Peritoneal fluid")):
-    rr = vc([ward("708B", "Alpha Tester One", t)])
-    ok("v1_vital_" + tag, texts(rr) == ["708B Alpha Tester One | %s | collected 05/09/26 | seen in the handoffs" % kind], (t, rr))
-ok("v1_cre_screen_in_daily_file", vc([ward("708B", "Alpha Tester One", "Rectal screen 05/09: CRE")], cultures=daily("2026-09-06", digest_block(
-    "Alpha Tester One", "100001", ["- [SCREEN +] *Rectal* (SID _900111_, coll. _05/09_): *_K. pneumoniae_ (CRE)*"], "06/09/2026")))["lines"] == [])
-ok("v1_patient_not_on_census_ignored", vc([ward("999", "Zulu Nobody", "BCx 05/09: GNB")],
-                                          feed={"micro": [["P0099", "05/09/26", "BCx", "GNB", "Preliminary", "N"]]},
-                                          reg=reg_sheet([("Zulu Nobody | P0099 | 199999", "05/09/26 Blood", "Final", "E. coli")]))["lines"] == [])
-ok("v1_handoff_row_by_mrn", len(vc([ward("?", "Someone", "BCx 05/09: GNB", mrn="100003")])["lines"]) == 1)
-ok("v1_feed_cultures_row", texts(vc(feed={"labcx": [["P0003", "01/09/26", "Blood", "900201", "E. coli S Mero", "E. coli", "Mero", "", "",
-                                                      "Not final, latest 03/09/26", "Cultures 2026-08-25", ""]]})) ==
-   ["425 Charlie Tester Three | Blood | collected 01/09/26 | seen in the Feed"])
-rn = vc([ward("ICU4B", "Bravo Tester Two", "BCx 06/09: GPC in clusters")])
-ok("v1_name_hyphen_folded", texts(rn) == ["ICU4B Bravo Tester Two | Blood | collected 06/09/26 | seen in the handoffs"], rn)
-ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), wards=[A_BCX])["checked"])
-_bad_arch = os.path.join(W, "bad_arch.json")
-J(_bad_arch, {"values": [["not", "the", "header"], ["1", "2", "3"]]})
-ok("v1_archive_without_header", not vital.vital_cultures(TODAY, CENSUS, _bad_arch, wards=[A_BCX])["checked"])
+def daily(iso, text):
+    return "### Cultures %s (f1, modified %sT09:00:00Z)\n%s" % (iso, iso, text)
 
-# ======================================================================= V2 recon.py
+
+BLK = block("Alpha Tester One", "100001", ["- [PRELIM] *Blood* (SID _900101_, coll. _05/09_): GNB"], "06/09/2026")
+ok("v1_in_culture_digest", n(vc(reg=A_REG, digest="Culture Digest 06/09/2026\n" + BLK)) == 0)
+ok("v1_in_old_culture_digest_any_date", n(vc(reg=A_REG, digest="Culture Digest 06/08/2026\n" + BLK.replace("06/09/2026", "06/08/2026"))) == 0)
+ok("v1_in_daily_file_this_week", n(vc(reg=A_REG, cultures=daily("2026-09-06", BLK))) == 0)
+# one window (Chris 13.12.2026, round 2): daily files of the last 14 days count, the same window as the lookback
+ok("v1_in_daily_file_14_days_old", n(vc(reg=A_REG, cultures=daily("2026-08-24", BLK))) == 0)
+ok("v1_daily_file_older_than_14_days_listed", n(vc(reg=A_REG, cultures=daily("2026-08-23", BLK))) == 1)
+ok("v1_daily_report_row_is_a_record", n(vc(reg=A_REG, cultures=daily("2026-09-06",
+   "*Daily Report 06/09/2026*\n- 5001 *Alpha Tester One* (b. _1956_ | R708B): Blood: GNB\n"))) == 0)
+ok("v1_window_old_not_listed", n(vc(reg=reg1("23/08/26 Blood cx", "Positive", "Staphylococcus aureus"))) == 0)
+ok("v1_window_edge_listed", n(vc(reg=reg1("24/08/26 Blood cx", "Positive", "Staphylococcus aureus"))) == 1)
+for tag, cult, status, org in (("negative", "05/09/26 Blood cx", "Negative", ""), ("pending", "05/09/26 Blood cx", "Pending", ""),
+                               ("contaminant", "05/09/26 Blood cx", "Contaminant", "Staphylococcus epidermidis"),
+                               ("non_finalised_empty", "05/09/26 Blood cx", "Non finalised", ""),
+                               ("non_finalised_negative_so_far", "05/09/26 Blood cx", "Non finalised", "Negative so far"),
+                               ("cmv_pcr", "05/09/26 Blood CMV PCR", "Positive", "Cytomegalovirus"),
+                               ("csf_virus", "05/09/26 CSF cytology & multiplex PCR", "Positive", "Epstein-Barr virus"),
+                               ("blood_antigen", "05/09/26 Serum galactomannan", "Positive", "Aspergillus galactomannan Ag+"),
+                               ("influenza", "05/09/26 Influenza test", "Positive", "Influenza A"),
+                               ("urine", "05/09/26 Urine cx", "Positive", "Escherichia coli (ESBL)"),
+                               ("drain", "05/09/26 Drain fluid cx", "Positive", "Escherichia coli"),
+                               ("mrsa_screen", "05/09/26 Nose screen", "Positive", "Staphylococcus aureus (MRSA)"),
+                               ("esbl_screen", "05/09/26 Rectal screen", "Positive", "ESBL; Yeast"),
+                               ("undated", "Blood cx", "Positive", "Escherichia coli"),
+                               ("final_free_text", "05/09/26 Blood", "Final", "E. coli")):
+    ok("v1_not_vital_" + tag, n(vc(reg=reg1(cult, status, org))) == 0, (cult, status, org))
+for tag, cult, status, org, kind in (("cre_screen", "05/09/26 Rectal screen", "Positive", "ESBL; CRE (OXA-48)", "Rectal screen, CRE"),
+                                     ("oxa_urine", "05/09/26 Urine cx", "Non finalised", "Klebsiella pneumoniae (OXA-48)", "Urine, OXA 48"),
+                                     ("crpa", "05/09/26 Sputum cx", "Positive", "Pseudomonas aeruginosa (CRPA)", "Respiratory, CRPA"),
+                                     ("blood_kpc", "05/09/26 BCx (set 2)", "Positive", "Klebsiella pneumoniae (KPC)", "Blood, KPC"),
+                                     ("blood_non_finalised_gpc", "05/09/26 Blood cx (1 set)", "Non finalised", "Gram-positive cocci", "Blood"),
+                                     ("csf", "05/09/26 CSF cx", "Positive", "Escherichia coli", "CSF"),
+                                     ("pleural", "05/09/26 Pleural fluid cx", "Positive", "Staphylococcus aureus (MSSA)", "Pleural fluid"),
+                                     ("peritoneal", "05/09/26 Peritoneal collection drainage fluid", "Positive", "Escherichia coli",
+                                      "Peritoneal fluid"),
+                                     ("synovial", "05/09/26 Synovial fluid cx", "Positive", "Staphylococcus epidermidis", "Joint fluid")):
+    ok("v1_vital_" + tag, texts(vc(reg=reg1(cult, status, org))) ==
+       ["708B Alpha Tester One | %s | collected 05/09/26 | seen in the Register" % kind], (cult, vc(reg=reg1(cult, status, org))))
+ok("v1_feed_pattern_carbapenem_r", texts(vc(feed=[feed_row("P0003", "01/09/26", "Sputum", "Pseudomonas aeruginosa", "carbapenem R")]))
+   == ["425 Charlie Tester Three | Respiratory, carbapenem R | collected 01/09/26 | seen in the Feed"])
+ok("v1_feed_empty_organisms_not_positive", n(vc(feed=[feed_row("P0003", "01/09/26", "Blood", "")])) == 0)
+CRE = reg1("05/09/26 Rectal screen", "Positive", "Klebsiella pneumoniae (CRE)")
+ok("v1_screens_match_any_site", n(vc(reg=CRE, cultures=daily("2026-09-06", block(
+    "Alpha Tester One", "100001", ["- [SCREEN +] *Axilla screen* (SID _900111_, coll. _05/09_): *_K. pneumoniae_ (CRE)*"],
+    "06/09/2026")))) == 0 and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Nasal screen", "05/09")]))) == 0)
+ok("v1_screen_not_matched_by_blood", n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Blood", "05/09")]))) == 1)
+ok("v1_patient_not_on_census_ignored", n(vc(reg=reg1("05/09/26 Blood cx", "Positive", "E. coli", key="Zulu Nobody | P0099 | 199999"),
+                                            feed=[feed_row("P0099", "05/09/26", "Blood", "E. coli")])) == 0)
+ok("v1_name_hyphen_folded", texts(vc(reg=reg1("06/09/26 Blood cx", "Positive", "Staphylococcus aureus", key="Bravo | P0002 | 100002")))
+   == ["ICU4B Bravo Tester Two | Blood | collected 06/09/26 | seen in the Register"])
+ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), reg=A_REG)["checked"])
+_bad = os.path.join(W, "bad_arch.json")
+J(_bad, {"values": [["not", "the", "header"], ["1", "2", "3"]]})
+ok("v1_archive_without_header", not vital.vital_cultures(TODAY, CENSUS, _bad, reg=A_REG)["checked"])
+
+# ======================================================================= V2 recon.py and the answers
 R = os.path.join(W, "recon")
 os.makedirs(R)
 write(os.path.join(R, "items.txt"), "possibly gone: P0010 Juliet Example, not on the AS list since 06/09\nmerge P0013 into P0002\n"
       "[note] Neurology handoff: read from a markdown export\n")
 J(os.path.join(R, "census.json"), CENSUS)
-DOSE = "Vanco %d %s" % (1, "g")     # built at run time so no dose is written in the repository
-J(os.path.join(R, "wards.json"), [ward("708B", "Alpha Tester One", "BCx 05/09: GNB after %s — ID pending" % DOSE),
-                                  ward("ICU4B", "Bravo Tester Two", "BCx 06/09: GPC in clusters; Rectal screen 05/09: CRE"),
-                                  ward("425", "Charlie Tester Three", "BCx 05/09 negative")])
+J(os.path.join(R, "reg.json"), reg_sheet([("Alpha Tester One | P0001 | 100001", "05/09/26 Blood cx", "Positive", "Klebsiella pneumoniae"),
+                                          ("Bravo | P0002 | 100002", "06/09/26 BCx (set 1)", "Non finalised", "Gram-positive cocci"),
+                                          ("", "05/09/26 Rectal screen", "Positive", "Klebsiella pneumoniae (CRE)"),
+                                          ("Charlie | P0003 | 100003", "05/09/26 Blood cx", "Negative", "")]))
 ARCH = archive([arch_row("900301", "Bravo Tester Two", "100002", "Rectal swab", "05/09", "K. pneumoniae (CRE)")], os.path.join(R, "cx_archive.json"))
+KA, KB = vital.vital_key("P0001", "Blood", "2026-09-05"), vital.vital_key("P0002", "Blood", "2026-09-06")
 
 
-def recon(tag, *extra):
+def recon(tag, *extra, date=TODAY):
     out = os.path.join(R, "recon_%s.txt" % tag)
-    rc, o = run(os.path.join(I, "recon.py"), "--date", TODAY, "--out", out, "--census", os.path.join(R, "census.json"),
+    rc, o = run(os.path.join(I, "recon.py"), "--date", date, "--out", out, "--census", os.path.join(R, "census.json"),
                 "--items", os.path.join(R, "items.txt"), "--run-log", os.path.join(R, "run_log_%s.txt" % tag), *extra)
     return rc, o, (open(out, encoding="utf-8").read() if os.path.exists(out) else "")
 
 
 rc0, o0, t0 = recon("none")
-rc1, o1, t1 = recon("vital", "--archive", ARCH, "--wards", os.path.join(R, "wards.json"))
-rc2, o2, t2 = recon("noarch", "--archive", os.path.join(R, "missing.json"), "--wards", os.path.join(R, "wards.json"))
+rc1, o1, t1 = recon("vital", "--archive", ARCH, "--reg-sheet", os.path.join(R, "reg.json"))
+rc2, o2, t2 = recon("noarch", "--archive", os.path.join(R, "missing.json"))
+_, _, t0r = recon("none_reg", "--reg-sheet", os.path.join(R, "reg.json"))
 ok("v2_recon_ok", rc0 == rc1 == rc2 == 0 and "RECON OK" in o1, o1)
 SEC = t1.split("VITAL CULTURES (", 1)[1].split("\n\n", 1)[0].split("\n") if "VITAL CULTURES (" in t1 else []
 ok("v2_section_present", SEC and SEC[0] == "2)" and SEC[1] == vital.SECTION_NOTE and SEC[2:] == [
-    "708B Alpha Tester One | Blood | collected 05/09/26 | seen in the handoffs [%s]" % vital.vital_key("P0001", "Blood", "2026-09-05"),
-    "ICU4B Bravo Tester Two | Blood | collected 06/09/26 | seen in the handoffs [%s]" % vital.vital_key("P0002", "Blood", "2026-09-06")], t1)
+    "708B Alpha Tester One | Blood | collected 05/09/26 | seen in the Register [%s]" % KA,
+    "ICU4B Bravo Tester Two | Blood | collected 06/09/26 | seen in the Register [%s]" % KB], t1)
 ok("v2_section_after_settled", t1.index("SETTLED BY THE RUN") < t1.index("VITAL CULTURES (") < t1.index("CHECKED, IN AGREEMENT"), t1)
-ok("v2_rest_identical", re.sub(r"\nVITAL CULTURES \(\d+\)\n.*?\n\n", "\n", t1, flags=re.S) == t0 and t2 == t0, (t0, t1))
+ok("v2_rest_identical", pinned_tree.recon_without_vital(t1) == t0r and t2 == t0, (t0r, t1))
 ok("v2_recon_ok_counts_unchanged", [l for l in o0.splitlines() if l.startswith("RECON OK")] ==
    [l for l in o1.splitlines() if l.startswith("RECON OK")] and "VITAL CULTURES: 2 in the email (3 seen, 1 on record)" in o1, (o0, o1))
 ok("v2_no_section_without_archive", "VITAL CULTURES" not in t0 and "VITAL CULTURES" not in t2
    and "VITAL CULTURES (email, Chris 13.12.2026): not checked, no Daily Cultures Archive read" in open(os.path.join(R, "run_log_noarch.txt")).read())
 j0, j1 = J(os.path.join(R, "recon_none.json")), J(os.path.join(R, "recon_vital.json"))
 ok("v2_need_unchanged", j0["need"] == j1["need"] and len(j1["need"]) == 2 and "vital" not in j0
-   and [x["key"] for x in j1["vital"]["lines"]] == [vital.vital_key("P0001", "Blood", "2026-09-05"), vital.vital_key("P0002", "Blood", "2026-09-06")], (j0, j1))
+   and [x["key"] for x in j1["vital"]["lines"]] == [KA, KB], (j0, j1))
 rc, o = run(os.path.join(I, "checks_R.py"), "text", os.path.join(R, "recon_vital.txt"))
-ok("v2_checks_R_clean", rc == 0 and "CHECKS R OK" in o and DOSE not in t1 and "—" not in t1, o)
+ok("v2_checks_R_clean", rc == 0 and "CHECKS R OK" in o and "—" not in t1, o)
 ok("v2_run_log", "VITAL CULTURES (email, Chris 13.12.2026): 2 line(s) in the email; 3 vital culture(s) seen, 1 of them on record"
    in open(os.path.join(R, "run_log_vital.txt")).read())
-# nothing to list: no section, the email as without the archive
-J(os.path.join(R, "wards_neg.json"), [ward("425", "Charlie Tester Three", "BCx 05/09 negative")])
-rc3, o3, t3 = recon("empty", "--archive", ARCH, "--wards", os.path.join(R, "wards_neg.json"))
-ok("v2_section_absent_when_empty", rc3 == 0 and t3 == t0 and "VITAL CULTURES: 0 in the email" in o3, o3)
-# an answered key (Answered Items) leaves its line out
-J(os.path.join(R, "resolved.json"), [{"key": vital.vital_key("P0001", "Blood", "2026-09-05"), "until": ""}])
-rc4, o4, t4 = recon("resolved", "--archive", ARCH, "--wards", os.path.join(R, "wards.json"), "--resolved", os.path.join(R, "resolved.json"))
-ok("v2_resolved_vital_key_left_out", "VITAL CULTURES (1)" in t4 and "Alpha Tester One | Blood" not in t4 and "Bravo Tester Two | Blood" in t4, t4)
-# recon_reply: the section never adds to, or glues onto, a NEEDS YOU item
+J(os.path.join(R, "reg_neg.json"), reg_sheet([("Charlie | P0003 | 100003", "05/09/26 Blood cx", "Negative", "")]))
+rc3, o3, t3 = recon("empty", "--archive", ARCH, "--reg-sheet", os.path.join(R, "reg_neg.json"))
+_, _, t3r = recon("empty_ref", "--reg-sheet", os.path.join(R, "reg_neg.json"))
+ok("v2_section_absent_when_empty", rc3 == 0 and t3 == t3r and "VITAL CULTURES: 0 in the email" in o3, o3)
+# recon_reply: prev keeps NEEDS YOU as it was and reads the vital lines; an answer to a v-key lands in Answered Items
 p0, p1 = os.path.join(R, "prev0.json"), os.path.join(R, "prev1.json")
 run(os.path.join(I, "recon_reply.py"), "prev", os.path.join(R, "recon_none.txt"), p0)
-run(os.path.join(I, "recon_reply.py"), "prev", os.path.join(R, "recon_vital.txt"), p1)
-ok("v2_parse_prev_same_items", J(p0)["need"] == J(p1)["need"] and len(J(p1)["need"]) == 2, (J(p0), J(p1)))
-# the section placed right after NEEDS YOU (an older or hand-edited body) still ends the last item
+rc, o = run(os.path.join(I, "recon_reply.py"), "prev", os.path.join(R, "recon_vital.txt"), p1)
+ok("v2_parse_prev_same_items_plus_vital", rc == 0 and J(p0)["need"] == J(p1)["need"] and len(J(p1)["need"]) == 2
+   and [x["key"] for x in J(p1)["vital"]] == [KA, KB] and J(p0)["vital"] == [], (J(p0), J(p1)))
 moved = t1.replace("\nSETTLED BY THE RUN", "\n" + "\n".join(["VITAL CULTURES (2)"] + SEC[1:]) + "\n\nSETTLED BY THE RUN", 1)
 write(os.path.join(R, "recon_moved.txt"), moved)
 run(os.path.join(I, "recon_reply.py"), "prev", os.path.join(R, "recon_moved.txt"), os.path.join(R, "prev2.json"))
 ok("v2_parse_prev_section_ends_need", J(os.path.join(R, "prev2.json"))["need"] == J(p0)["need"], J(os.path.join(R, "prev2.json")))
-quoted = "\n".join("> " + l for l in t1.splitlines())
-write(os.path.join(R, "reply.txt"), "2: same stay, merge them\n\nOn Mon, 7 Sep 2026 at 07:10, X <user@example.invalid> wrote:\n" + quoted + "\n")
+lines_q = ["> " + l for l in t1.splitlines()]
+iB = next(i for i, l in enumerate(lines_q) if l.endswith("[%s]" % KB))
+lines_q.insert(iB + 1, "seen by the lab, on file under another name")   # an answer written under the quoted line
+reply = ("2: same stay, merge them\n%s: on file in the archive\nv0123abcd: no such line\n\n"
+         "On Mon, 7 Sep 2026 at 07:10, X <user@example.invalid> wrote:\n%s\n" % (KA, "\n".join(lines_q)))
+write(os.path.join(R, "reply.txt"), reply)
 rc, o = run(os.path.join(I, "recon_reply.py"), os.path.join(R, "reply.txt"), p1, os.path.join(R, "reply_out"), "--date", "2026-09-08")
 ans = J(os.path.join(R, "reply_out", "chris_answers.json")) if rc == 0 else {}
-ok("v2_reply_answers_the_item", rc == 0 and [(x["n"], x["key"]) for x in ans.get("answers", [])] == [(2, J(p1)["need"][1]["key"])]
-   and not ans.get("unparsed"), (o, ans))
+ok("v2_reply_answers_items_and_vital_lines", rc == 0 and [(x["n"], x["key"]) for x in ans.get("answers", [])] ==
+   [(2, J(p1)["need"][1]["key"]), (KA, KA), (KB, KB)] and ans["unparsed"] == ["v0123abcd: no such line"], (o, ans))
+rows = J(os.path.join(R, "reply_out", "answered_rows.json")) if rc == 0 else []
+ok("v2_vital_answer_is_an_answered_row", [r_[0] for r_ in rows] == [J(p1)["need"][1]["key"], KA, KB]
+   and rows[1][2].startswith("708B Alpha Tester One | Blood"), rows)
+# the next day, with the answered rows as the Answered Items tab: both vital lines are gone
+J(os.path.join(R, "answered_tab.json"), {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]] + rows})
+rc5, o5, t5 = recon("next_day", "--archive", ARCH, "--reg-sheet", os.path.join(R, "reg.json"),
+                    "--resolved", os.path.join(R, "answered_tab.json"), date="2026-09-08")
+ok("v2_answered_vital_lines_gone_next_day", rc5 == 0 and "VITAL CULTURES" not in t5 and "VITAL CULTURES: 0 in the email" in o5, t5 + o5)
+
 
 # ======================================================================= V3 run.py post on the stage
-S = os.path.join(W, "stage")
-shutil.copytree(STAGE, S)
-wj = J(os.path.join(S, "in", "wards.json"))
-for row in wj:
-    if row["name"] == "Alpha Tester One":
-        row["cells"]["SYNTHESIS"] += " BCx 05/09: Klebsiella pneumoniae."       # in the daily file of 07/09: on record
-    if row["name"] == "Bravo Tester Two":
-        row["cells"]["SYNTHESIS"] += " BCx 06/09: GPC in clusters."             # on no record: listed
-J(os.path.join(S, "in", "wards.json"), wj)
-archive([arch_row("900401", "Charlie Tester Three", "100003", "Urine", "01/09", "E. coli")], os.path.join(S, "in", "cx_archive.json"))
-rc, o = run(os.path.join(I, "run.py"), "post", "--date", TODAY, "--work", S)
-rt = open(os.path.join(S, "out", "recon.txt"), encoding="utf-8").read()
-idx = open(os.path.join(S, "out", "post_ops", "INDEX.txt"), encoding="utf-8").read()
-names = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
-ok("v3_post_ok", rc == 0 and "STAGE OK: post" in o and "checks_R recon: CHECKS R OK" in o, o[-1500:])
-ok("v3_section_in_recon", "\nVITAL CULTURES (1)\n" in rt and "ICU4B Bravo Tester Two | Blood | collected 06/09/26 | seen in the handoffs [%s]"
-   % vital.vital_key("P0002", "Blood", "2026-09-06") in rt and "Alpha Tester One | Blood" not in rt, rt)
-ok("v3_no_culture_alerts_drive_file", not any("culture_alerts" in n for n in names) and "Culture Alerts" not in idx
-   and names[-2].endswith("_state_parts.json"), (names, idx))
+def stage_inputs(d):
+    """An archive, and Feed Cultures rows: Alpha's blood of 05/09 (in the stage's daily file of 07/09: on record)
+    and a positive blood culture of Bravo's on no record."""
+    archive([arch_row("900401", "Charlie Tester Three", "100003", "Urine", "01/09", "E. coli")], os.path.join(d, "in", "cx_archive.json"))
+    p = os.path.join(d, "in", "feed_before", "labcx.json")
+    o = J(p)
+    o["values"] = (o.get("values") or [FEED_HDR])[:1] + [feed_row("P0001", "05/09/26", "Blood I", "Klebsiella pneumoniae"),
+                                                          feed_row("P0002", "06/09/26", "Blood", "Staphylococcus aureus")]
+    J(p, o)
+
+
+if STAGE:
+    S = os.path.join(W, "stage")
+    shutil.copytree(STAGE, S)
+    stage_inputs(S)
+    rc, o = run(os.path.join(I, "run.py"), "post", "--date", TODAY, "--work", S)
+    rt = open(os.path.join(S, "out", "recon.txt"), encoding="utf-8").read()
+    idx = open(os.path.join(S, "out", "post_ops", "INDEX.txt"), encoding="utf-8").read()
+    names = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
+    ok("v3_post_ok", rc == 0 and "STAGE OK: post" in o and "checks_R recon: CHECKS R OK" in o, o[-1500:])
+    ok("v3_section_in_recon", "\nVITAL CULTURES (1)\n" in rt and "ICU4B Bravo Tester Two | Blood | collected 06/09/26 | seen in the Feed [%s]"
+       % vital.vital_key("P0002", "Blood", "2026-09-06") in rt and "Alpha Tester One | Blood" not in rt, rt)
+    ok("v3_no_culture_alerts_drive_file", not any("culture_alerts" in x for x in names) and "Culture Alerts" not in idx
+       and names[-2].endswith("_state_parts.json"), (names, idx))
+else:
+    print("SKIP v3 and d1: no stage dir given (run_e2e.sh passes it)")
 
 # ======================================================================= D1 against the code before this change (pinned)
 ref = pinned_tree.BEFORE_VITAL_CULTURES
-MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), paths=("idp/idp", "tools"))
+MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), paths=("idp/idp", "tools")) if STAGE else None
 if MAIN:
     def outputs(d):
         res = {}
@@ -313,17 +352,13 @@ if MAIN:
     ok("d1_post_identical_but_culture_alerts_file", res["main1"][0] == res["branch"][0] == 0 and not d1
        and "out/recon.txt" not in noisy and "out/recon.txt" in res["branch"][1], (d1, res["branch"][2][-800:]))
     ok("d1_main_filed_culture_alerts", any(k.endswith("_culture_alerts.json") for k in outputs(os.path.join(W, "post_plain_main1"))))
-
-    def with_archive(d):
-        archive([arch_row("900401", "Charlie Tester Three", "100003", "Urine", "01/09", "E. coli")], os.path.join(d, "in", "cx_archive.json"))
-        J(os.path.join(d, "in", "wards.json"), wj)
-    res2 = post_all("arch", with_archive)
+    res2 = post_all("arch", stage_inputs)
     noisy2, d2 = diff(res2)
     rb = open(os.path.join(W, "post_arch_branch", "out", "recon.txt"), encoding="utf-8").read()
     rm = open(os.path.join(W, "post_arch_main1", "out", "recon.txt"), encoding="utf-8").read()
     ok("d1_archive_recon_is_main_plus_section", "VITAL CULTURES (1)" in rb and pinned_tree.recon_without_vital(rb) == rm, (rm, rb))
     ok("d1_archive_post_identical_but_section", res2["main1"][0] == res2["branch"][0] == 0 and not d2, (d2, res2["branch"][2][-800:]))
-else:
+elif STAGE:
     print(pinned_tree.skip_note(ref, "d1"))
 
 if FAILED:

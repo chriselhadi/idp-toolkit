@@ -78,8 +78,8 @@ build (after synth_delta.py and out/roster_out.txt are written):
 post (after the sends, out/feed/replies.json, out/review_replies.json and out/answered_rows.json "Applied as"):
   ams_blocks, idp11 final, idp10 watch, backfill key, idp11 feed (pre-write state in/feed_before), schema, checkreg,
   vwrite, reviewreply, recon.py (every input; --items out/run_items_all.txt when present; --run-log out/run_log.txt
-  --keep-state: routes items out of the email, hold counters into out/state_new.json; --archive in/cx_archive.json and
-  --wards in/wards.json for the VITAL CULTURES section, Chris 13.12.2026), checks_R text out/recon.txt,
+  --keep-state: routes items out of the email, hold counters into out/state_new.json; --archive in/cx_archive.json
+  for the VITAL CULTURES section, Chris 13.12.2026), checks_R text out/recon.txt,
   drive_state patch or full base; then
   out/post_ops/NN_<what>.json and out/post_ops/INDEX.txt: the Drive/Sheets writes in order, their target and how to
   verify each; the last Drive file is the state (base or patch parts). No IDP Culture Alerts Drive file since
@@ -885,7 +885,7 @@ def post(a, S):
                        ("--digest", "in/digest.txt"), ("--cultures", "in/cultures.txt"), ("--missing", "out/missing_cultures.txt"),
                        ("--fixed", "out/fixed.txt"), ("--reg-sheet", "in/reg_Register.json"), ("--evolution", "out/evolution.json"),
                        ("--review", "in/feed_now/review.json"), ("--resolved", "out/answered_merged.json"),
-                       ("--learned", "out/rules_merged.json"), ("--archive", "in/cx_archive.json"), ("--wards", "in/wards.json")):
+                       ("--learned", "out/rules_merged.json"), ("--archive", "in/cx_archive.json")):
         argv += [flag, S.p(*path.split("/"))]
     argv += ["--feed-dir", nowdir]
     if merge_run_items(S):   # prep's own run items (chain check), build's (age check) and the agent's
