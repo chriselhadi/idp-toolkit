@@ -27,7 +27,9 @@ Prints "CHECK <name> OK" per check; exit 1 on a failure; "VITAL CULTURES TESTS O
       nothing (archive rows take their Sign-off or First reported date; a digest header with a 2 digit year or none);
       round 6: a culture on a recent Culture Digest is never questioned (several sites in one specimen, gallbladder
       as bile, a kind-less culture or digest record, B/C and blood sets); a Sign-off date holds no later culture; a
-      plain screen in the archive holds only plain screens
+      plain screen in the archive holds only plain screens; round 7: an archive or daily-file record holds a sterile
+      site culture only by naming that site and a multi-site screen only by naming every site (a digest record on
+      any shared kind); a digest site word the table lacks is its own kind, only an unspecified site holds any
   V2  recon.py: the section after SETTLED BY THE RUN with its [v...] keys, checks_R clean; NEEDS YOU (numbers, keys,
       text), RECON OK counts and every other section byte-identical with and without --archive; no section without
       the archive or when nothing is listed; recon_reply prev reads the same NEEDS YOU items plus the vital lines; a
@@ -369,6 +371,38 @@ ok("v1_r6_archive_plain_screen_holds_only_plain", n(vc(reg=reg1("07/09/26 Rectal
                                                        arch=archive([arch_row("900101", "Alpha Tester One", "100001", "MRSA screen", "07/09")]))) == 1)
 ok("v1_r6_digest_report_row_before_collection", n(vc(reg=reg1("06/09/26 Blood cx", "Positive", "E. coli"),
    digest="Culture Digest 05/09/26\n\nDAILY REPORT\n5001 Alpha Tester One: Blood: GNB\n")) == 1)
+# round 7: archive and daily-file records hold a sterile site culture only by naming that site, a multi-site screen
+# only by naming every site; a digest site word the table lacks is its own kind, only "unspecified" holds any
+for tag, cult, org, rec in (("blood_cvc_vs_cvc_tip", "05/09/26 Blood culture CVC", "Staphylococcus aureus", "CVC tip"),
+                            ("blood_catheter_vs_tip", "05/09/26 Blood culture (catheter)", "Staphylococcus aureus", "Catheter tip"),
+                            ("blood_from_catheter_vs_urine", "05/09/26 Blood from catheter", "Escherichia coli", "Urine (catheter)"),
+                            ("blood_and_urine_vs_urine", "05/09/26 Blood & urine cultures", "Escherichia coli", "Urine"),
+                            ("bone_joint_vs_bone", "05/09/26 Bone and joint aspirate", "Staphylococcus aureus", "Bone tissue"),
+                            ("peritoneal_vs_bile", "05/09/26 Peritoneal fluid cholecystectomy", "Escherichia coli", "Bile"),
+                            ("nose_rectal_vs_nasal", "05/09/26 Nose + rectal screen", "K. pneumoniae (CRE)", "Nasal swab")):
+    ok("v1_r7_archive_does_not_hold_" + tag,
+       n(vc(reg=reg1(cult, "Positive", org), arch=archive([arch_row("900101", "Alpha Tester One", "100001", rec, "05/09")]))) == 1, (cult, rec))
+    ok("v1_r7_daily_file_does_not_hold_" + tag, n(vc(reg=reg1(cult, "Positive", org), cultures=daily("2026-09-06", block(
+        "Alpha Tester One", "100001", ["- [POS] *%s* (SID _900101_, coll. _05/09_): x" % rec], "06/09/2026")))) == 1, (cult, rec))
+    ok("v1_r7_digest_holds_" + tag, n(vc(reg=reg1(cult, "Positive", org), digest=dig(["- [POS] %s (coll. 05/09): x" % rec]))) == 0, (cult, rec))
+ok("v1_r7_feed_blood_cvc_vs_cvc_tip", n(vc(feed=[feed_row("P0001", "05/09/26", "Blood culture CVC", "Staphylococcus aureus")],
+                                         arch=archive([arch_row("900101", "Alpha Tester One", "100001", "CVC tip", "05/09")]))) == 1)
+ok("v1_r7_archive_with_the_sterile_site_holds", n(vc(reg=reg1("05/09/26 Blood culture CVC", "Positive", "S. aureus"),
+                                                   arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Blood (CVC)", "05/09")]))) == 0
+   and n(vc(reg=reg1("05/09/26 Nose + rectal screen", "Positive", "K. pneumoniae (CRE)"),
+            arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Nose and rectal screens", "05/09")]))) == 0)
+for tag, site in (("left_leg", "Left leg"), ("coccyx", "Coccyx"), ("kt", "KT (?)"), ("unknown_word", "Popliteal")):
+    ok("v1_r7_digest_named_site_does_not_hold_blood_" + tag, n(vc(feed=[feed_row("P0001", "05/09/26", "Blood", "Staphylococcus aureus")],
+                                                                 digest=dig(["- [POS] %s (coll. 05/09): x" % site]))) == 1, site)
+    ok("v1_r7_digest_named_site_does_not_hold_rectal_" + tag, n(vc(reg=reg1("05/09/26 Rectal screen", "Positive", "K. pneumoniae (CRE)"),
+                                                                  digest=dig(["- [POS] %s (coll. 05/09): x" % site]))) == 1, site)
+for tag, site in (("site_not_specified", "Site not specified"), ("unspecified_site", "Unspecified site"), ("not_legible", "sample not legible")):
+    ok("v1_r7_digest_unspecified_holds_" + tag, n(vc(reg=BLOOD, digest=dig(["- [POS] %s (coll. 05/09): x" % site]))) == 0, site)
+ok("v1_r7_record_kinds", vital.record_kinds("Coccyx") == {"Wound"} and vital.record_kinds("Left leg") == {"Wound"}
+   and vital.record_kinds("KT (?)") == {"Catheter tip"} and vital.record_kinds("Popliteal") == {"Site:popliteal"}
+   and vital.record_kinds("Site not specified") == set() and vital.record_kinds("sample not legible") == set()
+   and vital.kinds_of("VP shunt tip") == {"Catheter tip"} and vital.kinds_of("VP shunt fluid") >= {"CSF"}
+   and vital.kinds_of("Knee aspirate") >= {"Joint fluid"} and "Blood" not in vital.kinds_of("Blood pressure cuff swab"))
 ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), reg=A_REG)["checked"])
 _bad = os.path.join(W, "bad_arch.json")
 J(_bad, {"values": [["not", "the", "header"], ["1", "2", "3"]]})

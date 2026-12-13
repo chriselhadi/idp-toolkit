@@ -191,10 +191,18 @@ after SETTLED BY THE RUN.
   sacral, pressure, decubitus, stump; the generic words screen, swab, drain, fluid, aspirate, blood "sets" only when
   no specific kind is named; an abscess or pus at the axilla or groin is a wound, not a screen) and two specimens
   meet when any kind is shared (screen sites apart: rectal and perianal one site, axilla, groin, nasal each their
-  own; a plain "screen" meets any site only on the Culture Digest, elsewhere only a plain screen); collection date
+  own; a plain "screen" meets any site only on the Culture Digest, elsewhere only a plain screen). An archive or
+  daily-file record holds a culture only on its decisive kinds: a sterile site culture only when the record names
+  that sterile site ("Blood culture CVC" is not held by a "CVC tip", "Blood & urine" not by a "Urine"), a screen of
+  several sites only when the record names every site; a digest record on any shared kind. A record's site word that
+  the table lacks is its own kind (it meets only the same word); only an unspecified wording ("Site not specified",
+  "Unspecified site", "sample not legible", "?") leaves a record without a kind. Wound also covers leg, thigh, calf,
+  arm, hand, finger, coccyx, buttock, gluteal, knee and hip surfaces (a knee or hip aspirate, fluid or tap is joint
+  fluid); KT is a catheter; a shunt tip is a catheter tip, not CSF; "blood pressure" is not blood. Collection date
   within 2 days either way.
 - A culture on a recent Culture Digest is never questioned: a dated digest record of the patient within 2 days holds
-  a culture without a kind ("Isolate"), and a digest record without a kind ("Site not specified") holds any kind.
+  a culture without a kind ("Isolate"), and a digest record whose site is unspecified ("Site not specified") holds
+  any kind.
   Elsewhere an Isolate is held only by a dated record without a kind, and a record without a kind holds nothing else.
 - A record without a date holds nothing. A Daily Report row or digest line without "coll." takes its file's or
   digest's date (2 or 4 digit year; today when the digest header has none), an archive row without a Collected date
