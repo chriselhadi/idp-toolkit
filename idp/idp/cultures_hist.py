@@ -386,6 +386,13 @@ def _texts(x):
             yield from _texts(v)
 
 
+def clauses(text):
+    """A synthesis string cut into its clauses (';', ' | ', new lines), each checked on its own: one tagged quote no
+    longer covers an untagged one in the same string. The tag's own text (merged sources 'a; b') is not cut."""
+    t = re.sub(r"\(unverified historical:[^)]*\)", "(unverified historical)", text, flags=re.I)
+    return [c for c in re.split(r";|\s\|\s|\n", t) if c.strip()]
+
+
 def tag_warnings(mod, census_path):
     """validate_synth: a synthesis text (any string of the patient's entry, its WA lines, its SIGNED_OFF line) that
     quotes a historical row of that patient without the literal 'unverified historical'. Quotes = carries the row's
@@ -408,7 +415,8 @@ def tag_warnings(mod, census_path):
         pid = c.get("pid")
         if not mine or not pid:
             continue
-        for t in list(_texts(SY.get(pid))) + list(_texts(WA.get(pid))) + list(_texts(SO.get(pid))):
+        for t in [c for x in list(_texts(SY.get(pid))) + list(_texts(WA.get(pid))) + list(_texts(SO.get(pid)))
+                  for c in clauses(x)]:
             if "unverified historical" in t.lower():
                 continue
             for h in mine:

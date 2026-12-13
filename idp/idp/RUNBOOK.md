@@ -493,6 +493,9 @@ historical: <source>`. SID is blank on the historical rows. They are patient his
   run item (RUN NOTES of the run log, never the email), and the packet says `not read today: <why>`. A read that
   fills the whole range (7000 rows): a `[note]` to widen the range. post appends the counts line `HISTORICAL cultures
   read: N rows, M for census patients, K dropped as clashes` to `out/run_log.txt` (only when prep read the file today).
+- **Where the tagged text travels.** The tagged one_liner history reaches the Feed Patients one_liner column, the
+  Register one-liner cells and the Evolution log, as tagged text, never as a culture row (Feed Micro, Feed Cultures,
+  the Register's culture columns, AMS sheet culture rows).
 
 ## Fellow-edited service list text (Chris, 06.12.2026)
 

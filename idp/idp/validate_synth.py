@@ -426,8 +426,8 @@ def main():
         _ch = __import__("cultures_hist")
         errors += _ch.structured_errors(mod)
         warns += _ch.tag_warnings(mod, sys.argv[2])
-    except Exception as e:
-        warns.append("historical tag check not run (%s)" % e.__class__.__name__)
+    except Exception as e:   # a broken check is visible: it stops the build rather than passing silently
+        errors.append("historical culture checks not run (cultures_hist: %s: %s)" % (e.__class__.__name__, str(e)[:120]))
     for x in warns: print("WARN", x)
     for x in errors: print("ERROR", x)
     print("validate: %d errors, %d warnings" % (len(errors), len(warns)))

@@ -19,7 +19,7 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure (HIST_ALL=1 list
           empty values list, an error text, a JSON without values, a header-only tab, a broken census: a [note]
           run item each, never an exception
   V1-V4   validate_synth: a synthesis line quoting a historical row (SID, or organism + date) without the tag is a
-          WARN (never an error); with the tag, none; without out/cultures_historical.json, none; a tagged line in
+          WARN (never an error), each clause of a string checked on its own; with the tag, none; without out/cultures_historical.json, none; a tagged line in
           micro, micro_recap or pendings (they become Feed / Register culture rows) is an ERROR
   S1-S8   run.py prep, build, post on the stage with in/cx_historical.json present: STAGE OK, the packet, the counts
           line at the end of out/run_log.txt; against the same stage with the file absent every other file is
@@ -237,6 +237,11 @@ mod.SYNTH["P0001"]["micro"] = ["02/09/2026 Blood Historicus testii (unverified h
 mod.WA["P0002"] = ["Hx: Historicus urinae 05/06/2026 (unverified historical: Bench book 2019)"]
 w = H.tag_warnings(mod, os.path.join(U, "out", "census.json"))
 ok("v2_tagged_quote_and_sid", len(w) == 1 and "SID 700003" in w[0], w)
+m2 = types.SimpleNamespace(SYNTH={"P0001": {"one_liner": "70M; Hx: Historicus testii 02/09/2026 (unverified historical: a; b); "
+                                                    "Historicus sputi 05/09/2026; IM: none."}}, WA={}, SIGNED_OFF={})
+w2 = H.tag_warnings(m2, os.path.join(U, "out", "census.json"))
+ok("v2_every_quote_in_a_string_checked", len(w2) == 1 and "Historicus sputi" in w2[0] and "testii" not in w2[0]
+   and H.clauses("a (unverified historical: x; y); b | c") == ["a (unverified historical)", " b", "c"], w2)
 ok("v3_no_file_no_warning", H.tag_warnings(mod, os.path.join(U, "census.json")) == [])
 mod.SYNTH["P0001"].update(micro_recap="BCx 02/09/2026 Historicus testii (Unverified historical: Ward register)",
                           pendings=["x (07/09)"], one_liner="70M; Hx: Historicus testii (unverified historical: Ward register); IM: none.")
