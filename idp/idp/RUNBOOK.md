@@ -185,13 +185,20 @@ after SETTLED BY THE RUN.
   MRN the same first and last name words, "Baby (X) Surname" read as X Surname (the naming the lists use for
   newborns), Mohamad/Mohammad/Mohammed, Hussein/Hussain, Ahmad/Ahmed as one; a one word record name, an INCOMPLETE
   line, when it is in the patient's name; a record that two census patients could be is nobody's, so siblings and
-  twins never mask each other), same normalised specimen word (Blood, CSF, ..., Urine, Mycology, Respiratory, Stool,
-  Catheter tip, Wound, Fluid; a screen site matches only the same site, rectal and perianal one site, axilla, groin,
-  nasal each their own, and a plain "screen" matches any site), collection date within 2 days either way. A culture
-  whose specimen reads as no kind ("Isolate": throat, bile, "culture") is held only by a dated record that has no
-  kind either; a record without a kind holds nothing else. A record without a date holds nothing: a Daily Report row
-  or digest line without "coll." takes its file's or digest's date (2 or 4 digit year; today when the digest header
-  has none) and holds only cultures collected on or before it (a report never precedes its sample), an archive row without a Collected date its Sign-off, else First reported date.
+  twins never mask each other); specimen kinds that meet: a specimen field gives every kind it names (`kinds_of`:
+  "Throat/nose" is throat and nasal, "Axilla/inguinal" axillary and groin; Blood, CSF, ..., Urine, Mycology,
+  Respiratory, Throat, Genital, Ear, Eye, Bile with gallbladder, Stool, Catheter tip, Wound with foot, heel, toe,
+  sacral, pressure, decubitus, stump; the generic words screen, swab, drain, fluid, aspirate, blood "sets" only when
+  no specific kind is named; an abscess or pus at the axilla or groin is a wound, not a screen) and two specimens
+  meet when any kind is shared (screen sites apart: rectal and perianal one site, axilla, groin, nasal each their
+  own; a plain "screen" meets any site only on the Culture Digest, elsewhere only a plain screen); collection date
+  within 2 days either way.
+- A culture on a recent Culture Digest is never questioned: a dated digest record of the patient within 2 days holds
+  a culture without a kind ("Isolate"), and a digest record without a kind ("Site not specified") holds any kind.
+  Elsewhere an Isolate is held only by a dated record without a kind, and a record without a kind holds nothing else.
+- A record without a date holds nothing. A Daily Report row or digest line without "coll." takes its file's or
+  digest's date (2 or 4 digit year; today when the digest header has none), an archive row without a Collected date
+  its Sign-off, else First reported date; a date taken from a report holds only cultures collected on or before it.
 - One line per culture (one patient, one kind, each screen site its own, collection dates within 2 days of its first
   date; every source once; the resistance word, the strongest when sources differ, is a label, not part of the key):
   `<room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]`; the kind is a fixed

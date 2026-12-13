@@ -24,7 +24,10 @@ Prints "CHECK <name> OK" per check; exit 1 on a failure; "VITAL CULTURES TESTS O
       match neither; "Positive" with "Pending identification" stays positive; OXA-181, IMP, VanA;
       round 5: screen sites must match (a plain screen matches any site); a culture without a kind (Isolate) is held
       only by a dated record without a kind, and a record without a kind holds nothing else; an undated record holds
-      nothing (archive rows take their Sign-off or First reported date; a digest header with a 2 digit year or none)
+      nothing (archive rows take their Sign-off or First reported date; a digest header with a 2 digit year or none);
+      round 6: a culture on a recent Culture Digest is never questioned (several sites in one specimen, gallbladder
+      as bile, a kind-less culture or digest record, B/C and blood sets); a Sign-off date holds no later culture; a
+      plain screen in the archive holds only plain screens
   V2  recon.py: the section after SETTLED BY THE RUN with its [v...] keys, checks_R clean; NEEDS YOU (numbers, keys,
       text), RECON OK counts and every other section byte-identical with and without --archive; no section without
       the archive or when nothing is listed; recon_reply prev reads the same NEEDS YOU items plus the vital lines; a
@@ -216,7 +219,9 @@ CRE = reg1("05/09/26 Rectal screen", "Positive", "Klebsiella pneumoniae (CRE)")
 ok("v1_screen_sites_apart", n(vc(reg=CRE, cultures=daily("2026-09-06", block(
     "Alpha Tester One", "100001", ["- [SCREEN +] *Axilla screen* (SID _900111_, coll. _05/09_): *_K. pneumoniae_ (CRE)*"],
     "06/09/2026")))) == 1 and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Nasal screen", "05/09", "MRSA")]))) == 1
-   and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "MDRO screen", "05/09")]))) == 0
+   and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "MDRO screen", "05/09")]))) == 1   # round 6
+   and n(vc(reg=CRE, digest="Culture Digest 06/09/2026\n\nRESULTS BY PATIENT\nAlpha Tester One (MRN 100001)\n"
+                            "- [SCREEN -] MDRO screen (coll. 05/09): negative\n")) == 0
    and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Perianal swab", "05/09")]))) == 0)
 ok("v1_screen_not_matched_by_blood", n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Blood", "05/09")]))) == 1)
 ok("v1_patient_not_on_census_ignored", n(vc(reg=reg1("05/09/26 Blood cx", "Positive", "E. coli", key="Zulu Nobody | P0099 | 199999"),
@@ -319,25 +324,51 @@ ok("v1_r4_kinds", [vital.kind_of(x) for x in ("Respiratory", "Respiratory secret
    ["Respiratory", "Respiratory", "Mycology", "Mycology", "", "Pleural fluid", "Joint fluid", "Joint fluid", "Peritoneal fluid", "CSF",
     "Peritoneal fluid"])
 ok("v1_r4_respiratory_record_does_not_hold_blood", n(vc(reg=BLOOD, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Respiratory", "05/09")]))) == 1)
-TWINS = {"patients": [{"pid": "P0011", "room": "N1", "name": "Baby (Maya) Tester Nemr", "mrn": ""},
-                      {"pid": "P0012", "room": "N2", "name": "Baby (Lina) Tester Nemr", "mrn": ""},
-                      {"pid": "P0013", "room": "301", "name": "Ali Hassan Kassem", "mrn": ""},
-                      {"pid": "P0014", "room": "302", "name": "Mohamad Tester Saleh", "mrn": "0100014"},
-                      {"pid": "P0015", "room": "303", "name": "Rami Tester Haddad", "mrn": ""},
-                      {"pid": "P0016", "room": "304", "name": "Rami Haddad", "mrn": ""}]}
+TWINS = {"patients": [{"pid": "P0011", "room": "N1", "name": "Baby (Maya) Tester Blorrick", "mrn": ""},
+                      {"pid": "P0012", "room": "N2", "name": "Baby (Lina) Tester Blorrick", "mrn": ""},
+                      {"pid": "P0013", "room": "301", "name": "Zorvex Hassan Vantripe", "mrn": ""},
+                      {"pid": "P0014", "room": "302", "name": "Mohamad Tester Xendalo", "mrn": "0100014"},
+                      {"pid": "P0015", "room": "303", "name": "Rami Tester Quillanor", "mrn": ""},
+                      {"pid": "P0016", "room": "304", "name": "Rami Quillanor", "mrn": ""}]}
 def tw(pid, rec_name, rec_mrn=""):
     return n(vc(census=TWINS, reg=reg1("05/09/26 Blood cx", "Positive", "E. coli", key="x | %s | " % pid),
                 arch=archive([arch_row("900101", rec_name, rec_mrn, "Blood", "05/09")])))
-ok("v1_r4_twin_record_does_not_mask_sibling", tw("P0011", "Baby (Lina) Tester Nemr") == 1 and tw("P0011", "Baby (Maya) Tester Nemr") == 0)
-ok("v1_r4_patronymic_sibling_does_not_mask", tw("P0013", "Fatima Hassan Kassem") == 1 and tw("P0013", "Ali Kassem") == 0)
-ok("v1_r4_spelling_variant_and_mrn_zeros", tw("P0014", "Mohammed Saleh") == 0 and tw("P0014", "Someone Else", "100014") == 0)
-ok("v1_r4_two_plausible_patients_match_neither", tw("P0015", "Rami Haddad") == 1 and tw("P0016", "Rami Haddad") == 1)
+ok("v1_r4_twin_record_does_not_mask_sibling", tw("P0011", "Baby (Lina) Tester Blorrick") == 1 and tw("P0011", "Baby (Maya) Tester Blorrick") == 0)
+ok("v1_r4_patronymic_sibling_does_not_mask", tw("P0013", "Fatima Hassan Vantripe") == 1 and tw("P0013", "Zorvex Vantripe") == 0)
+ok("v1_r4_spelling_variant_and_mrn_zeros", tw("P0014", "Mohammed Xendalo") == 0 and tw("P0014", "Someone Else", "100014") == 0)
+ok("v1_r4_two_plausible_patients_match_neither", tw("P0015", "Rami Quillanor") == 1 and tw("P0016", "Rami Quillanor") == 1)
 ok("v1_r4_positive_pending_identification", n(vc(reg=reg1("05/09/26 Blood cx", "Positive", "Pending identification"))) == 1
    and n(vc(reg=reg1("05/09/26 Blood cx", "Positive", "no growth"))) == 0)
 for tag, org, word in (("oxa181", "K. pneumoniae (OXA-181)", "OXA 181"), ("imp", "P. aeruginosa (IMP)", "IMP"),
                        ("vana", "E. faecium VanA", "VRE")):
     ok("v1_r4_resistance_" + tag, texts(vc(reg=reg1("05/09/26 Urine cx", "Positive", org))) ==
        ["708B Alpha Tester One | Urine, %s | collected 05/09/26 | seen in the Register" % word])
+# round 6: a culture on a recent Culture Digest is never questioned; several sites; report dates; plain screens
+def dig(lines, hdr="Culture Digest 07/09/2026"):
+    return "%s\n\nRESULTS BY PATIENT\nAlpha Tester One (MRN 100001)\n%s\n" % (hdr, "\n".join(lines))
+for tag, cult, org, line in (("throat_nose", "05/09/26 Throat swab", "K. pneumoniae (KPC)", "- [SCREEN +] Throat/nose (coll. 05/09): KPC"),
+                             ("groin_axilla", "05/09/26 Groin swab", "K. pneumoniae (CRE)", "- [SCREEN +] Axilla/inguinal (coll. 05/09): CRE"),
+                             ("inguinal", "05/09/26 Inguinal screen", "K. pneumoniae (CRE)", "- [SCREEN +] Axilla/inguinal (coll. 05/09): CRE"),
+                             ("nose_rectal", "05/09/26 Nose + rectal screens", "K. pneumoniae (CRE)", "- [SCREEN +] Nose (coll. 05/09): CRE"),
+                             ("nose_axilla", "05/09/26 Nose + axilla screens", "E. faecium (VRE)", "- [SCREEN +] Axilla (coll. 05/09): VRE"),
+                             ("bile_gallbladder", "05/09/26 Bile", "K. pneumoniae (CRE)", "- [POS] Gallbladder fluid (coll. 05/09): CRE"),
+                             ("cholecystostomy", "05/09/26 Cholecystostomy drain fluid cx", "E. coli (CRE)", "- [POS] Gallbladder fluid (coll. 05/09): CRE"),
+                             ("isolate_vs_rectal", "05/09/26 Culture", "K. pneumoniae (CRE)", "- [SCREEN +] Rectal (coll. 05/09): CRE"),
+                             ("blood_site_not_specified", "05/09/26 Blood cx", "E. coli", "- [POS] Site not specified (coll. 05/09): E. coli"),
+                             ("blood_b_c", "05/09/26 Blood cx", "E. coli", "- [POS] B/C (coll. 05/09): E. coli"),
+                             ("blood_peripheral_set", "05/09/26 Blood cx", "E. coli", "- [POS] Peripheral set I (coll. 05/09): E. coli")):
+    ok("v1_r6_digest_holds_" + tag, n(vc(reg=reg1(cult, "Positive", org), digest=dig([line]))) == 0, (cult, line))
+ok("v1_r6_kinds_sets", vital.kinds_of("Throat/nose") == {"Throat", "Nasal screen"} and vital.kinds_of("Axilla/inguinal") ==
+   {"Axillary screen", "Groin screen"} and vital.kinds_of("Throat swab") == {"Throat"} and vital.kinds_of("MDRO screen") == {"Screen"}
+   and vital.kinds_of("Axillary abscess pus") == {"Wound"} and vital.kinds_of("Diabetic foot cx") == {"Wound"}
+   and vital.kinds_of("Sacral pressure ulcer") == {"Wound"})
+ok("v1_r6_wound_site_words_isolate_held_by_wound_record_only_on_digest",
+   n(vc(reg=reg1("05/09/26 Heel", "Positive", "P. aeruginosa (CRPA)"), arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Heel wound", "05/09")]))) == 0)
+ok("v1_r6_signoff_dated_row_never_holds_later", n(vc(reg=reg1("07/09/26 Blood cx", "Positive", "K. pneumoniae (KPC)"), arch=arch_signoff("", "06/09"))) == 1)
+ok("v1_r6_archive_plain_screen_holds_only_plain", n(vc(reg=reg1("07/09/26 Rectal screen", "Positive", "K. pneumoniae (CRE)"),
+                                                       arch=archive([arch_row("900101", "Alpha Tester One", "100001", "MRSA screen", "07/09")]))) == 1)
+ok("v1_r6_digest_report_row_before_collection", n(vc(reg=reg1("06/09/26 Blood cx", "Positive", "E. coli"),
+   digest="Culture Digest 05/09/26\n\nDAILY REPORT\n5001 Alpha Tester One: Blood: GNB\n")) == 1)
 ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), reg=A_REG)["checked"])
 _bad = os.path.join(W, "bad_arch.json")
 J(_bad, {"values": [["not", "the", "header"], ["1", "2", "3"]]})
