@@ -56,6 +56,10 @@ On record (never questioned), all compared the same way:
   (2 or 4 digit year; today when the header has none), an archive row without Collected by its Sign-off, else First
   reported date; a date taken from a report holds only cultures collected on or before it.
 
+A row naming several cultures (split_parts: at &, +, ;, "," and "and" outside parentheses) gives one vital culture
+per sterile culture it names, and with a carbapenem resistant or VRE organism one per other culture too (the screen
+sites of the row together as one screen culture) (vital_items). A specimen in a blood culture bottle is that specimen;
+a line named without a tip is blood drawn through it; a generic fluid naming a body region is its sterile fluid.
 One line per culture: one patient, one specimen kind (each screen site its own kind) and collection dates within 2 days
 of the culture's first date; every source that saw it listed once; the resistance word is a label, not part of the key:
   <room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]
@@ -88,7 +92,8 @@ STERILE = (("Blood", r"\bblood\b(?!\s+pressure)|\bb\.?cx\w*|\bbc\b|\bb/c\b|\bh/c
            ("CSF", r"\bcsf\b|\bcerebro.?spinal\b|\blp\b|\blumbar\s+puncture\b|\bspinal\s+fluid\b|\bevd\b|\bventricular\s+(?:drain|fluid)\b|\bshunt\b(?!\s+tip)"),
            ("Pleural fluid", r"\bpleural\b|\bthoracentesis\b|\bempyema\b|\bchest\s+(?:tube|drain)\b"),
            ("Peritoneal fluid", r"\bascit\w*|\bperitone\w*|\bparacentesis\b|\bpd\s+(?:fluid|effluent)\b|\bdialysate\b"),
-           ("Joint fluid", r"\bsynovi\w*|\bjoint\b|\barthrocentesis\b|\b(?:knee|hip|shoulder|ankle|elbow|wrist)\s+(?:aspirate|fluid|tap)\b"),
+           ("Joint fluid", r"\bsynovi\w*|\bjoint\b|\barthrocentesis\b|\b(?:knee|hip|shoulder|ankle|elbow|wrist)\s+(?:aspirate|fluid|tap)\b|"
+                           r"\b(?:fluid|aspirate)\b.*\b(?:knee|hip|shoulder|ankle|elbow|wrist)\b"),
            ("Pericardial fluid", r"\bpericardi\w*"))
 SCREEN = (("Rectal screen", r"\brectal\b|\bperi.?rectal\b|\bperianal\b|\banal\b"), ("Nasal screen", r"\bnasal\b|\bnose\b|\bnares\b"),
           ("Axillary screen", r"\baxill\w*"), ("Groin screen", r"\bgroin\b|\binguinal\b"))
@@ -98,7 +103,7 @@ OTHER = (("Urine", r"\burine\b|\bucx\b|\burinary\b"), ("Mycology", r"\bmycolog\w
          ("Genital", r"\bvagin\w*|\bcervi\w*|\bsemen\b|\burethr\w*|\bgenital\b|\bhvs\b"),
          ("Ear", r"\bears?\b|\botic\b"), ("Eye", r"\beyes?\b|\bconjunctiv\w*|\bcorneal?\b"),
          ("Bile", r"\bbile\b|\bbiliary\b|\bcholecyst\w*|\bgall\s?bladder\b"),
-         ("Stool", r"\bstool\b|\bc\.?\s?diff\w*"), ("Catheter tip", r"\btip\b|\bcatheter\b|\bcvc\b|\bkt\b"),
+         ("Stool", r"\bstool\b|\bc\.?\s?diff\w*"), ("Catheter tip", r"\btip\b|\bcatheter\b|\bkt\b"),
          ("Wound", r"\bwound\b|\bpus\b|\babscess\b|\btissue\b|\bbone\b|\bulcer\b|\bfoot\b|\bheel\b|\btoes?\b|"
                    r"\bsacral\b|\bsacrum\b|\bpressure\b|\bdecubitus\b|\bstump\b|\blegs?\b|\bthigh\b|\bcalf\b|\b(?:fore)?arms?\b|"
                    r"\bhands?\b|\bfingers?\b|\bcoccyx\b|\bbuttocks?\b|\bgluteal\b|\bknee\b|\bhip\b"))
@@ -203,6 +208,10 @@ def org_negative(org):
     return not o or bool(ORG_NEG.search(o))
 
 
+# "<specimen> in BCx bottle(s)", "(blood culture bottles)": the container, not the specimen
+BOTTLE_NOTE = re.compile(r"\(?\s*\b(?:in\s+)?(?:a\s+)?(?:bcx|bc|blood\s+cultures?|blood|aerobic|anaerobic|p(?:a)?ediatric)\s+bottles?\b\s*\)?", re.I)
+# blood drawn through a line: a line named with no tip ("CVC", "Port-a-cath", "A-line") is a blood culture
+LINE_BLOOD = re.compile(r"\bcvc\b|\bcentral\s+line\b|\bport(?:-?a-?cath)?\b|\ba-?line\b|\barterial\s+line\b|\bpicc\b")
 LABEL_NOTE = re.compile(r"\([^)]*\blabel(?:l?ed)?\b[^)]*\)"                       # "(...; label: pus swab)"
                         r"|[,;]?\s*\blabel(?:l?ed)?\b\s*:?\s*(?:\"[^\"]*\"|'[^']*'|[^,;()]*)", re.I)   # ', labelled Pus Swab'
 STARTS_WITH_SET = re.compile(r"^\s*(?:peripheral\s+|central\s+)?sets?\b", re.I)   # "Set 1 (L arm)": a blood set
@@ -217,14 +226,17 @@ def kinds_of(spec, keep_sites=False):
     low = (spec or "").lower()
     if STARTS_WITH_SET.match(low):
         return frozenset({"Blood"})
-    bare = LABEL_NOTE.sub(" ", low)
-    if bare != low and _kinds(bare, keep_sites):
-        low = bare
+    for note in (LABEL_NOTE, BOTTLE_NOTE):   # a label or a bottle is not the specimen when the rest names one
+        bare = note.sub(" ", low)
+        if bare != low and _kinds(bare, keep_sites):
+            low = bare
     return _kinds(low, keep_sites)
 
 
 def _kinds(low, keep_sites):
     found = {lab for lab, rx in STERILE + SCREEN + OTHER if re.search(rx, low)}
+    if LINE_BLOOD.search(low) and not re.search(r"\btip\b|\bcatheter\b", low):
+        found.add("Blood")
     if "Wound" in found and not keep_sites and not re.search(r"\bscreen", low):
         found -= {k for k, _ in SCREEN}
     if not found:   # the first generic word only: a "Screening swab" is a screen, not a wound
@@ -243,6 +255,13 @@ SITE_STOP = {"left", "right", "prior", "cx", "culture", "cultures", "specimen", 
 SITE_UNKNOWN = re.compile(r"\bsite\s+not\s+on\s+label\b|\bnot\s+on\s+(?:the\s+)?label\b|\bsite\s+not\s+specified\b|"
                           r"\bunspecified\s+site\b|\bsite\s+unspecified\b|\btype\s+not\s+written\b|\b(?:type|site)\s+illegible\b|"
                           r"\bsample\s+not\s+legible\b", re.I)
+WOUND_SITE = re.compile(r"\b(foot|heel|toes?|sacral|sacrum|legs?|thigh|calf|arms?|forearm|hands?|fingers?|coccyx|buttocks?|"
+                        r"gluteal|knee|hip|spine|stump|axill\w*|groin|inguinal|breast|neck|face|head|scalp|abdominal|back)\b")
+FLUID_REGION = {"chest": "Pleural fluid", "thoracic": "Pleural fluid", "thorax": "Pleural fluid", "hemithorax": "Pleural fluid",
+                "side": "Pleural fluid", "abdominal": "Peritoneal fluid", "abdomen": "Peritoneal fluid", "pelvic": "Peritoneal fluid",
+                "pelvis": "Peritoneal fluid"}
+FLUID_IGNORE = {"bottle", "bottles", "aerobic", "anaerobic", "set", "sets", "blood", "bcx", "sample", "repeat", "dr", "paediatric",
+                "pediatric", "in"}
 GENERIC_WORDS = {"drain", "drainage", "fluid", "fluids", "aspirate", "aspirates", "swab", "swabs", "screen", "screens", "screening"}
 
 
@@ -253,11 +272,17 @@ def record_kinds(spec, digest=False):
     if SITE_UNKNOWN.search(spec or ""):
         return frozenset()
     k = kinds_of(spec, keep_sites=digest)
-    if k == {"Fluid"}:   # a generic fluid that names its site ("Fluid (breast)"): that site, not the generic kind
+    if k == {"Fluid"}:   # a generic fluid that names its site: a body region is its sterile fluid, else "Site:<word>"
         other = [w for w in re.findall(r"[a-z]{3,}", LABEL_NOTE.sub(" ", (spec or "").lower()))
-                 if w not in SITE_STOP and w not in GENERIC_WORDS]
+                 if w not in SITE_STOP and w not in GENERIC_WORDS and w not in FLUID_IGNORE]
+        region = {FLUID_REGION[w] for w in other if w in FLUID_REGION}
+        if region:
+            return frozenset(region)
         if other:
             return frozenset({"Site:" + other[0]})
+    m = WOUND_SITE.search(LABEL_NOTE.sub(" ", (spec or "").lower())) if "Wound" in k else None
+    if m:   # a wound of a named body site ("Wound (left knee)"): never the pus of a sterile site
+        return k | {"Site:" + m.group(1)}
     if k or UNSPECIFIED.search(re.sub(r"\(\?\)", "", spec or "").strip()):
         return k
     words = [w for w in re.findall(r"[a-z]{2,}", (spec or "").lower()) if w not in SITE_STOP]
@@ -280,7 +305,7 @@ def kinds_meet(seen, rec, plain_screen_any_site):
         return True
     if "Screen" in seen and rec & SCREEN_KINDS:
         return True
-    return plain_screen_any_site and "Screen" in rec and bool(seen & SCREEN_KINDS)
+    return plain_screen_any_site and "Screen" in rec and bool(seen & (SCREEN_KINDS | {"Throat"}))   # a throat swab is a screen site too
 
 
 def cr_word(t):
@@ -303,21 +328,60 @@ def has_organism(org):
     return not org_negative(org)
 
 
-def vital_row(spec, org, positive, coll, ref, pattern=""):
-    """{kind, collected} of one structured row when it is a vital culture by the definition above, else None."""
+def split_parts(spec):
+    """The separate cultures a specimen field names: split at "&", "+", ";", ",", "and", outside parentheses
+    ("Blood cx (x2, ...), Sacral wound cx & Pleural fluid cx" is three cultures)."""
+    parts, depth, cur = [], 0, ""
+    for ch in spec or "":
+        depth += (ch == "(") - (ch == ")")
+        if depth <= 0 and ch in "&+;,":
+            parts.append(cur); cur = ""
+        else:
+            cur += ch
+    parts.append(cur)
+    out = []
+    for p in parts:
+        out += re.split(r"\s+and\s+(?![^(]*\))", p)
+    return [p.strip() for p in out if p.strip()]
+
+
+def vital_items(spec, org, positive, coll, ref, pattern=""):
+    """The vital cultures of one structured row (see the module doc), each {base, kinds, cr, collected}: one per
+    sterile kind of each separate culture the specimen names (so "Blood cx + Urine cx" is a blood culture whatever a
+    urine record says); with a carbapenem resistant or VRE organism also one per other culture, the screen sites of
+    the row together as one screen culture, or one "Isolate" when no kind is named. [] when none."""
     if not positive or VIRUS.search(org or "") or VIRUS.search(spec or ""):
-        return None
+        return []
     if NONCULT.search(spec or "") and not CULT_WORD.search(spec or ""):
-        return None
+        return []
     d = CX.day(coll, ref) if coll else None
     if not d:
-        return None
-    kinds = kinds_of(spec)
-    sterile = [k for k, _ in STERILE if k in kinds]
+        return []
     w = cr_word(org) or cr_word(pattern)
-    if w or sterile:
-        return {"base": (sterile[0] if sterile else kind_of(spec)) or "Isolate", "kinds": kinds, "cr": w, "collected": d}
-    return None
+    items, screens = {}, set()
+    for part in split_parts(spec):
+        k = kinds_of(part)
+        st = [x for x, _ in STERILE if x in k]
+        for x in st:
+            items.setdefault(x, {"base": x, "kinds": k, "cr": w, "collected": d})
+        if w and k and not st:
+            if k <= SCREEN_KINDS:
+                screens |= k
+            else:
+                b = kind_of(part)
+                items.setdefault(b, {"base": b, "kinds": k, "cr": w, "collected": d})
+    if screens:
+        b = next(x for x, _ in SCREEN + GENERIC if x in screens)
+        items.setdefault(b, {"base": b, "kinds": frozenset(screens), "cr": w, "collected": d})
+    if w and not items:
+        items["Isolate"] = {"base": "Isolate", "kinds": frozenset(), "cr": w, "collected": d}
+    return list(items.values())
+
+
+def vital_row(spec, org, positive, coll, ref, pattern=""):
+    """The first vital culture of a row (vital_items), or None (kept for callers that want one)."""
+    it = vital_items(spec, org, positive, coll, ref, pattern)
+    return it[0] if it else None
 
 
 def register_rows(reg, pids, ref):
@@ -337,8 +401,7 @@ def register_rows(reg, pids, ref):
         status, org = r[31].strip().lower(), r[32]
         positive = (status == "positive" and not POS_NEG.search(DESCRIPTOR.sub(" organism ", org))) or \
             (status == "non finalised" and has_organism(org))
-        it = vital_row(r[30][m.end():] if m else r[30], org, positive, re.sub(r"[.-]", "/", m.group(1)) if m else "", ref)
-        if it:
+        for it in vital_items(r[30][m.end():] if m else r[30], org, positive, re.sub(r"[.-]", "/", m.group(1)) if m else "", ref):
             out.append((cur, it, "Register"))
     return out
 
@@ -353,8 +416,7 @@ def feed_rows(feed_dir, pids, ref):
         r = r + [""] * 13
         if r[0] not in pids:
             continue
-        it = vital_row(r[2], r[5], has_organism(r[5]), r[1], ref, pattern=r[8])
-        if it:
+        for it in vital_items(r[2], r[5], has_organism(r[5]), r[1], ref, pattern=r[8]):
             out.append((r[0], it, "Feed"))
     return out
 
@@ -511,12 +573,16 @@ def on_record(pid, it, recs):
         if r["src"] == "digest":
             if not seen or not rk:
                 return r["src"]
-            if sterile:   # a sterile site culture: only by its own sterile kind, or a generic digest fluid for a fluid
-                if it["base"] in rk or ("Fluid" in rk and it["base"] in STERILE_FLUIDS):
+            if sterile:   # a sterile site culture: by its own sterile kind, a generic digest fluid for a fluid, or a
+                # pus or wound record when the culture itself is pus of that site ("Intra-op peritoneal pus")
+                if it["base"] in rk or ("Fluid" in rk and it["base"] in STERILE_FLUIDS) or \
+                        ("Wound" in seen and "Wound" in rk and not any(x.startswith("Site:") for x in rk) and not rk & SCREEN_KINDS):
                     return r["src"]
                 continue
             if kinds_meet(seen, rk, True):
                 return r["src"]
+            if seen == {"Fluid"} and (rk == {"Fluid"} or all(k.startswith("Site:") for k in rk)):
+                return r["src"]   # a drain fluid culture naming no site: any digest fluid of a named site holds it
             continue
         if not seen:
             if not rk:

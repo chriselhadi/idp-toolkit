@@ -404,7 +404,7 @@ for tag, site in (("left_leg", "Left leg"), ("coccyx", "Coccyx"), ("kt", "KT (?)
                                                                   digest=dig(["- [POS] %s (coll. 05/09): x" % site]))) == 1, site)
 for tag, site in (("site_not_specified", "Site not specified"), ("unspecified_site", "Unspecified site"), ("not_legible", "sample not legible")):
     ok("v1_r7_digest_unspecified_holds_" + tag, n(vc(reg=BLOOD, digest=dig(["- [POS] %s (coll. 05/09): x" % site]))) == 0, site)
-ok("v1_r7_record_kinds", vital.record_kinds("Coccyx") == {"Wound"} and vital.record_kinds("Left leg") == {"Wound"}
+ok("v1_r7_record_kinds", vital.record_kinds("Coccyx") == {"Wound", "Site:coccyx"} and vital.record_kinds("Left leg") == {"Wound", "Site:leg"}
    and vital.record_kinds("KT (?)") == {"Catheter tip"} and vital.record_kinds("Popliteal") == {"Site:popliteal"}
    and vital.record_kinds("Site not specified") == set() and vital.record_kinds("sample not legible") == set()
    and vital.kinds_of("VP shunt tip") == {"Catheter tip"} and vital.kinds_of("VP shunt fluid") >= {"CSF"}
@@ -460,8 +460,8 @@ for tag, cult, org, line in (("label_semicolon", "05/09/26 Rectal screen", "K. p
 ok("v1_r9_label_note_forms", vital.kinds_of("Rectal, set (b) (second notebook page; label: pus swab)") == {"Rectal screen"}
    and vital.kinds_of("Axilla/inguinal, label \"Pus Swab\"") == {"Axillary screen", "Groin screen"}
    and vital.kinds_of("Screening swab, labelled Pus Swab") == {"Screen"}
-   and vital.record_kinds("Pus swab, axillary", digest=True) == {"Wound", "Axillary screen"}
-   and vital.record_kinds("Pus swab, axillary") == {"Wound"})
+   and vital.record_kinds("Pus swab, axillary", digest=True) >= {"Wound", "Axillary screen"}
+   and vital.record_kinds("Pus swab, axillary") & {"Axillary screen"} == set())
 FLUIDS = ("Chest drain fluid", "Empyema", "Chest tube fluid", "PD effluent", "Pleural fluid", "Peritoneal fluid", "Ascitic fluid", "Knee aspirate")
 for seen_f in FLUIDS:
     tag = seen_f.lower().replace(" ", "_")
@@ -496,9 +496,50 @@ ok("v1_r10_drain_fluid_still_holds_pleural", n(vc(reg=reg1("05/09/26 Pleural flu
                                                 digest=dig(["- [POS] Drain fluid (coll. 05/09, DR 1): GPC"]))) == 0)
 ok("v1_r10_record_kinds", vital.record_kinds("Fluid (breast)", True) == {"Site:breast"} and vital.record_kinds("Drain fluid", True) == {"Fluid"}
    and vital.record_kinds("Mycology, site not on label", True) == set() and vital.record_kinds("Mycology", True) == {"Mycology"})
-ok("v1_r10_digest_sterile_only_by_its_own_kind", n(vc(reg=reg1("05/09/26 Blood cx, Urine cx & CSF cx", "Positive", "E. coli"),
-                                                    digest=dig(["- [POS] CSF (coll. 05/09): x"]))) == 1
-   and n(vc(reg=reg1("05/09/26 Blood cx, Urine cx & CSF cx", "Positive", "E. coli"), digest=dig(["- [POS] Blood (coll. 05/09): x"]))) == 0)
+ok("v1_r10_digest_sterile_only_by_its_own_kind",   # round 11: one line per sterile culture of the row
+   texts(vc(reg=reg1("05/09/26 Blood cx, Urine cx & CSF cx", "Positive", "E. coli"), digest=dig(["- [POS] CSF (coll. 05/09): x"]))) ==
+   ["708B Alpha Tester One | Blood | collected 05/09/26 | seen in the Register"]
+   and texts(vc(reg=reg1("05/09/26 Blood cx, Urine cx & CSF cx", "Positive", "E. coli"), digest=dig(["- [POS] Blood (coll. 05/09): x"]))) ==
+   ["708B Alpha Tester One | CSF | collected 05/09/26 | seen in the Register"]
+   and n(vc(reg=reg1("05/09/26 Blood cx, Urine cx & CSF cx", "Positive", "E. coli"),
+            digest=dig(["- [POS] Blood (coll. 05/09): x", "- [POS] CSF (coll. 05/09): x"]))) == 0)
+# round 11: a specimen in a blood culture bottle is that specimen; a line named without a tip is blood; a generic fluid
+# naming a body region is that sterile fluid; pus of a sterile site is held by a plain pus or wound record; one line
+# per sterile culture of a row, and per culture of a carbapenem resistant row
+for tag, seen_c, line in (("pleural_in_bottles", "Pleural fluid in BCx bottles", "Pleural fluid"),
+                          ("ascitic_in_bottles", "Ascitic fluid in blood culture bottles", "Ascitic fluid"),
+                          ("ascitic_paren_bottles", "Ascitic fluid (BCx bottles)", "Peritoneal fluid"),
+                          ("synovial_in_bottle", "Synovial fluid in blood culture bottle", "Knee aspirate"),
+                          ("bcx_central", "BCx (central)", "Central line"), ("bcx_cvc", "BCx (central)", "CVC"),
+                          ("bcx_port", "BCx (port)", "Port-a-cath"), ("bcx_aline", "BCx (A-line)", "Arterial line"),
+                          ("pleural_chest", "Pleural fluid", "Fluid (chest)"), ("pleural_thoracic", "Pleural fluid", "Fluid (thoracic)"),
+                          ("pleural_left_side", "Pleural fluid", "Fluid (left side)"), ("pleural_bottle", "Pleural fluid", "Fluid (bottle)"),
+                          ("pleural_aerobic", "Pleural fluid", "Fluid (aerobic)"), ("pleural_in_bcx", "Pleural fluid", "Fluid (in blood culture bottle)"),
+                          ("peritoneal_abdominal", "Peritoneal fluid", "Fluid (abdominal)"), ("peritoneal_abdominal_fluid", "Peritoneal fluid", "Abdominal fluid"),
+                          ("peritoneal_abdominal_drain", "Peritoneal fluid", "Abdominal drain fluid"), ("peritoneal_pelvic", "Peritoneal fluid", "Fluid (pelvic)"),
+                          ("joint_knee", "Joint fluid", "Fluid (left knee)"), ("peritoneal_pus", "Intra-op peritoneal pus cx", "Pus swab")):
+    ok("v1_r11_digest_holds_" + tag, n(vc(reg=reg1("05/09/26 " + seen_c, "Positive", "Staphylococcus aureus"),
+                                          digest=dig(["- [POS] %s (coll. 05/09, DR 1): GPC" % line]))) == 0, (seen_c, line))
+ok("v1_r11_pus_in_bcx_bottle_is_pus", vital.kinds_of("Pus in BCx bottle (08/10)") == {"Wound"}
+   and n(vc(reg=reg1("05/09/26 Pus in BCx bottle (08/10)", "Positive", "K. pneumoniae (KPC)"), digest=dig(["- [POS] Pus (coll. 05/09): x"]))) == 0)
+ok("v1_r11_wound_of_a_named_site_does_not_hold_sterile_pus",
+   n(vc(reg=reg1("05/09/26 Intra-op peritoneal pus cx", "Positive", "E. coli"), digest=dig(["- [POS] Wound (left knee) (coll. 05/09): x"]))) == 1)
+for tag, seen_c, line in (("bcx_urine", "Blood cx + Urine cx", "Urine"), ("cvc_tip", "Blood culture CVC", "CVC tip"),
+                          ("bare_bottle", "BCx", "Bottle"), ("shunt_tip", "Shunt", "Shunt tip"), ("pleural_breast", "Pleural fluid", "Fluid (breast)")):
+    ok("v1_r11_digest_does_not_hold_" + tag, n(vc(reg=reg1("05/09/26 " + seen_c, "Positive", "Staphylococcus aureus"),
+                                                  digest=dig(["- [POS] %s (coll. 05/09, DR 1): GPC" % line]))) == 1, (seen_c, line))
+ok("v1_r11_drain_culture_held_by_named_digest_fluid", n(vc(reg=reg1("05/09/26 Drain fluid", "Positive", "K. pneumoniae (KPC)"),
+                                                         digest=dig(["- [POS] Fluid (breast) (coll. 05/09): x"]))) == 0)
+cr_multi = vc(reg=reg1("05/09/26 Blood cx (x2), Urine cx & Nasal/rectal screens", "Positive", "K. pneumoniae (KPC)"))
+ok("v1_r11_cr_multi_culture_row_one_line_per_culture", sorted(x["text"].split(" | ")[1] for x in cr_multi["lines"]) ==
+   ["Blood, KPC", "Rectal screen, KPC", "Urine, KPC"], cr_multi)
+ok("v1_r11_cr_multi_culture_held_per_culture", texts(vc(reg=reg1("05/09/26 Blood cx (x2), Urine cx & Nasal/rectal screens", "Positive",
+                                                                "K. pneumoniae (KPC)"),
+                                                       digest=dig(["- [SCREEN +] Rectal (coll. 05/09): KPC", "- [POS] Urine (coll. 05/09): x"]))) ==
+   ["708B Alpha Tester One | Blood, KPC | collected 05/09/26 | seen in the Register"])
+ok("v1_r11_digest_plain_screen_holds_throat", n(vc(reg=reg1("05/09/26 Throat swab", "Positive", "K. pneumoniae (KPC)"),
+                                                  digest=dig(["- [SCREEN +] Carbapenem-resistance screen (coll. 05/09): KPC"]))) == 0
+   and n(vc(reg=reg1("05/09/26 MRSA Screen", "Positive", "K. pneumoniae (KPC)"), digest=dig(["- [POS] Throat swab (coll. 05/09): x"]))) == 1)
 ok("v1_no_archive_not_checked", not vital.vital_cultures(TODAY, CENSUS, os.path.join(W, "missing.json"), reg=A_REG)["checked"])
 _bad = os.path.join(W, "bad_arch.json")
 J(_bad, {"values": [["not", "the", "header"], ["1", "2", "3"]]})

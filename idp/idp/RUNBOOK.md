@@ -220,6 +220,16 @@ after SETTLED BY THE RUN.
 - A record without a date holds nothing. A Daily Report row or digest line without "coll." takes its file's or
   digest's date (2 or 4 digit year; today when the digest header has none), an archive row without a Collected date
   its Sign-off, else First reported date; a date taken from a report holds only cultures collected on or before it.
+- A row naming several cultures ("Blood cx + Urine cx", "Blood cx, Urine cx & CSF cx", split at &, +, ;, "," and
+  "and" outside parentheses) gives one vital culture per sterile culture it names, each held only on its own kind;
+  with a carbapenem resistant or VRE organism also one per other culture (the screen sites of the row together as
+  one screen). A specimen in a blood culture bottle is that specimen ("Pleural fluid in BCx bottles" is pleural fluid,
+  "Pus in BCx bottle" pus); a line named without a tip ("CVC", "Central line", "Port-a-cath", "A-line") is blood drawn
+  through it; pus of a sterile site ("Intra-op peritoneal pus") is held on the Culture Digest also by a pus or wound
+  record that names no other body site. A generic fluid naming a body region reads as its sterile fluid ("Fluid
+  (chest)", "Fluid (left side)" pleural; "Abdominal fluid", "Fluid (pelvic)" peritoneal; "Fluid (left knee)" joint;
+  "(bottle)", "(aerobic)" nothing); only a genuine non-sterile site ("Fluid (breast)") is its own kind, and a drain
+  fluid culture naming no site is held by such a digest record. A plain digest screen also holds a throat culture.
 - One line per culture (one patient, one kind, each screen site its own, collection dates within 2 days of its first
   date; every source once; the resistance word, the strongest when sources differ, is a label, not part of the key):
   `<room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]`; the kind is a fixed
