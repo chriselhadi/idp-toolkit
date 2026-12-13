@@ -198,7 +198,7 @@ def parse_prev(text):
             sec = "need"; continue
         if re.match(r"^RULES LEARNED\b", ln):
             sec = "learned"; continue
-        if re.match(r"^(SETTLED BY THE RUN|CHECKED, IN AGREEMENT|NOT CHECKED TODAY|HOW TO ANSWER)\b", ln):
+        if re.match(r"^(SETTLED BY THE RUN|VITAL CULTURES|CHECKED, IN AGREEMENT|NOT CHECKED TODAY|HOW TO ANSWER)\b", ln):
             sec = None; continue
         if not ln:
             continue

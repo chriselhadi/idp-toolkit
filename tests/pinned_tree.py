@@ -23,6 +23,7 @@ BEFORE_SEGMENTS = "09042c5"                                     # before segment
 BEFORE_YEAR_BOUNDARY = "ee97b5b"                                # before the year boundary fix for course segments (08.12.2026)
 BEFORE_SHORT_COURSES = "ba50e4b"                                # before antimicrobials under 24 hours (Chris 10.12.2026)
 BEFORE_TOOLKIT_FIXES_1212 = "f4c684e"                           # before the toolkit fixes of 12.12.2026 (AS age unit, room '?', recover, memos, sendcheck)
+BEFORE_VITAL_CULTURES = "704b5a0"                               # before VITAL CULTURES and no IDP Culture Alerts Drive file (Chris 13.12.2026)
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
@@ -282,5 +283,56 @@ def without_app_removal_keys(outputs):
                 v = json.dumps(o, sort_keys=True).encode()
             except Exception:
                 pass
+        res[k] = v
+    return res
+
+
+_VITAL_SECTION = re.compile(r"\nVITAL CULTURES \(\d+\)\n.*?\n(?=\n)", re.S)
+_RUN_LOG_REWORDED = (re.compile(r"^CULTURE ALERTS \(Chris 07\.12\.2026: .*\((\d+)\)$"),
+                     re.compile(r"^out/culture_alerts\.txt: (\d+) culture alert\(s\) \(build; .*\)$"))
+
+
+def recon_without_vital(text):
+    """recon.txt with the VITAL CULTURES section (Chris 13.12.2026) taken out: from its heading to the blank line."""
+    return _VITAL_SECTION.sub("", text)
+
+
+def without_vital_cultures(outputs):
+    """{relpath: bytes} with the change of 13.12.2026 taken out, for a differential against a commit before it: the
+    IDP Culture Alerts Drive file (out/post_ops/NN_culture_alerts.json, culture_alerts_none.txt, culture_alerts_part*.txt
+    and its INDEX.txt line) left out on every side; recon.txt without its VITAL CULTURES section; recon.json without its
+    "vital" key; the run log's VITAL CULTURES line out and its two reworded culture alerts lines kept to their counts;
+    "the rebuilt file is filed" / "kept" of the post rebuild note read alike. Every other file unchanged."""
+    res = {}
+    for k, v in outputs.items():
+        b = os.path.basename(k)
+        if "post_ops" in k and re.match(r"^(\d\d_culture_alerts\.json|culture_alerts_none\.txt|culture_alerts_part\d+\.txt)$", b):
+            continue
+        if "post_ops" in k and b == "INDEX.txt":
+            v = b"\n".join(l for l in v.split(b"\n") if b"_culture_alerts.json" not in l)
+        elif b == "recon.txt":
+            v = recon_without_vital(v.decode("utf-8")).encode("utf-8")
+        elif b == "recon.json":
+            try:
+                o = json.loads(v.decode("utf-8"))
+                o.pop("vital", None)
+                v = json.dumps(o, sort_keys=True).encode("utf-8")
+            except ValueError:
+                pass
+        elif b == "run_log.txt":
+            out = []
+            for l in v.decode("utf-8").split("\n"):
+                if l.startswith("VITAL CULTURES (email"):
+                    if out and out[-1] == "":
+                        out.pop()
+                    continue
+                for i, rx in enumerate(_RUN_LOG_REWORDED):
+                    m = rx.match(l)
+                    if m:
+                        l = ("CULTURE ALERTS (%s)" if i == 0 else "out/culture_alerts.txt: %s culture alert(s)") % m.group(1)
+                out.append(l)
+            v = "\n".join(out).encode("utf-8")
+        if b in ("run_items_post.txt", "run_items_all.txt", "run_log.txt", "recon.txt", "recon.json") or b.startswith("state_"):
+            v = v.replace(b"the rebuilt file is filed", b"the rebuilt file is kept")
         res[k] = v
     return res

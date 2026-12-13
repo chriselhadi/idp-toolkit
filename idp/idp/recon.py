@@ -18,6 +18,13 @@ Usage:
                                  "merge P0001 into P0002"); each non-empty line is an item with its own key, routed
                                  by its tag or by run_item_route() (see Routing)
            [--run-log <file>]    the run log (default run_log.txt next to --out)
+           [--archive in/cx_archive.json] [--wards in/wards.json]   VITAL CULTURES (Chris 13.12.2026, vital.py): positive
+                                 sterile site cultures and CRE or MDRO lines of census patients seen in the handoffs
+                                 (--wards), the Feed (--feed-dir) or the Register (--reg-sheet), on no record in the
+                                 archive's 'Finalised results' and in no Culture Digest (--digest) or daily Cultures
+                                 file (--cultures) of the last 7 days: a section after SETTLED BY THE RUN, one line
+                                 each with its own key [v<8 hex>], never under NEEDS YOU and never counted there, left
+                                 out when empty; without --archive (or with no archive read) no section
            [--keep-state]        write the "recon" block (hold counters and today's log) into the --state file
            [--resolved <json>]   items Chris answered: a list of {key, until} or the 'Answered Items' tab get_values
                                  (Key | Date answered | Item | Chris answer | Applied as | Until); listed keys are skipped
@@ -36,7 +43,7 @@ app import, a culture digest without its file). Every other item gets its key an
                   already classifies as culture: the [culture] tag, or a line starting "no record after N d", "possible
                   missing culture", "culture(s) not on file / not updated"): since Chris 07.12.2026 the run log only,
                   under CULTURE ALERTS, never on a card, never under NEEDS YOU (no fallback when no card shows it).
-                  build lists them in out/culture_alerts.txt, which post files to Drive for the Culture Digest session
+                  build lists them in out/culture_alerts.txt, a local run log file (no Drive file since 13.12.2026)
   gemini          register coverage and block gaps, Gemini queue and log, Gemini review rows, Verification findings, run
                   items about them: left with Gemini; one reaches NEEDS YOU, as "Unsolved with Gemini for N runs: ...",
                   only when its hold id was raised in each of the last HOLD_RUNS (3) runs (see hold counter below)
@@ -136,7 +143,7 @@ R_ORPHAN = re.compile(r"\borphan\b", re.I)
 R_CLINICAL = re.compile(r"(conflict|\bvs\.?\b|not applied|refused|disagree|dispute|to verify|we don't agree)", re.I)
 ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout)"),
                 ("cards_culture", "CULTURE ALERTS (Chris 07.12.2026: never in the email or on the cards; every alert is in "
-                                  "out/culture_alerts.txt, filed to Drive for the Culture Digest session)"),
+                                  "out/culture_alerts.txt, a local run log file; the email has VITAL CULTURES, 13.12.2026)"),
                 ("gemini", "HELD WITH GEMINI (in the email only once unsolved for %d runs)" % HOLD_RUNS),
                 ("note", "RUN NOTES (technical, no decision needed)")]
 
@@ -308,7 +315,7 @@ def main():
     ap = argparse.ArgumentParser()
     for k in ("date", "out", "svc", "roster_yday", "recaps", "state", "census", "coverage", "vqueue", "queue", "glog",
               "digest", "cultures", "missing", "fixed", "reg_sheet", "feed_dir", "evolution", "review", "resolved", "learned", "items",
-              "run_log"):
+              "run_log", "archive", "wards"):
         ap.add_argument("--" + k.replace("_", "-"), dest=k, required=k in ("date", "out"))
     ap.add_argument("--keep-state", dest="keep_state", action="store_true")
     a = ap.parse_args()
@@ -640,10 +647,23 @@ def main():
     if skipped[0]:
         ok.append("%d item(s) already answered by Chris, not repeated" % skipped[0])
     learned = load_learned(a.learned, today, yday) if a.learned else None
+    # VITAL CULTURES (Chris 13.12.2026): informational, never under NEEDS YOU, own keys (vital.py); only with --archive
+    vit = None
+    if a.archive:
+        import vital
+        try:
+            vit = vital.vital_cultures(today, cen, a.archive, digest_text=dg, cultures_text=cx, feed_dir=a.feed_dir,
+                                       reg=load(a.reg_sheet), wards=load_any(a.wards), resolved=resolved)
+        except Exception as e:   # never stops recon: the run log says so
+            vit = {"checked": False, "why": "vital cultures check failed (%s: %s)" % (e.__class__.__name__, str(e)[:120]),
+                   "lines": [], "seen": 0, "on_record": 0}
+            print("WARN " + vit["why"])
     d = dt.date.fromisoformat(today).strftime("%d.%m.%Y")
     lines = ["ID Reconciliation %s" % d, "", "NEEDS YOU (%d)" % len(need)]
     lines += ["%d. %s [%s]" % (x["n"], x["text"], x["key"]) for x in need] or ["none"]
     lines += ["", "SETTLED BY THE RUN (%d)" % len(fixed)] + (["- " + x for x in fixed] or ["none"])
+    if vit:
+        lines += vital.section(vit)   # after SETTLED: recon_reply.parse_prev reads no NEEDS YOU item from it
     lines += ["", "CHECKED, IN AGREEMENT"] + (["- " + x for x in ok] or ["none"])
     if notchk:
         lines += ["", "NOT CHECKED TODAY"] + ["- " + x for x in notchk]
@@ -673,11 +693,15 @@ def main():
                                  if "runs" in x else "") for x in xs] or ["none"]
     if late:
         log += ["", "WARNING"] + ["- " + x for x in late]
+    if vit:
+        log += ["", "VITAL CULTURES (email, Chris 13.12.2026): " + (
+            "%d line(s) in the email; %d vital culture(s) seen, %d of them on record" % (len(vit["lines"]), vit["seen"], vit["on_record"])
+            if vit["checked"] else "not checked, " + vit["why"])]
     al = os.path.join(os.path.dirname(os.path.abspath(a.out)), "culture_alerts.txt")
     if os.path.isfile(al):
         try:
             n_al = sum(1 for l in open(al, encoding="utf-8", errors="replace").read().splitlines() if l.strip())
-            log += ["", "out/culture_alerts.txt: %d culture alert(s) (build; post files it to Drive as IDP Culture Alerts)" % n_al]
+            log += ["", "out/culture_alerts.txt: %d culture alert(s) (build; a local run log file, no Drive file since 13.12.2026)" % n_al]
         except OSError as e:
             print("WARN out/culture_alerts.txt not readable (%s): not counted in the run log" % e.__class__.__name__)
     elif os.path.exists(al):
@@ -686,7 +710,8 @@ def main():
         "\n".join(log).replace("\u2014", ",").replace("\u2013", ",") + "\n")
     by_route = {r: sum(1 for x in routed if x["route"] == r) for r, _ in ROUTE_TITLES}
     json.dump({"date": today, "need": need, "fixed": fixed, "ok": ok, "not_checked": notchk,
-               "already_answered": skipped[0], "learned": learned or [], "routed": routed},
+               "already_answered": skipped[0], "learned": learned or [], "routed": routed,
+               **({"vital": vit} if vit else {})},
               open(os.path.splitext(a.out)[0] + ".json", "w"), ensure_ascii=False, indent=1)
     if a.keep_state and isinstance(stt, dict) and a.state:
         stt["recon"] = {"date": today, "runs": runs, "read": read, "held": new_held, "log": routed + [
@@ -696,6 +721,9 @@ def main():
           "routed out: %d cards clinical, %d culture alerts (run log), %d held with Gemini, %d run notes"
           % (len(need), len(fixed), len(ok), len(notchk), skipped[0], by_route["cards_clinical"], by_route["cards_culture"],
              by_route["gemini"], by_route["note"]))
+    if vit:
+        print("VITAL CULTURES: " + ("%d in the email (%d seen, %d on record)" % (len(vit["lines"]), vit["seen"], vit["on_record"])
+                                    if vit["checked"] else "not checked, " + vit["why"]))
 
 if __name__ == "__main__":
     main()

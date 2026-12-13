@@ -122,7 +122,7 @@ the apostrophe, i.e. a RAW write, is a CHKW MISMATCH) and `State: FULL BASE IDP 
 titles `IDP State <date> (part i of n)` and their bytes.
 
 **Culture alerts (Chris 07.12.2026: "stop sending alerts for non updated cultures; both kinds; the alerts go to the
-Culture Digest session, not to the run's emails").** build no longer renders a culture or test "!!" line on either card
+Culture Digest session, not to the run's emails"; the Drive file was dropped 13.12.2026, see below).** build no longer renders a culture or test "!!" line on either card
 (Recap text and html, WhatsApp Handout); the clinical "!!" lines (conflicts, not applied) stay. Culture items are those
 the toolkit's router already classified as culture before this change, unchanged: the `[culture]` tag, or a line
 starting "no record after N d", "possible missing culture" or "culture(s) not on file / not updated", and every line
@@ -137,27 +137,49 @@ and `Test not updated, no record after 5 d` (pendings open 5 days or more; sourc
 file, on no card: <reason>` and `Culture not on file, line not read (neither form)` (missing_cultures lines on no
 patient), and `Culture alert, run item` for every run item the router sent to the culture route, verbatim, with room,
 name, date and day count `?` and no de-duplication. A "|" inside a field becomes "/". The file holds patient names:
-Drive only, never chat or the repo. It never stops build or post: dashes are folded, the text is otherwise left as
+never chat or the repo. It never stops build or post: dashes are folded, the text is otherwise left as
 written, and checks_R text on it is a warning line only. build keeps a copy as `out/culture_alerts_build.txt`; a run
 item file it cannot read is a WARN (no run item lines). post first rebuilds the file with build's function
 (`render_wa.py ... --alerts-only`, from out/missing_cultures.txt, the synthesis pendings and the culture run items;
-nothing sent is rebuilt), folds dashes the same way and files that; when it differs
+nothing sent is rebuilt) and folds dashes the same way; when it differs
 from build's copy, the run item `[note] out/culture_alerts.txt rebuilt by post differs from build's ...` goes to
 `out/run_items_post.txt` (merged for recon). Any error in this step (an unusable cards_rendered.json, bytes that are
-not UTF-8, a failed rebuild or write) is a WARN: the file is kept or not filed, and the other post ops and INDEX.txt
-are written. post adds the Drive file `IDP Culture Alerts <YYYY-MM-DD>` after the state parts: `NN_culture_alerts.json`
-holds `{title, path, bytes}` entries for the IDP_State folder (create_file, text/plain, disableConversionToGoogleType
-true, textContent = the file verbatim; fileSize == bytes; download_file_content it, save the raw tool result as
-`in/readback/culture_alerts_<n>.json` like a state part and run `python3 $T/drive_state.py verify
-in/readback/culture_alerts_<n>.json <path>`: drive part MATCH). With no alert that day the path is
-`out/post_ops/culture_alerts_none.txt`, the single line `no culture alerts`; over 25000 bytes (UTF-8, as the state
-parts keep 25000 for the writer's typed payload) the file goes as
-`IDP Culture Alerts <date> (part n of N)` files cut at line boundaries (a single longer line is cut and ends with
-"(cut)"), a single file keeping the plain title. Pruning lives in the spec (no pruning helper in code): add `IDP
-Culture Alerts` to the 14 day list there.
+not UTF-8, a failed rebuild or write) is a WARN: build's file is kept, and the other post ops and INDEX.txt are written.
+**No Drive file since 13.12.2026 (Chris):** post no longer writes `IDP Culture Alerts <date>` (no
+`NN_culture_alerts.json`, no INDEX line, no verify step); `out/culture_alerts.txt` stays a local run log file (it holds
+patient names: never chat or the repo). Old `IDP Culture Alerts` files on Drive are left as they are; the spec's
+pruning list may drop the name. The email carries VITAL CULTURES instead (below).
+
+**VITAL CULTURES (Chris 13.12.2026).** recon.py (`vital.py`, with `--archive in/cx_archive.json --wards in/wards.json`,
+which post passes with every other input) adds a short section to `out/recon.txt`, after SETTLED BY THE RUN: the
+vital cultures of census patients seen in the handoffs (`in/wards.json` rows, put on a patient by MRN, else by room and
+name as `cards.assign`), the Feed (Feed Micro and Feed Cultures as read this morning) or the Register (culture columns
+of the blocks, by the pid in the Key), that are on no record in the Daily Cultures Archive (sheet 'Finalised results'
+only, read by `cultures.read_archive`; no Flags reader) and in no Culture Digest the run read (`in/digest.txt`) and no
+daily Cultures file of the last 7 days (`in/cultures.txt`, file dated today-7 to today; specimens and Daily Report
+rows). Vital: a positive culture of a sterile site (blood, CSF, pleural, peritoneal or ascitic, joint or synovial,
+pericardial fluid; not drains, tips, urine, sputum, wounds or swabs), or a positive CRE or MDRO screen or isolate
+(CRE, CPE, CRAB, CRKP, CRPA, KPC, NDM, OXA-48, VIM, VRE, MDRO, a carbapenemase or carbapenem resistance, or a screen
+site that reads "screen +"; MRSA and ESBL alone are not vital). Positive: an organism or positive marker and no
+negative marker on the same clause or row (a line with both is left out); pending, sent or drawn alone is not
+positive; an undated line is left out; only cultures collected in the last 14 days. Matching: same patient (MRN, or
+two name words in common), same specimen kind, collection date within 2 days either way (a record with no date, such
+as a Daily Report row, matches on patient and kind). One line per culture, every source listed once:
+`<room> <Name> | <kind> | collected dd/mm/yy | seen in the handoffs, the Feed, the Register [v<8 hex>]`; the kind is a
+fixed label (Blood, CSF, Pleural fluid, ..., Rectal screen, with ", CRE" or another MDRO word), so no dose and no dash
+reaches the email (checks_R text gates it with the rest). Informational: not under NEEDS YOU, not numbered, not in the
+NEEDS YOU counts or keys; the key `v` + 8 hex of sha1(pid | kind | collection date) stays the same from day to day and
+a key in Answered Items leaves its line out; `recon_reply.py prev` ends NEEDS YOU at the section heading. The section
+is left out when nothing is listed, and when the archive was not read (no `in/cx_archive.json`, or no SID header row);
+the run log then says "VITAL CULTURES (email, ...): not checked, ...", else how many lines, seen and on record.
+The `[culture]` run items and the missing_cultures lines stay in the run log under CULTURE ALERTS, as before.
+Tests: `tests/test_vital_cultures.py` (in run_e2e.sh, `VITAL_ALL=1` lists every failure), with a differential against
+`pinned_tree.BEFORE_VITAL_CULTURES`: post on the stage is byte-identical once the culture alerts file and the section
+are taken out.
 
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
-answered_rows, rule_rows, undo_ops, rule_promote, state_parts, culture_alerts (files with no op are left out). The ids
+answered_rows, rule_rows, undo_ops, rule_promote, state_parts (files with no op are left out; no culture_alerts
+since 13.12.2026). The ids
 come from `in/targets.json` (`{"feed": ..., "register": ..., "state_folder": ...}`, written by the agent,
 never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/feed/ops.json`,
 `vrows_ops.json`, `vreq_ops.json`, ...) are still written.
@@ -639,8 +661,8 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      classifies as culture (out/missing_cultures.txt lines, `[culture]`, lines starting "no record after N d",
      "possible missing culture", "culture(s) not on file / not updated"): the run log only, under CULTURE ALERTS,
      never on the cards or in the email, and no fallback to NEEDS YOU; every alert is in out/culture_alerts.txt
-     (build), which post files to Drive as `IDP Culture Alerts <date>` for the Culture Digest session (see Culture
-     alerts above);
+     (build), a local run log file since 13.12.2026 (no Drive file); the email carries VITAL CULTURES instead (see
+     Culture alerts above);
   3. Gemini and the register (coverage, block gaps, queue, log, review rows, Verification findings): held with
      Gemini; in NEEDS YOU as "Unsolved with Gemini for N runs: ..." only when raised on each of the last 3 days its
      source was read (an absent item on a day its source was read is solved; a day the source was not read leaves

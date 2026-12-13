@@ -187,24 +187,13 @@ ok("recon_answered_not_repeated", "k1234abcd]" not in recon.split("SETTLED")[0],
 idx = open(os.path.join(S, "out", "post_ops", "INDEX.txt")).read()
 names = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
 ok("post_ops_files", names[0].startswith("01_feed_ops") and "INDEX.txt" in names
-   and [n.split("_", 1)[1] for n in names if n != "INDEX.txt"][-6:] == ["answered_rows.json", "rule_rows.json", "undo_ops.json",
-                                                                       "rule_promote.json", "state_parts.json", "culture_alerts.json"], names)
-CAO = J(os.path.join(S, "out", "post_ops", [n for n in names if n.endswith("_culture_alerts.json")][0]))
-ok("post_culture_alerts_file", CAO == [{"title": "IDP Culture Alerts 2026-09-07", "path": "out/culture_alerts.txt",
-                                        "bytes": os.path.getsize(os.path.join(S, "out", "culture_alerts.txt"))}]
-   and re.search(r"\d\d \| \d\d_culture_alerts\.json \| IDP_State folder <id: spec section 2> \| 1 file\(s\) \| create_file .*"
-                 r"disableConversionToGoogleType true.*save the raw tool result as in/readback/culture_alerts_<n>\.json.*"
-                 r"drive_state\.py verify in/readback/culture_alerts_<n>\.json <path>: drive part MATCH", idx), (CAO, idx))
-# the verify step on a synthetic raw download_file_content result (base64 content), like a state part
-import base64  # noqa: E402
-_raw = os.path.join(W, "ca_raw.json")
-J(_raw, {"id": "synthetic", "title": "IDP Culture Alerts 2026-09-07", "mimeType": "text/plain",
-         "content": base64.b64encode(open(os.path.join(S, "out", "culture_alerts.txt"), "rb").read()).decode()})
-rc, o = run(os.path.join(I, "drive_state.py"), "verify", _raw, os.path.join(S, "out", "culture_alerts.txt"))
-ok("post_culture_alerts_verify_raw_match", rc == 0 and "drive part MATCH" in o, o)
-J(_raw, {"content": base64.b64encode(b"ICU4B | someone else\n").decode()})
-rc, o = run(os.path.join(I, "drive_state.py"), "verify", _raw, os.path.join(S, "out", "culture_alerts.txt"))
-ok("post_culture_alerts_verify_raw_mismatch", rc == 1 and "drive part MISMATCH" in o, o)
+   and [n.split("_", 1)[1] for n in names if n != "INDEX.txt"][-5:] == ["answered_rows.json", "rule_rows.json", "undo_ops.json",
+                                                                       "rule_promote.json", "state_parts.json"], names)
+# 13.12.2026 (Chris): no IDP Culture Alerts Drive file: no op file, no INDEX line, no verify step for it; the local
+# out/culture_alerts.txt is still written (run log artifact)
+ok("post_no_culture_alerts_drive_file", not any("culture_alerts" in n for n in names) and "Culture Alerts" not in idx
+   and "culture_alerts" not in idx and os.path.exists(os.path.join(S, "out", "culture_alerts.txt"))
+   and [int(n[:2]) for n in names if n != "INDEX.txt"] == list(range(1, len(names))), (names, idx))
 ok("post_ops_index", idx.startswith("POST OPS 2026-09-07") and "NN | file | target | calls | verify" in idx and "feedcheck" in idx
    and "drive part MATCH" in idx and "IDP Feed <id: spec section 2>" in idx, idx)
 ok("post_ops_keep_per_op_files", os.path.exists(os.path.join(S, "out", "feed", "ops.json")))
@@ -234,8 +223,8 @@ for n_ in (1, 2):   # a second post compares with build's saved copy again
        and "[note] out/culture_alerts.txt rebuilt by post differs from build's" in open(os.path.join(S, "out", "run_items_post.txt")).read()
        and "rebuilt by post differs" in open(os.path.join(S, "out", "run_log.txt")).read().split("RUN NOTES", 1)[1]
        and not os.path.exists(os.path.join(S, "out", "culture_alerts_post.txt")), o[-800:])
-CAO_r = J(os.path.join(S, "out", "post_ops", [n for n in sorted(os.listdir(os.path.join(S, "out", "post_ops"))) if n.endswith("_culture_alerts.json")][0]))
-ok("post_files_the_rebuilt_alerts", CAO_r[0]["bytes"] == os.path.getsize(_ca), CAO_r)
+ok("post_rebuilt_alerts_not_filed", not any("culture_alerts" in n for n in os.listdir(os.path.join(S, "out", "post_ops")))
+   and "the rebuilt file is kept" in open(os.path.join(S, "out", "run_items_post.txt")).read())
 open(_mc, "w", encoding="utf-8").write(_mc_keep)
 _ri = os.path.join(S, "out", "run_items.txt")
 _ri_keep = open(_ri, encoding="utf-8").read()
@@ -267,8 +256,8 @@ os.rename(os.path.join(S, "synth.py"), os.path.join(S, "synth.py.off"))     # th
 open(_ca, "wb").write(b"ICU4B | Bravo Tester Two | Culture not on file | BCx \xff\xfe | collected 05/09 | d2 | x\n")
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
 os.rename(os.path.join(S, "synth.py.off"), os.path.join(S, "synth.py"))
-ok("post_non_utf8_alerts_file", rc == 0 and "STAGE OK: post" in o and "was not valid UTF-8" in o
-   and open(_ca, "rb").read().decode("utf-8").count("\ufffd") == 2, o[-800:])
+ok("post_non_utf8_alerts_file", rc == 0 and "STAGE OK: post" in o and "was not valid UTF-8" not in o   # a local file, not filed
+   and b"\xff\xfe" in open(_ca, "rb").read() and "Culture Alerts" not in open(os.path.join(S, "out", "post_ops", "INDEX.txt")).read(), o[-800:])
 rc, o = run(RUN, "post", "--date", "2026-09-07", "--work", S)
 ok("post_again_ok", rc == 0 and "culture alerts: rebuilt, same as build's" in o
    and not os.path.exists(os.path.join(S, "out", "run_items_post.txt")), o[-500:])
@@ -319,42 +308,18 @@ def post_ops_alerts(data):
         J(os.path.join(pw, "in", "feed_now", t + ".json"), {"range": "x", "values": [["Key"]]})
     open(os.path.join(pw, "out", "culture_alerts.txt"), "wb").write(data if isinstance(data, bytes) else data.encode("utf-8"))
     RUNMOD.write_post_ops(_PA(), _PS(pw))
-    f = [n for n in os.listdir(os.path.join(pw, "out", "post_ops")) if n.endswith("_culture_alerts.json")]
-    idx_ = open(os.path.join(pw, "out", "post_ops", "INDEX.txt")).read()
-    return pw, (J(os.path.join(pw, "out", "post_ops", f[0])) if f else None), idx_
+    return pw, sorted(os.listdir(os.path.join(pw, "out", "post_ops"))), open(os.path.join(pw, "out", "post_ops", "INDEX.txt")).read()
 
 
-pw, CAO2, _ = post_ops_alerts("")
-ok("post_culture_alerts_none", CAO2 == [{"title": "IDP Culture Alerts 2026-09-07", "path": "out/post_ops/culture_alerts_none.txt", "bytes": 18}]
-   and open(os.path.join(pw, "out", "post_ops", "culture_alerts_none.txt")).read() == "no culture alerts\n", CAO2)
+# 13.12.2026: whatever out/culture_alerts.txt holds (empty, large, not UTF-8), post files nothing for it
 big = "".join("ICU4B | Bravo Tester Two | Culture not updated, no record after 5 d | BCx set %04d | collected 01/09 | d6 | synth pending\n" % i
               for i in range(700))
-pw, CAO3, idx3 = post_ops_alerts(big)
-got = [open(os.path.join(pw, e["path"]), "rb").read() for e in CAO3]
-n3 = len(CAO3)
-ok("post_culture_alerts_split", len(big) > 80000 and n3 == 4 and RUNMOD.ALERTS_MAX_BYTES == 25000
-   and [e["title"] for e in CAO3] == ["IDP Culture Alerts 2026-09-07 (part %d of %d)" % (i, n3) for i in range(1, n3 + 1)]
-   and b"".join(got) == big.encode() and all(len(g) <= 25000 and g.endswith(b"\n") for g in got)
-   and all(e["bytes"] == os.path.getsize(os.path.join(pw, e["path"])) for e in CAO3) and "| %d file(s) |" % n3 in idx3, CAO3)
-pw, CAO4, _ = post_ops_alerts(big[:20000])
-ok("post_culture_alerts_single_plain_title", [e["title"] for e in CAO4] == ["IDP Culture Alerts 2026-09-07"], CAO4)
-wide = "ICU4B | Bravo Tester Two | Culture alert, run item | " + "\u00e9" * 30000 + " | collected ? | d? | run item\n"
-pw, CAO5, _ = post_ops_alerts(wide + "second line\n")
-g5 = [open(os.path.join(pw, e["path"]), "rb").read() for e in CAO5]
-ok("post_culture_alerts_bytes_and_cut", len(CAO5) == 2 and all(len(g) <= 25000 for g in g5) and g5[0].endswith(b" (cut)\n")
-   and g5[1] == b"second line\n" and g5[0].decode("utf-8"), [len(g) for g in g5])
-pw, CAO6, idx6 = post_ops_alerts(b"ICU4B | x \xff | y\n")
-ok("post_culture_alerts_non_utf8", CAO6 and open(os.path.join(pw, "out", "culture_alerts.txt"), "rb").read().decode("utf-8")
-   == "ICU4B | x \ufffd | y\n" and "INDEX" not in idx6[:0], CAO6)
-_ap = RUNMOD.alert_parts
-RUNMOD.alert_parts = lambda *x, **k: (_ for _ in ()).throw(OSError("synthetic write failure"))
-import io, contextlib  # noqa: E402
-buf = io.StringIO()
-with contextlib.redirect_stdout(buf):
-    pw, CAO7, idx7 = post_ops_alerts("ICU4B | x | y\n")
-RUNMOD.alert_parts = _ap
-ok("post_culture_step_failure_is_a_warning", CAO7 is None and "WARN culture alerts not filed (OSError: synthetic write failure)" in buf.getvalue()
-   and idx7.startswith("POST OPS 2026-09-07"), buf.getvalue())
+for tag_, data_ in (("empty", ""), ("big", big), ("non_utf8", b"ICU4B | x \xff | y\n")):
+    pw, names_, idx_ = post_ops_alerts(data_)
+    ok("post_culture_alerts_not_filed_" + tag_, names_ == ["INDEX.txt"] and "Culture Alerts" not in idx_
+       and idx_.startswith("POST OPS 2026-09-07") and "(nothing to write)" in idx_
+       and open(os.path.join(pw, "out", "culture_alerts.txt"), "rb").read() == (data_ if isinstance(data_, bytes) else data_.encode()), (names_, idx_))
+ok("post_culture_alerts_filing_code_gone", not any(hasattr(RUNMOD, x) for x in ("alert_parts", "add_culture_alerts", "ALERTS_MAX_BYTES")))
 
 # the culture machinery never stops post: items with "not updated" keep main's routes, and a fuzz over run item,
 # fixed and missing_cultures lines
