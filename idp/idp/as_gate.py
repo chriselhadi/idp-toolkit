@@ -11,10 +11,10 @@ again at once, then every 10 minutes.
 
 13.12.2026: a list whose rows come only from the quoted part of a reply or forward (source '... (quoted part)') is
 dated by the quoted message's own header (parse_as: Sent:/Date: and its subject's dd.mm.yyyy), never by the reply's
-Date or subject. It passes only when that date is today; quoted from another day, with no readable date, or with a
-Sent: date and a subject date that disagree, it was not received today: AS GATE WAIT with the reason, and at the
-deadline the run goes to --as-missing. A quoted list identical to yesterday's therefore never passes unless the
-quoted message itself is today's.
+Date or subject. The quoted Sent:/Date: (or 'On ... wrote:') date decides: today passes (a quoted subject dated
+otherwise is noted, since replies into old threads keep stale subjects); another day, no readable date, or a table in
+a nested quote without its own header: AS GATE WAIT with the reason, and at the deadline the run goes to
+--as-missing. A quoted list identical to yesterday's therefore never passes unless the quoted message is today's.
 """
 import sys, json, os
 
@@ -34,16 +34,21 @@ def main():
     src = a.get("source_used") or ""
     dmy = "%s.%s.%s" % (day[8:10], day[5:7], day[:4])
     received = a.get("received_date")
+    note = ""
     if src.endswith("(quoted part)"):
-        q = a.get("quoted") or {}
+        q = a.get("quoted")
         qd = a.get("list_date") if q else None
-        if q.get("reason") or qd != day:
-            why = q.get("reason") or ("list quoted from %s, not today" % qd if qd else
-                                      "the quoted part carries no date (parsed before 13.12.2026: re-run parse_as)")
-            if qd and qd != day and "not today" not in why:
-                why = "list quoted from %s, not today; %s" % (qd, why)
-            print("AS GATE WAIT: the AS list is only in the quoted part of the email (%s): %s (%s); not received today"
-                  % (src, why, dmy)); return 3
+        pre = "AS GATE WAIT: the AS list is only in the quoted part of the email (%s): " % src
+        if not q:
+            print(pre + "the quoted part carries no date (parsed before 13.12.2026: re-run parse_as); not received today")
+            return 3
+        if q.get("reason") or not qd:
+            print(pre + "%s; not received today (%s)" % (q.get("reason") or "no date", dmy)); return 3
+        if qd != day:
+            subj = q.get("subject_date")
+            print(pre + "list quoted from %s, not today (%s; the quoted Sent:/Date: date)%s; not received today"
+                  % (qd, dmy, "; its subject is dated %s" % subj if subj and subj != qd else "")); return 3
+        note = "; quoted, sent %s" % qd + ("; note: %s" % q["note"] if q.get("note") else "")
     dated = any(dmy in str(x or "") for x in (a.get("subject"), src, a.get("filename_date")))
     if received and received != day:
         print("AS GATE WAIT: the newest AS list was received %s, not today (%s)" % (received, day)); return 3
@@ -52,8 +57,8 @@ def main():
     if not a.get("patients"):
         print("AS GATE WAIT: today's AS list parsed to no patients (%s)" % src); return 3
     same = y != "MISSING" and os.path.exists(y) and key(a) == key(json.load(open(y, encoding="utf-8")))
-    print("AS GATE OK: %s, %d patients, %s" % (src, len(a.get("patients", [])),
-                                                "identical to yesterday's list (noted)" if same else "differs from yesterday"))
+    print("AS GATE OK: %s, %d patients, %s%s" % (src, len(a.get("patients", [])),
+                                                  "identical to yesterday's list (noted)" if same else "differs from yesterday", note))
     return 0
 
 

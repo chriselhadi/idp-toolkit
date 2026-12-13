@@ -179,13 +179,25 @@ def list_date_from(subject, msg_date, filenames=()):
 
 
 # 13.12.2026: a list whose table is only in the quoted (replied-to or forwarded) part is dated by that quoted
-# message's own header block (Sent: / Date: and Subject: AS List dd.mm.yyyy), never by the reply's Date header.
-QHDR_RE = re.compile(r"(?:<b>\s*|<span[^>]*>\s*)?From:\s*(?:</b>|</span>)?|-{3,}\s*Forwarded message\s*-{3,}", re.I)
+# message's own header (Sent: / Date: and Subject: AS List dd.mm.yyyy), never by the reply's Date header.
+# The quoted html is cut at every quoted header (From: and its De/Von/Van forms at a line start, a forwarded-message
+# line, an 'On <date> ... wrote:' line and its Le/Am forms) and at every quote marker (QUOTE_RE, <blockquote>); the
+# table is dated by the header its own piece starts with, or by the header-only piece just before a marker (Gmail's
+# 'On ... wrote:' then <blockquote>). Anything else (an inner quote of unknown form) leaves the list undated: WAIT.
+_TAGS = r"(?:<(?:b|strong|span|font|o:p)\b[^>]*>\s*)*"
+QHDR_RE = re.compile(r"(?:(?<=>)|^)\s*" + _TAGS + r"(?:From|De|Von|Van)\s*:|-{3,}\s*(?:Forwarded message|Original Message)\s*-{3,}"
+                     r"|(?:(?<=>)|^)\s*" + _TAGS + r"(?:On|Le|Am)\s(?:(?!</?(?:div|p|table|blockquote|tr|td)\b)[^\n]){5,400}?"
+                     r"(?:\bwrote|a\s+(?:é|&eacute;|&#233;)crit|\bschrieb)[^:<]{0,120}:", re.I)
+QMARK_RE = re.compile(QUOTE_RE.pattern + r"|<blockquote", re.I)
+WROTE_RE = re.compile(r"^(?:On|Le|Am)\s.*(?:\bwrote|a\s+écrit|\bschrieb)[^:]{0,120}:\s*$", re.I)
+LABEL_RE = re.compile(r"^([^\s:]{1,14}(?: [^\s:]{1,14})?)\s*:\s*(.*)$")
+SENT_LABELS = ("sent", "date", "envoyé", "gesendet", "datum", "verzonden", "verstuurd")
+SUBJ_LABELS = ("subject", "objet", "betreff", "onderwerp")
 MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
 
 
 def _header_lines(html):
-    """The quoted header block as text lines: <br>, </p>, </div> and </tr> end a line; tags dropped, entities read."""
+    """Html as text lines: <br>, </p>, </div> and </tr> end a line; tags dropped, entities read."""
     from html import unescape
     t = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>", "\n", html)
     t = unescape(re.sub(r"<[^>]+>", " ", t)).replace("\xa0", " ")
@@ -193,9 +205,11 @@ def _header_lines(html):
 
 
 def header_date(v):
-    """A quoted Sent:/Date: value to an ISO date, as written (no zone change: Outlook's Sent: is the sender's local
-    time). 'Saturday, December 12, 2026 7:54 AM', 'Sat, Dec 12, 2026 at 7:54 AM', '12 December 2026', RFC 2822; a
-    numeric date only when day and month cannot be swapped (13/12/2026 yes, 05/12/2026 no). None when unreadable."""
+    """A quoted Sent:/Date: value (or an 'On ... wrote:' line) to an ISO date, as written (no zone change: Outlook's
+    Sent: is the sender's local time). English month names: 'Saturday, December 12, 2026 7:54 AM', 'Sat, Dec 12, 2026
+    at 7:54 AM', '12 December 2026', RFC 2822. A numeric date is read day-first and only when it cannot be read the
+    other way round: 13/12/2026 is 13 December; 05/12/2026 and a US-style 12/13/2026 are unreadable. Other languages'
+    month names are unreadable. None when unreadable."""
     v = v or ""
     m = re.search(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b", v)       # December 12, 2026
     order = (2, 1, 3)
@@ -208,48 +222,82 @@ def header_date(v):
         except ValueError:
             return None
     m = re.search(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b", v)
-    if m and (int(m.group(1)) > 12 or int(m.group(2)) > 12 or m.group(1) == m.group(2)):
+    if m and (int(m.group(1)) > 12 or m.group(1) == m.group(2)):
         return _date_in(m.group(0))
     return None
 
 
 def quoted_header(block_html):
-    """(sent_date, subject_date) of one quoted header block; either may be None."""
+    """(sent_date, subject_date, header_only) of a piece that starts with a quoted header. sent_date is None when
+    unreadable; header_only: the piece holds nothing but header lines (no table, no other text)."""
+    lines = _header_lines(block_html)
     sent = subj = None
-    for l in _header_lines(block_html[:8000])[:15]:
-        k = re.match(r"(Sent|Date|Subject)\s*:\s*(.*)", l, re.I)
+    w = next((n for n in (1, 2) if WROTE_RE.match(" ".join(lines[:n]))), 0)   # Gmail may break the line before 'wrote:'
+    if w:
+        sent = header_date(" ".join(lines[:w])) or "?"
+    for l in lines[w:15]:
+        k = LABEL_RE.match(l)
         if not k:
             continue
-        if k.group(1).lower() in ("sent", "date") and sent is None:
+        lab = k.group(1).lower()
+        if lab in SENT_LABELS and sent is None:
             sent = header_date(k.group(2)) or "?"
-        elif k.group(1).lower() == "subject" and subj is None:
+        elif lab in SUBJ_LABELS and subj is None:
             subj = _date_in(k.group(2)) or ""
-    return (None if sent in (None, "?") else sent), (subj or None)
+    only = "<table" not in block_html.lower() and all(LABEL_RE.match(l) or re.fullmatch(r"-{3,}.*-{3,}", l) for l in lines[w:])
+    return (None if sent in (None, "?") else sent), (subj or None), only
+
+
+def _snap(html, i):
+    """A cut inside a tag moves to that tag's '<'."""
+    lt = html.rfind("<", 0, i)
+    return lt if lt >= 0 and html.rfind(">", 0, i) < lt else i
 
 
 def quoted_rows(quoted):
-    """The quoted html split at each quoted header block (nested replies/forwards); the segment whose table gives the
-    most rows (ties: the outermost) wins. Returns (rows, sent_date, subject_date)."""
-    cuts = [m.start() for m in QHDR_RE.finditer(quoted)]
-    cuts = [0] + [c for c in cuts if c > 0] + [len(quoted)]
-    best = ([], None, None)
-    for a, b in zip(cuts, cuts[1:]):
-        seg = quoted[a:b]
+    """The quoted html cut at every quoted header and quote marker; the piece whose table gives the most rows (ties:
+    the outermost) wins. Returns (rows, sent_date, subject_date, why_undated)."""
+    cuts = {0: "marker"}
+    for m in QMARK_RE.finditer(quoted):
+        cuts.setdefault(_snap(quoted, m.start()), "marker")
+    for m in QHDR_RE.finditer(quoted):
+        cuts[_snap(quoted, m.start() + len(m.group(0)) - len(m.group(0).lstrip()))] = "header"
+    pos = sorted(cuts) + [len(quoted)]
+    pieces = [(cuts[a], quoted[a:b]) for a, b in zip(pos, pos[1:])]
+    best, bi = [], None
+    for i, (_, seg) in enumerate(pieces):
         rows = rows_from_html(seg)
-        if len(rows) > len(best[0]):
-            best = (rows, *quoted_header(seg))
-    return best
+        if len(rows) > len(best):
+            best, bi = rows, i
+    if bi is None:
+        return [], None, None, ""
+    i = bi
+    while i >= 0:
+        kind, seg = pieces[i]
+        if kind == "header":
+            sent, subj, only = quoted_header(seg)
+            if i == bi or only:
+                return best, sent, subj, ""
+            break
+        if i != bi and _header_lines(seg):   # a marker piece with text of its own before the table's piece
+            break
+        i -= 1
+    if i < 0:   # no quoted header at all before the table
+        return best, None, None, ""
+    return best, None, None, "the quoted table sits in a quote without a header of its own (a nested quote of unknown form)"
 
 
-def quoted_list_date(sent, subj):
-    """(list_date, reason): the quoted list's own date, or None with the reason it has none."""
-    if not sent and not subj:
-        return None, "the quoted part has no readable Sent:/Date: date and no dated subject"
+def quoted_list_date(sent, subj, why=""):
+    """(list_date, reason, note). The machine-written Sent:/Date: (or 'On ... wrote:') date is the list's date; a
+    quoted subject dated otherwise is noted, not trusted (replies into old threads keep stale subjects). No readable
+    Sent:/Date: date: list_date None and the reason."""
+    if why:
+        return None, why, ""
     if not sent:
-        return None, "the quoted part has no readable Sent:/Date: date (subject dated %s)" % subj
+        return None, "the quoted part has no readable Sent:/Date: date%s" % (" (subject dated %s)" % subj if subj else ""), ""
     if subj and subj != sent:
-        return min(sent, subj), "the quoted Sent: date %s and its subject date %s disagree" % (sent, subj)
-    return sent, ""
+        return sent, "", "the quoted Sent:/Date: date is %s, its subject is dated %s; the Sent:/Date: date is used" % (sent, subj)
+    return sent, "", ""
 
 
 ONCE_REGIMEN = re.compile(r"\bONCE\s+(?:DAILY|A\s+DAY|WEEKLY|A\s+WEEK)\b")
@@ -369,8 +417,8 @@ def main(inp, outp):
                 cands.append((2 if not fn else sheet_prio, rows_from_html(fresh), label, fdate))
                 if quoted:
                     tried.append(label + " (quoted part)")
-                    qrows, qsent, qsubj = quoted_rows(quoted)
-                    quoted_dates[label + " (quoted part)"] = (qsent, qsubj)
+                    qrows, qsent, qsubj, qwhy = quoted_rows(quoted)
+                    quoted_dates[label + " (quoted part)"] = (qsent, qsubj, qwhy)
                     cands.append((5, qrows, label + " (quoted part)", None))
             elif ct == "text/plain" and not fn:
                 txt = payload.decode(part.get_content_charset() or "utf-8", "replace")
@@ -387,15 +435,15 @@ def main(inp, outp):
     out = {"subject": subject, "from": sender, "date": date, "list_date": list_date, "received_date": recv,
            "filename_date": fdate, "source_used": src, "sources_tried": tried, "n_rows": len(rows), "patients": patients}
     if src in quoted_dates:   # 13.12.2026: rows only in the quoted part: the quoted message's own date, never the reply's
-        qsent, qsubj = quoted_dates[src]
-        out["list_date"], why = quoted_list_date(qsent, qsubj)
-        out["quoted"] = {"sent_date": qsent, "subject_date": qsubj, "reason": why}
+        qsent, qsubj, qwhy = quoted_dates[src]
+        out["list_date"], why, note = quoted_list_date(qsent, qsubj, qwhy)
+        out["quoted"] = {"sent_date": qsent, "subject_date": qsubj, "reason": why, "note": note}
     jdump(out, outp)
     print("AS list %s: %d order rows, %d patients (%d standing, %d once-only), source=%s" % (
         out["list_date"], len(rows), len(patients), sum(1 for p in patients if not p["once_only"]),
         sum(1 for p in patients if p["once_only"]), src))
     if "quoted" in out:
-        print("note: rows from the quoted part, dated %s by its own header%s" % (out["list_date"], ("; " + out["quoted"]["reason"]) if out["quoted"]["reason"] else ""))
+        print("note: rows from the quoted part, dated %s by its own header%s" % (out["list_date"], "".join("; " + x for x in (out["quoted"]["reason"], out["quoted"]["note"]) if x)))
     if fdate and fdate != recv:
         print("note: chosen file is dated %s but the email arrived %s" % (fdate, recv))
     print("sources tried:", ", ".join(tried) or "none")

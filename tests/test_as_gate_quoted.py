@@ -12,7 +12,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "AS GATE QUOTED
   Q3  a reply quoting a list sent today (Sent: today, Subject: AS List <today>): AS GATE OK
   Q4  a forward (Gmail style '---------- Forwarded message ---------', Date: ...) of today's list: AS GATE OK; of
       yesterday's: WAIT
-  Q5  quoted Sent: today but quoted subject dated yesterday: WAIT, both dates named as disagreeing
+  Q5  quoted Sent: today, quoted subject dated yesterday (a stale thread subject): OK, the subject noted; quoted Sent:
+      yesterday, subject today: WAIT, both dates named
   Q6  quoted part with no Sent:/Date: and no dated subject: WAIT with 'no readable Sent:/Date: date'
   Q7  a reply with its own fresh table above a quoted stale one: the fresh table is used (source 'inline html'), OK
   Q8  year end: a reply on 01.01.2027 quoting 'Thursday, December 31, 2026 11:50 PM': WAIT; quoting 'Friday, January 1,
@@ -20,6 +21,11 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "AS GATE QUOTED
   Q9  nested thread: the table sits under the inner (older) header block, the outer quoted header is today's: WAIT
   Q10 header_date reads Outlook, Gmail, day-first, RFC 2822 and unambiguous numeric dates; an ambiguous numeric date
       (05/12/2026) is unreadable (None)
+  Q12 mixed clients and languages: a Gmail 'On <date> ... wrote:' quote of today passes, of yesterday WAITs; a Gmail
+      quote of yesterday's table inside an Outlook quote sent today WAITs (outer subject undated or dated today); an
+      Outlook header of yesterday inside a Gmail quote of today WAITs; French (De/Envoye/Objet) and German
+      (Von/Gesendet/Betreff) inner headers, whose dates are not read, WAIT undated; a <blockquote> without a header of
+      its own inside today's Outlook quote WAITs; a US-style numeric Sent: 12/13/2026 WAITs as unreadable
   Q11 an as_today.json written before this fix (quoted source, no 'quoted' key): WAIT, asks to re-run parse_as
 """
 import json, os, shutil, subprocess, sys
@@ -137,12 +143,17 @@ a, rc, msg, _ = case("q4_fwd_stale", "Sun, 13 Dec 2026 06:00:00 +0000", "Fwd: AS
                      "2026-12-13")
 ok("q4_forward_stale_wait", rc == 3 and "list quoted from 2026-12-12, not today" in msg, (rc, msg))
 
-# Q5 quoted Sent: today, quoted subject yesterday
-a, rc, msg, _ = case("q5_disagree", "Sun, 13 Dec 2026 05:16:14 +0000", "Re: AS List 13.12.2026",
+# Q5 Sent:/Date: and the quoted subject disagree: the machine-written Sent: decides, the subject is noted
+a, rc, msg, _ = case("q5_sent_today_subj_stale", "Sun, 13 Dec 2026 05:16:14 +0000", "Re: AS List 12.12.2026",
                      KINDLY + outlook_hdr("Sunday, December 13, 2026 7:54 AM", "AS List 12.12.2026") + table(ROWS_A),
                      "2026-12-13")
-ok("q5_disagree_wait", rc == 3 and "disagree" in msg and "2026-12-13" in msg and "2026-12-12" in msg
-   and a["list_date"] == "2026-12-12", (rc, msg, a.get("list_date")))
+ok("q5_sent_today_stale_subject_ok", rc == 0 and a["list_date"] == "2026-12-13"
+   and "its subject is dated 2026-12-12; the Sent:/Date: date is used" in msg, (rc, msg, a.get("list_date")))
+a, rc, msg, _ = case("q5_sent_stale_subj_today", "Sun, 13 Dec 2026 05:16:14 +0000", "Re: AS List 13.12.2026",
+                     KINDLY + outlook_hdr("Saturday, December 12, 2026 7:54 AM", "AS List 13.12.2026") + table(ROWS_A),
+                     "2026-12-13")
+ok("q5_sent_stale_subject_today_wait", rc == 3 and a["list_date"] == "2026-12-12"
+   and "list quoted from 2026-12-12, not today" in msg and "its subject is dated 2026-12-13" in msg, (rc, msg))
 
 # Q6 quoted part without any date
 a, rc, msg, _ = case("q6_nodate", "Sun, 13 Dec 2026 05:16:14 +0000", "Re: AS List 13.12.2026",
@@ -171,6 +182,50 @@ a, rc, msg, _ = case("q9_nested", "Sun, 13 Dec 2026 07:16:14 +0000", "Re: AS Lis
                      + outlook_hdr("Saturday, December 12, 2026 7:54 AM", "AS List 12.12.2026") + table(ROWS_A),
                      "2026-12-13")
 ok("q9_nested_inner_stale_wait", rc == 3 and a["list_date"] == "2026-12-12" and "list quoted from 2026-12-12" in msg, (rc, msg))
+
+# Q12 mixed clients and other languages
+def gwrote(d):
+    return ('<div class="gmail_quote"><div dir="ltr" class="gmail_attr">On %s Pharmacy Tester &lt;pharmacy@example.invalid&gt; '
+            'wrote:<br></div><blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex">' % d)
+
+
+def desk_hdr(sent, subject, labels=("From", "Sent", "To", "Subject")):
+    return ('<div style="border:none;border-top:solid #E1E1E1 1.0pt;padding:3.0pt 0in 0in 0in"><p class="MsoNormal"><b>'
+            '<span style="font-size:11.0pt">%s:</span></b><span style="font-size:11.0pt"> Pharmacy Tester<br><b>%s:</b> %s<br>'
+            '<b>%s:</b> Ward Tester<br><b>%s:</b> %s<o:p></o:p></span></p></div>'
+            % (labels[0], labels[1], sent, labels[2], labels[3], subject))
+
+
+SUN, SAT = "Sunday, December 13, 2026 7:10 AM", "Saturday, December 12, 2026 7:54 AM"
+T13 = "Sun, 13 Dec 2026 07:16:14 +0000"
+a, rc, msg, _ = case("q12_gmail_wrote_today", T13, "Re: AS List 13.12.2026",
+                     KINDLY + gwrote("Sun, Dec 13, 2026 at 7:10 AM") + table(ROWS_A) + "</blockquote></div>", "2026-12-13")
+ok("q12_gmail_reply_quoting_today_ok", rc == 0 and a["list_date"] == "2026-12-13", (rc, msg))
+a, rc, msg, _ = case("q12_gmail_wrote_stale", T13, "Re: AS List 13.12.2026",
+                     KINDLY + gwrote("Sat, Dec 12, 2026 at 7:54 AM") + table(ROWS_A) + "</blockquote></div>", "2026-12-13")
+ok("q12_gmail_reply_quoting_yday_wait", rc == 3 and "list quoted from 2026-12-12" in msg, (rc, msg))
+for nm, subj in (("q12_gm_in_ol", "RE: AS List"), ("q12_gm_in_ol_subjdated", "RE: AS List 13.12.2026")):
+    a, rc, msg, _ = case(nm, T13, "RE: AS List 13.12.2026", KINDLY + desk_hdr(SUN, subj) + "<p>Is the list coming?</p>"
+                         + gwrote("Sat, Dec 12, 2026 at 7:54 AM") + table(ROWS_A) + "</blockquote></div>", "2026-12-13")
+    ok(nm + "_inner_gmail_stale_wait", rc == 3 and a["list_date"] == "2026-12-12" and "list quoted from 2026-12-12" in msg, (rc, msg))
+a, rc, msg, _ = case("q12_ol_in_gm", T13, "Re: AS List 13.12.2026", KINDLY + gwrote("Sun, Dec 13, 2026 at 7:10 AM")
+                     + "<div>Forwarding below.</div>" + desk_hdr(SAT, "AS List 12.12.2026") + table(ROWS_A) + "</blockquote></div>",
+                     "2026-12-13")
+ok("q12_outlook_in_gmail_stale_wait", rc == 3 and "list quoted from 2026-12-12" in msg, (rc, msg))
+FR = ("De ", "Envoy&eacute; ", "&Agrave; ", "Objet ")
+a, rc, msg, _ = case("q12_french_inner", T13, "RE: AS List", KINDLY + desk_hdr(SUN, "RE: AS List") + "<p>ok</p>"
+                     + desk_hdr("samedi 12 d&eacute;cembre 2026 07:54", "AS List 12.12.2026", FR) + table(ROWS_A), "2026-12-13")
+ok("q12_french_inner_header_wait", rc == 3 and a["list_date"] is None and "no readable Sent:/Date: date" in msg, (rc, msg))
+a, rc, msg, _ = case("q12_german_inner", T13, "AW: AS List 13.12.2026", KINDLY + desk_hdr(SUN, "AW: AS List 13.12.2026")
+                     + "<p>ok</p>" + desk_hdr("Samstag, 12. Dezember 2026 07:54", "AS List 12.12.2026", ("Von", "Gesendet", "An", "Betreff"))
+                     + table(ROWS_A), "2026-12-13")
+ok("q12_german_inner_header_wait", rc == 3 and a["list_date"] is None and "no readable Sent:/Date: date" in msg, (rc, msg))
+a, rc, msg, _ = case("q12_unknown_inner_quote", T13, "RE: AS List 13.12.2026", KINDLY + desk_hdr(SUN, "RE: AS List 13.12.2026")
+                     + "<p>see the old one</p><blockquote>" + table(ROWS_A) + "</blockquote>", "2026-12-13")
+ok("q12_undated_nested_quote_wait", rc == 3 and a["list_date"] is None and "nested quote of unknown form" in msg, (rc, msg))
+a, rc, msg, _ = case("q12_us_numeric", T13, "RE: AS List 13.12.2026",
+                     KINDLY + desk_hdr("12/13/2026 7:10 AM", "AS List 13.12.2026") + table(ROWS_A), "2026-12-13")
+ok("q12_us_numeric_sent_wait", rc == 3 and "no readable Sent:/Date: date (subject dated 2026-12-13)" in msg, (rc, msg))
 
 # Q10 header_date
 HD = parse_as.header_date
