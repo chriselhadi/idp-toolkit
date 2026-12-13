@@ -24,7 +24,10 @@ Rows:
     ending '(unverified historical: <source>)'. Dates are dd/mm/yyyy (an old culture must not read as this year's).
 
 They never enter out/cultures.json, out/cultures_packets.txt, the Feed Cultures rows, the culture alerts, the vital
-cultures, membership, age or room: this module writes only out/cultures_historical.txt and .json.
+cultures, membership, age or room: this module writes only out/cultures_historical.txt and .json. The synthesis writes
+a historical row only in the one_liner's history (Recap) or a WA line (WhatsApp Handout), tagged; validate_synth
+stops a tagged row in micro, micro_recap or pendings (structured_errors: those fields become Feed Micro, Register and
+AMS sheet culture rows) and warns on an untagged quote (tag_warnings).
 
 Prints 'HISTORICAL cultures read: N rows, M for census patients, K dropped as clashes' (the run log line) and
 'HISTORICAL OK' or 'HISTORICAL NOT READ: <why>'. Never exits non-zero on bad input: a missing, empty or unreadable
@@ -47,9 +50,11 @@ ISO_RE = re.compile(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})")
 OUT_TXT, OUT_JSON = "cultures_historical.txt", "cultures_historical.json"
 HEADER = "HISTORICAL, UNVERIFIED"
 RULE = ("Patient history only, from the Daily Cultures Archive tab 'Historical (unverified)'. Any Recap, WhatsApp "
-        "Handout or ID list text written from a line below keeps its tag '(unverified historical: <source>)'. Never a "
-        "current result, never a culture alert, never the Feed. 'Finalised results' and the daily Cultures files win: "
-        "clashing rows are already dropped.")
+        "Handout or ID list text written from a line below keeps its tag '(unverified historical: <source>)' and its "
+        "dd/mm/yyyy date: on the Recap in the one_liner's history, on the WhatsApp Handout in a WA line; never in micro, "
+        "micro_recap or pendings (those become Feed and Register culture rows). Never a current result, never a culture "
+        "alert. 'Finalised results' and the daily Cultures files win: clashing rows are already dropped.")
+STRUCTURED = ("micro", "micro_recap", "pendings")   # synthesis fields that become Feed Micro / Register / AMS culture rows
 LOG_FMT = "HISTORICAL cultures read: %d rows, %d for census patients, %d dropped as clashes"
 
 
@@ -384,6 +389,22 @@ def tag_warnings(mod, census_path):
                     out.append("historical tag: %s quotes a historical, unverified culture (row %s%s) without "
                                "'unverified historical': %s" % (pid, h.get("row"), ", SID " + sid if sid else "", t[:160]))
                     break
+    return out
+
+
+def structured_errors(mod):
+    """validate_synth ERROR (Chris 13.12.2026): a tagged historical row in micro, micro_recap or pendings would become a
+    Feed Micro, Register or AMS sheet culture row (idp11 feed, idp10 rows_from_state, ams_rows). The literal tag comes
+    only from out/cultures_historical.txt, so this never fires on other text."""
+    out = []
+    for pid, e in (getattr(mod, "SYNTH", {}) or {}).items():
+        for k in STRUCTURED:
+            v = (e or {}).get(k) if isinstance(e, dict) else None
+            for t in ([v] if isinstance(v, str) else v or []):
+                if isinstance(t, str) and "unverified historical" in t.lower():
+                    out.append("%s: %s carries a historical, unverified culture (it would become a Feed or Register "
+                               "culture row): write it in the one_liner's history (Recap) or a WA line (Handout): %s"
+                               % (pid, k, t[:160]))
     return out
 
 

@@ -473,13 +473,18 @@ reading `Unverified historical: <source>`. They are patient history, never a cur
 - **Never** in `out/cultures.json`, `out/cultures_packets.txt`, the Feed Cultures rows, the culture alerts, the vital
   cultures, the coverage gate, membership, age or room: only the two files above read them.
 - **Synthesis rule.** Historical rows are patient history for the Recap, the WhatsApp Handout and the ID list. Any
-  text written from one keeps the literal tag `(unverified historical: <source>)`, with the date as dd/mm/yyyy;
-  write them as `micro` lines (`<dd/mm/yyyy> <specimen> <result> (unverified historical: <source>)`, the micro
-  grammar accepts it), not in the 160-character `micro_recap`. A historical row never replaces, contradicts or
-  updates a Finalised or daily result. validate_synth warns (never an error) on a synthesis text of a census patient
-  that quotes one of that patient's historical rows (its SID, or an organism with its collection date) without the
-  words `unverified historical`: `WARN historical tag: <pid> quotes a historical, unverified culture ...`. Fix the
-  text; the warning is advisory because a date and organism can match a current result by chance.
+  text written from one keeps the literal tag `(unverified historical: <source>)`, with the date as dd/mm/yyyy
+  (e.g. `Hx: UCx 03/02/2019 E. coli ESBL (unverified historical: <source>)`). Where it goes: on the Recap in the
+  history part of the `one_liner`; on the WhatsApp Handout in a WA line; on the ID list only as that tagged text.
+  **Never** in `micro`, `micro_recap` or `pendings`: idp11 feed turns `micro` lines into Feed Micro rows, idp10 into
+  the Register's culture columns and ams_rows into AMS sheet culture rows, and `micro_recap` goes to the Feed.
+  validate_synth stops the build on a tagged line in one of those fields (`ERROR <pid>: micro carries a historical,
+  unverified culture ...`). A historical row never replaces, contradicts or updates a Finalised or daily result. A
+  carried patient's one_liner that gains a historical mention is a change like any other (a CHANGES entry, source
+  `Daily Cultures Archive, Historical (unverified)`). validate_synth also warns (never an error) on a synthesis text
+  of a census patient that quotes one of that patient's historical rows (its SID, or an organism with its collection
+  date) without the words `unverified historical`: `WARN historical tag: <pid> quotes a historical, unverified
+  culture ...`. Fix the text; the warning is advisory because a date and organism can match a current result by chance.
 - **Run items and run log.** A missing, empty or unreadable tab, a tab with no culture rows, or any error: a `[note]`
   run item (RUN NOTES of the run log, never the email), and the packet says `not read today: <why>`. A read that
   fills the whole range (7000 rows): a `[note]` to widen the range. post appends the counts line `HISTORICAL cultures

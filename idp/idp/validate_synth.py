@@ -422,8 +422,10 @@ def main():
             for _k in ("not_applied", "conflicts"):
                 if _e.get(_k) and _e.get(_k) == _pv.get(_k):
                     warns.append("%s: %s carried verbatim from yesterday; keep it only if a source restated it today" % (_pid, _k))
-    try:   # Chris 13.12.2026: a quoted historical, unverified culture keeps its tag (advisory, never an error)
-        warns += __import__("cultures_hist").tag_warnings(mod, sys.argv[2])
+    try:   # Chris 13.12.2026: historical, unverified cultures: never in a culture row field (error); tag kept (warning)
+        _ch = __import__("cultures_hist")
+        errors += _ch.structured_errors(mod)
+        warns += _ch.tag_warnings(mod, sys.argv[2])
     except Exception as e:
         warns.append("historical tag check not run (%s)" % e.__class__.__name__)
     for x in warns: print("WARN", x)

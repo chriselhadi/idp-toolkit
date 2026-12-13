@@ -15,12 +15,16 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure (HIST_ALL=1 list
   A1-A7   run.py's prep hook: file absent (nothing written, a stale packet removed, no run item); an empty file, an
           empty values list, an error text, a JSON without values, a header-only tab, a broken census: a [note]
           run item each, never an exception
-  V1-V3   validate_synth: a synthesis line quoting a historical row (SID, or organism + date) without the tag is a
-          WARN (never an error); with the tag, none; without out/cultures_historical.json, none
-  S1-S6   run.py prep, build, post on the stage with in/cx_historical.json present: STAGE OK, the packet, the counts
+  V1-V4   validate_synth: a synthesis line quoting a historical row (SID, or organism + date) without the tag is a
+          WARN (never an error); with the tag, none; without out/cultures_historical.json, none; a tagged line in
+          micro, micro_recap or pendings (they become Feed / Register culture rows) is an ERROR
+  S1-S8   run.py prep, build, post on the stage with in/cx_historical.json present: STAGE OK, the packet, the counts
           line at the end of out/run_log.txt; against the same stage with the file absent every other file is
           byte-identical (cultures.json, cultures_packets.txt, the Feed ops, culture alerts, recon, census, state,
-          cards); the historical organism appears in no other file; an unreadable tab: a [note] in the run log
+          cards); the historical organism appears in no other file; an unreadable tab: a [note] in the run log;
+          the documented route (a NEW patient's one_liner and a WA line, tagged) passes build and post, reaches the
+          Recap and the WhatsApp Handout, no Feed culture tab, and every copy anywhere keeps the tag; a tagged line in
+          micro stops build at validate_synth
   D1      against the code before this change (commit pinned in tests/pinned_tree.py), with in/cx_historical.json
           absent: run.py prep, build and post give byte-identical files
 """
@@ -85,7 +89,7 @@ J(os.path.join(U, "census.json"), CENSUS)
 ARCH = {"range": "'Finalised results'!A1:Q3", "values": [CX.ARCHIVE_COLS,
         ["900201", "Alpha Tester One", "", "100001", "R708B", "Blood", "05/09/2026", "POS", "GNB", "Klebsiella pneumoniae",
          "Mero", "Ceftri", "", "07/09/2026", "", "", ""],
-        ["900202", "Alpha Tester One", "", "100001", "R708B", "Corneal scraping", "02/09/2026", "NEG", "No growth", "", "", "", "", "04/09/2026", "", "", ""]]}
+        ["900202", "Alpha Tester One", "", "100001", "R708B", "Cornea", "02/09/2026", "NEG", "No growth", "", "", "", "", "04/09/2026", "", "", ""]]}
 J(os.path.join(U, "cx_archive.json"), ARCH)
 write(os.path.join(U, "cultures.txt"),
       "### Cultures 2026-09-07 (f1, modified 2026-09-07T09:00:00Z)\n*Micro Digest 07/09/2026*\n"
@@ -102,8 +106,10 @@ ROWS = [HEAD,
              org="Historicus sputi", tag=""),                                                       # kept: other kind
         hrow(sid="900201", patient="Alpha Tester One", mrn="100001", spec="Wound swab", coll="01/01/2018",
              org="Historicus sidii"),                                                               # clash: same SID
-        hrow(patient="Alpha Tester One", mrn="100001", spec="Corneal  Scraping", coll="03/09/2026",
+        hrow(patient="Alpha Tester One", mrn="100001", spec="CORNEA ", coll="03/09/2026",
              result="Historicus corneae"),                                                          # clash: other, same text
+        hrow(patient="Alpha Tester One", mrn="100001", spec="Lens", coll="03/09/2026",
+             result="Historicus lentis"),                                                           # kept: other, other text
         hrow(patient="Alpha Tester One", mrn="100001", spec="Eye fluid tap", coll="03/09/2026",
              result="Historicus oculi"),                                                            # kept: fluid, not 'other'
         hrow(patient="bravo  TESTER two", spec="Urine", coll="07/09/2026", org="Historicus nominis"),  # clash by name
@@ -120,10 +126,10 @@ res = H.run(os.path.join(U, "in", "cx_historical.json"), os.path.join(U, "census
             archive=os.path.join(U, "cx_archive.json"), cultures_txt=os.path.join(U, "cultures.txt"))
 kept = {h["organisms"][0] if h["organisms"] else h["result"] for h in res["rows"]}
 ok("u1_counts", (res["status"], res["read"], res["clashes"], res["census"], res["census_patients"], res["no_mrn"], res["undated"])
-   == ("ok", 13, 4, 6, 2, 1, 1), res)
+   == ("ok", 14, 4, 7, 2, 1, 1), res)
 ok("u2_clashes_dropped_finalised_wins", not kept & {"Historicus clashii", "Historicus sidii", "Historicus corneae", "Historicus nominis"}, kept)
 ok("u3_kept_rows", kept == {"Escherichia coli", "Historicus testii", "Historicus sputi", "Historicus oculi", "Historicus urinae",
-                            "Historicus sine die"}, kept)
+                            "Historicus sine die", "Historicus lentis"}, kept)
 ok("u4_non_census_and_no_mrn_out", not kept & {"Historicus extra", "Historicus hotel", "Historicus sine mrn"}, kept)
 by = {(h["organisms"] or [h["result"]])[0]: h for h in res["rows"]}
 ok("u5_source_from_column_s", by["Historicus testii"]["hist_source"] == "Ward register"
@@ -136,14 +142,14 @@ L = PK.splitlines()
 spec_lines = [l for l in L if l.startswith("  ")]
 ok("u7_packet_header_and_rule", L[0] == "HISTORICAL, UNVERIFIED" and "keeps its tag '(unverified historical: <source>)'" in L[1]
    and "Finalised results" in L[1], PK)
-ok("u8_every_line_tagged", len(spec_lines) == 6 and all("(unverified historical: " in l for l in spec_lines)
+ok("u8_every_line_tagged", len(spec_lines) == 7 and all("(unverified historical: " in l for l in spec_lines)
    and "  03/02/2019 Urine Escherichia coli (R Cipro; S Mero) (unverified historical: Bench book 2019)  [SID -, row " in PK
    and "  02/09/2026 Blood Historicus testii (unverified historical: Ward register)  [SID 700002, row " in PK
    and "undated Stool Historicus sine die (unverified historical: Bench book 2019)" in PK
-   and "=== 708B Alpha Tester One (P0001, MRN 100001): 5 historical, unverified" in PK
+   and "=== 708B Alpha Tester One (P0001, MRN 100001): 6 historical, unverified" in PK
    and "=== ICU4B Bravo Tester Two (P0002, MRN 100002): 1 historical, unverified" in PK
    and "Historicus extra" not in PK and "Hotel" not in PK, PK)
-ok("u9_log_line_and_inputs_untouched", H.log_line(res) == "HISTORICAL cultures read: 13 rows, 6 for census patients, 4 dropped as clashes"
+ok("u9_log_line_and_inputs_untouched", H.log_line(res) == "HISTORICAL cultures read: 14 rows, 7 for census patients, 4 dropped as clashes"
    and open(os.path.join(U, "cx_archive.json"), "rb").read() == arch_before
    and sorted(os.listdir(os.path.join(U, "out"))) == ["cultures_historical.json", "cultures_historical.txt"])
 
@@ -202,6 +208,11 @@ mod.WA["P0002"] = ["Hx: Historicus urinae 05/06/2026 (unverified historical: Ben
 w = H.tag_warnings(mod, os.path.join(U, "out", "census.json"))
 ok("v2_tagged_quote_and_sid", len(w) == 1 and "SID 700003" in w[0], w)
 ok("v3_no_file_no_warning", H.tag_warnings(mod, os.path.join(U, "census.json")) == [])
+mod.SYNTH["P0001"].update(micro_recap="BCx 02/09/2026 Historicus testii (Unverified historical: Ward register)",
+                          pendings=["x (07/09)"], one_liner="70M; Hx: Historicus testii (unverified historical: Ward register); IM: none.")
+e = H.structured_errors(mod)
+ok("v4_tagged_line_in_a_culture_row_field_is_an_error", len(e) == 2 and e[0].startswith("P0001: micro carries a historical")
+   and e[1].startswith("P0001: micro_recap carries") and H.structured_errors(types.SimpleNamespace(SYNTH={"P0001": {"micro": ["02/09 BCx neg"]}})) == [], e)
 
 
 # ======================================================================= S stage: present vs absent, unreadable
@@ -278,6 +289,46 @@ ok("s6_unreadable_is_a_run_note", all(un[s][0] == 0 and "STAGE FAIL" not in un[s
    and "Historical cultures" not in un["post"][1]["out/recon.txt"].decode()
    and un["post"][1]["out/run_log.txt"].decode().endswith("\nHISTORICAL cultures read: 0 rows, 0 for census patients, 0 dropped as clashes\n"),
    {s: un[s][2][-600:] for s in un})
+
+# S7: the documented route on the stage: a NEW patient's one_liner (Recap) and a WA line (Handout) carry a tagged
+# historical row; build and post pass; the text reaches the cards and only free-text cells elsewhere, never a culture row
+LROW = hrow(sid="700201", patient="Lima Tester Ten", mrn="100010", spec="Urine", coll="03/02/2019", org="Historicus limae",
+            tag="Unverified historical: Bench book 2019")
+HX = "Hx: UCx 03/02/2019 Historicus limae (unverified historical: Bench book 2019)"
+
+
+def route(field):
+    def f(dd):
+        write(os.path.join(dd, "in", "cx_historical.json"), json.dumps({"values": [HEAD, LROW]}))
+        p = os.path.join(dd, "synth_delta.py")
+        t = open(p, encoding="utf-8").read()
+        if field == "micro":
+            t += "\nNEW['P0013']['micro'] = [%r]\nNEW['P0013']['micro_recap'] = 'UCx 03/02/2019 Historicus limae'\n" % HX.replace("Hx: UCx", "03/02/2019 UCx")
+        else:
+            t += "\nNEW['P0013']['one_liner'] = NEW['P0013']['one_liner'].replace('; IM:', '; %s; IM:')\nWA['P0013'] = WA['P0013'] + [%r]\n" % (HX, HX)
+        open(p, "w", encoding="utf-8").write(t)
+    return f
+
+
+rt = run_stages(I, SX, route("one_liner"))
+ok("s7_route_stages_ok", all(rt[s][0] == 0 and "STAGE OK: %s 2026-09-07" % s in rt[s][2] for s in rt), {s: rt[s][2][-900:] for s in rt})
+po = rt["post"][1]
+ok("s7_on_the_cards", all(HX in po[f].decode() for f in ("out/recap_email.txt", "out/wa_handout.txt")),
+   [f for f in ("out/recap_email.txt", "out/wa_handout.txt") if HX not in po[f].decode()])
+fd = json.loads(po["out/feed/feed_desired.json"])
+ok("s7_no_feed_culture_row", not any("Historicus" in json.dumps(v) for k, v in fd.items() if k != "Feed Patients"), list(fd))
+bad = []
+for k, v in po.items():
+    if b"Historicus" in v and k not in OWN:
+        for seg in v.decode("utf-8", "replace").replace("\\n", "\n").replace('"', "\n").splitlines():
+            if "Historicus" in seg and "unverified historical" not in seg:
+                bad.append((k, seg[:200]))
+ok("s7_every_copy_tagged", not bad, bad[:5])
+rm = run_stages(I, SX, route("micro"))
+ok("s8_tagged_micro_stops_build", rm["build"][0] == 1 and "STAGE FAIL: validate_synth" in rm["build"][2]
+   and "P0013: micro carries a historical, unverified culture" in open(os.path.join(SX, "out", "stage_logs", [
+       f for f in sorted(os.listdir(os.path.join(SX, "out", "stage_logs"))) if "validate_synth" in f and f.startswith("build")][0])).read(),
+   rm["build"][2][-800:])
 
 # ======================================================================= D1 against the code before this change (pinned)
 ref = pinned_tree.BEFORE_HISTORICAL_CULTURES
