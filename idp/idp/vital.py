@@ -44,18 +44,20 @@ On record (never questioned), all compared the same way:
   never; without an MRN the same first and last name words (name_tokens: "Baby (X)" read as X, a small table of
   spelling variants), or a one word record name held by the patient's name; a record two census patients could be is
   nobody's) and the same specimen word (kind_of() on the
-  specimen field: Blood, CSF, ..., Urine, Respiratory, Stool, Catheter tip, Wound, Fluid; every screen site matches
-  every other screen and a plain "screen"; a record whose specimen reads as no kind matches any kind) and a
+  specimen field: Blood, CSF, ..., Urine, Mycology, Respiratory, Stool, Catheter tip, Wound, Fluid; a screen site
+  matches only the same site or a plain "screen"; a culture without a kind (Isolate) is held only by a record without
+  one, and a record without a kind holds nothing else) and a
   collection date within DATE_TOL_DAYS (2) days either way. A Daily Report row or a line without "coll." is dated by
-  its file's (or the digest's) date. A record with no kind never holds a sterile site culture, nor anything when it
-  has no date either.
+  its file's (or the digest's: a 2 or 4 digit year, today when its header has no date) date, and holds only cultures
+  collected on or before that report date; an archive row without a
+  Collected date by its Sign-off, else First reported date. A record still without a date holds nothing.
 
-One line per culture: one patient, one specimen kind (every screen site one kind) and collection dates within 2 days
+One line per culture: one patient, one specimen kind (each screen site its own kind) and collection dates within 2 days
 of the culture's first date; every source that saw it listed once; the resistance word is a label, not part of the key:
   <room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]
 The kind is a fixed label, with ", <word>" for a carbapenem resistant or VRE row (e.g. "Rectal screen, CRE"), so no
 free text, no dose and no dash reaches the email. Names have hyphens turned into spaces. The key is "v" + the first 8
-hex of sha1("vital|pid|kind|first collection date") (kind "Screen" for every screen site): stable from day to day,
+hex of sha1("vital|pid|kind|first collection date"): stable from day to day,
 never a NEEDS YOU key. Chris dismisses a line
 by replying "<key>: <answer>" (or writing under the quoted line); recon_reply.py turns that into an Answered Items row
 and a key in the answered items is left out the next day.
@@ -88,6 +90,10 @@ SCREEN = (("Rectal screen", r"\brectal\b|\bperi.?rectal\b|\bperianal\b|\banal\b"
 OTHER = (("Urine", r"\burine\b|\bucx\b|\burinary\b"), ("Mycology", r"\bmycolog\w*|\bfung(?:al|us|i)\b"),
          ("Respiratory", r"\brespirat\w*|\bsput\w*|\bspx\b|\bdta\b|\btrache\w*|\bbal\b|"
                                                                   r"\bbronch\w*|\baspirate\b|\bsuction\b"),
+         ("Throat", r"\bthroat\b|\bpharyn\w*|\boral\b|\bmouth\b|\btongue\b"),
+         ("Genital", r"\bvagin\w*|\bcervi\w*|\bsemen\b|\burethr\w*|\bgenital\b|\bhvs\b"),
+         ("Ear", r"\bears?\b|\botic\b"), ("Eye", r"\beyes?\b|\bconjunctiv\w*|\bcorneal?\b"),
+         ("Bile", r"\bbile\b|\bbiliary\b|\bcholecyst\w*"),
          ("Stool", r"\bstool\b|\bc\.?\s?diff\w*"), ("Catheter tip", r"\btip\b|\bcatheter\b|\bcvc\b"),
          ("Wound", r"\bwound\b|\bpus\b|\bswabs?\b|\babscess\b|\btissue\b|\bbone\b|\bulcer\b"), ("Fluid", r"\bdrain\w*|\bfluid\b"))
 STERILE_KINDS = {k for k, _ in STERILE}
@@ -193,10 +199,11 @@ def kind_of(spec):
 
 
 def same_kind(a, b):
-    """Kinds match when equal, when either is unknown, or when both are screens (any site, or a plain screen)."""
+    """Kinds match when equal, when either is unknown, or when one is a plain "Screen" (no site) and the other any
+    screen site; two different screen sites (rectal, nasal, axillary, groin) never match."""
     if not a or not b or a == b:
         return True
-    return a.endswith("creen") and b.endswith("creen")
+    return a.endswith("creen") and b.endswith("creen") and "Screen" in (a, b)   # a plain screen matches any site
 
 
 def cr_word(t):
@@ -274,12 +281,13 @@ def feed_rows(feed_dir, pids, ref):
     return out
 
 
-def file_date(title, text):
+def file_date(title, text, ref=None):
     m = CX.FILE_RE.search(title or "")
     if m:
         return m.group(1)
-    m = re.search(r"(?:Culture Digest|Micro Digest|Daily Report)\*?\s+(\d{1,2})/(\d{1,2})/(\d{4})", text or "", re.I)
-    return "%04d-%02d-%02d" % (int(m.group(3)), int(m.group(2)), int(m.group(1))) if m else ""
+    m = re.search(r"(?:Culture Digest|Micro Digest|Daily Report)\*?\s+(\d{1,2}/\d{1,2}(?:/\d{2,4})?)", text or "", re.I)
+    d = CX.day(m.group(1), ref or dt.date.today()) if m else None
+    return d.isoformat() if d else ""
 
 
 EMAIL_SECTION = re.compile(r"^[A-Z][A-Z ,]+$")
@@ -339,15 +347,38 @@ def read_digest_email(text, ref):
     return out
 
 
-def records(archive_rows, digest_text, cultures_text, ref):
-    """Every record a seen culture is compared with: {mrn, patient, kind, collected, src}."""
+def archive_dates(path, ref):
+    """{SID: date} for archive rows without a readable Collected date: their Sign-off, else First reported date."""
+    rows = rows_of(load_json(path)) if path else []
+    hi = next((i for i, r in enumerate(rows) if r and r[0] == "SID"), None)
+    if hi is None:
+        return {}
+    h = {c: i for i, c in enumerate(rows[hi])}
+    out = {}
+    for r in rows[hi + 1:]:
+        r = r + [""] * len(h)
+        if not r[0] or (h.get("Collected") is not None and CX.day(r[h["Collected"]], ref)):
+            continue
+        for col in ("Sign-off", "First reported"):
+            d = CX.day(r[h[col]], ref) if h.get(col) is not None and r[h[col]] else None
+            if d:
+                out[r[0]] = d.isoformat()
+                break
+    return out
+
+
+def records(archive_rows, digest_text, cultures_text, ref, archive_path=None):
+    """Every record a seen culture is compared with: {mrn, patient, kind, collected, src}. An archive row without a
+    Collected date is dated by its Sign-off, else its First reported date; else it stays undated (holds nothing)."""
+    alt = archive_dates(archive_path, ref)
     recs = [{"mrn": a.get("mrn") or "", "patient": a.get("patient") or "", "kind": kind_of(a.get("specimen")),
-             "collected": a.get("collected"), "src": "archive"} for a in archive_rows]
+             "collected": a.get("collected") or alt.get(a.get("sid")), "src": "archive"} for a in archive_rows]
     files = []
     if digest_text:   # a WhatsApp form digest without its *Micro Digest* title still reads as one
         dg = digest_text if re.search(r"\*Micro Digest|\*Daily Report", digest_text) else \
             "*Micro Digest %s*\n%s" % (ref.strftime("%d/%m/%Y"), digest_text)
-        files.append(("digest", "", dg, file_date("", digest_text)))   # dated by its own header, not the added title
+        # dated by its own header (a 2 or 4 digit year), not by the added title; a header without a date: today
+        files.append(("digest", "", dg, file_date("", digest_text, ref) or ref.isoformat()))
     if cultures_text:
         lo = (ref - dt.timedelta(days=WINDOW_DAYS)).isoformat()
         for title, text in CX.split_files(cultures_text):
@@ -363,30 +394,31 @@ def records(archive_rows, digest_text, cultures_text, ref):
                  "collected": None, "src": src} for x in rep]
         for x in new:   # a Daily Report row or a line without "coll." is dated by its file or digest
             if not x["collected"]:
-                x["collected"] = fd or None
+                x["collected"], x["report_date"] = fd or None, True
         recs += new
     return recs
 
 
 def on_record(pid, it, recs):
-    """The source of the first record of this patient (rec["pids"]), kind and date that holds the culture, or None.
-    A record without a kind never holds a sterile site culture, and never anything when it has no date either."""
+    """The source of the first record that holds this culture, or None. A record holds it when it is this patient's
+    (rec["pids"]), has a date (its own, or its file's or digest's; an undated record holds nothing) within
+    DATE_TOL_DAYS, and has the same specimen kind; a record without a kind holds only a culture without one (an
+    "Isolate"), and an Isolate is held only by such a record."""
     d = it["collected"]
-    sterile = it["base"] in STERILE_KINDS
     for r in recs:
-        if pid not in r["pids"]:
+        if pid not in r["pids"] or not r["collected"]:
             continue
-        if not r["kind"] and (sterile or not r["collected"]):
-            continue
-        if r["kind"] and it["base"] != "Isolate" and not same_kind(r["kind"], it["base"]):
-            continue
-        if r["collected"]:
-            try:
-                rd = dt.date.fromisoformat(r["collected"])
-            except ValueError:
+        if it["base"] == "Isolate":
+            if r["kind"]:
                 continue
-            if abs((rd - d).days) > DATE_TOL_DAYS:
-                continue
+        elif not r["kind"] or not same_kind(r["kind"], it["base"]):
+            continue
+        try:
+            rd = dt.date.fromisoformat(r["collected"])
+        except ValueError:
+            continue
+        if abs((rd - d).days) > DATE_TOL_DAYS or (r.get("report_date") and d > rd):
+            continue   # a row dated by its report (file or digest) date cannot hold a culture collected after it
         return r["src"]
     return None
 
@@ -415,9 +447,9 @@ def vital_cultures(today, census, archive_path, digest_text=None, cultures_text=
     byp = {p["pid"]: p for p in pats}
     seen = register_rows(reg, set(byp), ref) + feed_rows(feed_dir, set(byp), ref)
     lo, hi = ref - dt.timedelta(days=WINDOW_DAYS), ref + dt.timedelta(days=1)
-    # one culture = one patient, one specimen kind (every screen site one kind) and collection dates within
+    # one culture = one patient, one specimen kind (each screen site its own) and collection dates within
     # DATE_TOL_DAYS of the culture's first date; the resistance word is only its label, never part of the key
-    fam = lambda b: "Screen" if b.endswith("creen") else b
+    fam = lambda b: b   # one kind per culture; screen sites stay apart (a rectal and a nasal screen are two cultures)
     seen = sorted((x for x in seen if lo <= x[1]["collected"] <= hi), key=lambda x: (x[0], fam(x[1]["base"]), x[1]["collected"]))
     groups = []
     for pid, it, src in seen:
@@ -428,7 +460,7 @@ def vital_cultures(today, census, archive_path, digest_text=None, cultures_text=
         g["items"].append(it)
         if src not in g["srcs"]:
             g["srcs"].append(src)
-    recs = records(arch, digest_text, cultures_text, ref)
+    recs = records(arch, digest_text, cultures_text, ref, archive_path)
     for r in recs:
         r["pids"] = record_pids(r, pats)
     counts = {k: sum(1 for r in recs if r["src"] == k) for k in ("archive", "digest", "daily file")}

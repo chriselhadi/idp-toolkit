@@ -21,7 +21,10 @@ Prints "CHECK <name> OK" per check; exit 1 on a failure; "VITAL CULTURES TESTS O
       round 4: a Daily Report row or undated line is dated by its file or digest date (an old one never masks); a
       record without a kind never holds a sterile site culture, nor anything when undated; Respiratory and Mycology
       are kinds; without an MRN the first and last names must match, siblings never do, two plausible patients
-      match neither; "Positive" with "Pending identification" stays positive; OXA-181, IMP, VanA
+      match neither; "Positive" with "Pending identification" stays positive; OXA-181, IMP, VanA;
+      round 5: screen sites must match (a plain screen matches any site); a culture without a kind (Isolate) is held
+      only by a dated record without a kind, and a record without a kind holds nothing else; an undated record holds
+      nothing (archive rows take their Sign-off or First reported date; a digest header with a 2 digit year or none)
   V2  recon.py: the section after SETTLED BY THE RUN with its [v...] keys, checks_R clean; NEEDS YOU (numbers, keys,
       text), RECON OK counts and every other section byte-identical with and without --archive; no section without
       the archive or when nothing is listed; recon_reply prev reads the same NEEDS YOU items plus the vital lines; a
@@ -209,9 +212,12 @@ ok("v1_feed_pattern_carbapenem_r", texts(vc(feed=[feed_row("P0003", "01/09/26", 
    == ["425 Charlie Tester Three | Respiratory, carbapenem R | collected 01/09/26 | seen in the Feed"])
 ok("v1_feed_empty_organisms_not_positive", n(vc(feed=[feed_row("P0003", "01/09/26", "Blood", "")])) == 0)
 CRE = reg1("05/09/26 Rectal screen", "Positive", "Klebsiella pneumoniae (CRE)")
-ok("v1_screens_match_any_site", n(vc(reg=CRE, cultures=daily("2026-09-06", block(
+# round 5: screen sites must match; only a plain "Screen" (no site) matches any site
+ok("v1_screen_sites_apart", n(vc(reg=CRE, cultures=daily("2026-09-06", block(
     "Alpha Tester One", "100001", ["- [SCREEN +] *Axilla screen* (SID _900111_, coll. _05/09_): *_K. pneumoniae_ (CRE)*"],
-    "06/09/2026")))) == 0 and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Nasal screen", "05/09")]))) == 0)
+    "06/09/2026")))) == 1 and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Nasal screen", "05/09", "MRSA")]))) == 1
+   and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "MDRO screen", "05/09")]))) == 0
+   and n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Perianal swab", "05/09")]))) == 0)
 ok("v1_screen_not_matched_by_blood", n(vc(reg=CRE, arch=archive([arch_row("900111", "Alpha Tester One", "100001", "Blood", "05/09")]))) == 1)
 ok("v1_patient_not_on_census_ignored", n(vc(reg=reg1("05/09/26 Blood cx", "Positive", "E. coli", key="Zulu Nobody | P0099 | 199999"),
                                             feed=[feed_row("P0099", "05/09/26", "Blood", "E. coli")])) == 0)
@@ -238,7 +244,7 @@ ok("v1_carbapenem_resistant_written_out", texts(vc(reg=reg1("05/09/26 Urine", "P
 one = vc(reg=reg1("05/09/26 Rectal screen", "Positive", "Klebsiella pneumoniae (CRE)"),
          feed=[feed_row("P0001", "06/09/26", "Rectal swab", "Klebsiella pneumoniae", "carbapenem R")])
 ok("v1_one_culture_one_line", texts(one) == ["708B Alpha Tester One | Rectal screen, CRE | collected 05/09/26 | seen in the Register, the Feed"]
-   and [x["key"] for x in one["lines"]] == [vital.vital_key("P0001", "Screen", "2026-09-05")], one)
+   and [x["key"] for x in one["lines"]] == [vital.vital_key("P0001", "Rectal screen", "2026-09-05")], one)
 one = vc(reg=reg1("05/09/26 Blood cx", "Positive", "Klebsiella pneumoniae"),
          feed=[feed_row("P0001", "05/09/26", "Blood", "Klebsiella pneumoniae", "CRE")])
 ok("v1_one_blood_one_line_strongest_reason", texts(one) == ["708B Alpha Tester One | Blood, CRE | collected 05/09/26 | seen in the Register, the Feed"]
@@ -282,7 +288,31 @@ for spec in ("Throat swab", "Ear", "Semen", "Leg", "Vaginal swab", "Site not spe
        n(vc(reg=BLOOD, arch=archive([arch_row("900101", "Alpha Tester One", "100001", spec, "05/09")]))) == 1)
 CRE_U = reg1("05/09/26 Urine cx", "Positive", "K. pneumoniae (CRE)")
 ok("v1_r4_kindless_undated_record_never_matches", n(vc(reg=CRE_U, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Semen", "")]))) == 1)
-ok("v1_r4_kindless_dated_record_holds_non_sterile", n(vc(reg=CRE_U, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Semen", "05/09")]))) == 0)
+ok("v1_r5_kindless_dated_record_never_holds_a_kind", n(vc(reg=CRE_U, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Semen", "05/09")]))) == 1)
+THROAT = reg1("05/09/26 Culture", "Positive", "K. pneumoniae (KPC)")   # a specimen that reads as no kind
+ok("v1_r5_isolate_not_held_by_a_kinded_record", texts(vc(reg=THROAT, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Blood", "05/09")]))) ==
+   ["708B Alpha Tester One | Isolate, KPC | collected 05/09/26 | seen in the Register"])
+ok("v1_r5_isolate_held_by_a_kindless_dated_record", n(vc(reg=THROAT, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Specimen", "05/09")]))) == 0
+   and n(vc(reg=THROAT, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Specimen", "")]))) == 1
+   and n(vc(reg=THROAT, arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Vaginal swab", "05/09")]))) == 1)
+ok("v1_r5_throat_is_a_kind", texts(vc(reg=reg1("05/09/26 Throat swab", "Positive", "K. pneumoniae (KPC)"),
+                                      arch=archive([arch_row("900101", "Alpha Tester One", "100001", "Vaginal", "05/09")]))) ==
+   ["708B Alpha Tester One | Throat, KPC | collected 05/09/26 | seen in the Register"])
+def arch_signoff(coll, signoff, first=""):
+    r = arch_row("900101", "Alpha Tester One", "100001", "Blood", coll)
+    r[13], r[15] = signoff, first
+    return archive([r])
+ok("v1_r5_undated_archive_row_holds_nothing", n(vc(reg=BLOOD, arch=arch_signoff("", ""))) == 1
+   and n(vc(reg=BLOOD, arch=arch_signoff("date not visible", ""))) == 1)
+ok("v1_r5_undated_archive_row_dated_by_signoff", n(vc(reg=BLOOD, arch=arch_signoff("", "07/09"))) == 0
+   and n(vc(reg=BLOOD, arch=arch_signoff("", "", "06/09"))) == 0 and n(vc(reg=BLOOD, arch=arch_signoff("", "20/08"))) == 1)
+EM_DR2 = "%s\n\nDAILY REPORT\n5001 Alpha Tester One: Blood: no growth\n"
+ok("v1_r5_report_row_never_holds_a_later_culture", n(vc(reg=reg1("07/09/26 Blood cx", "Positive", "E. coli"),
+                                                     cultures=daily("2026-09-06", DR_NG % "06/09/2026"))) == 1)
+ok("v1_r5_digest_two_digit_year", n(vc(reg=BLOOD, digest=EM_DR2 % "Culture Digest 06/09/26")) == 0
+   and n(vc(reg=BLOOD, digest=EM_DR2 % "Culture Digest 06/08/26")) == 1)
+ok("v1_r5_digest_without_date_is_today", n(vc(reg=BLOOD, digest=EM_DR2 % "Culture Digest")) == 0
+   and n(vc(reg=reg1("20/08/26 Blood cx", "Positive", "E. coli"), today="2026-08-30", digest=EM_DR2 % "Culture Digest")) == 1)
 ok("v1_r4_kinds", [vital.kind_of(x) for x in ("Respiratory", "Respiratory secretions", "Mycology", "Fungal culture", "Site not specified",
                                               "Thoracentesis fluid", "Knee aspirate", "Arthrocentesis", "Paracentesis", "Ventricular fluid",
                                               "Ascitic drain fluid")] ==

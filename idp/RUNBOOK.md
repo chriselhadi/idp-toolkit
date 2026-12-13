@@ -178,16 +178,20 @@ after SETTLED BY THE RUN.
   rows, RESULTS BY PATIENT `Name (MRN n)` and `- [TAG] <specimen> (coll. dd/mm ...)` lines of every tag, INCOMPLETE,
   NO UPDATE lines; the WhatsApp form too; PENDING PER RECAP and CULTURE ALERTS lines are not records) and the daily
   Cultures files of the last 14 days (`in/cultures.txt`; specimens and Daily Report rows). A Daily Report row or a
-  digest line without "coll." is dated by its file's or digest's date. The run log gives the records read (archive,
+  digest line without "coll." is dated by its file's or digest's date (see Matching). The run log gives the records read (archive,
   digest, daily files); recon warns when a digest was read but gave no record.
 - Matching: same patient (MRN equal, leading zeros ignored; never when both MRNs are known and differ; without an
-  MRN the same first and last name words, "Baby (X) Surname" read as X Surname, Mohamad/Mohammad/Mohammed,
-  Hussein/Hussain, Ahmad/Ahmed as one; a one word record name, an INCOMPLETE line, when it is in the patient's name; a
-  record that two census patients could be is nobody's, so siblings and twins never mask each other), same normalised
-  specimen word (Blood, CSF, ..., Urine, Mycology, Respiratory, Stool, Catheter tip, Wound, Fluid; every screen site
-  matches every other screen), collection date within 2 days either way. A record whose specimen reads as no kind
-  ("Site not specified", throat, ear ...) never holds a sterile site culture, and holds nothing when it has no date.
-- One line per culture (one patient, one kind, every screen site one kind, collection dates within 2 days of its first
+  MRN the same first and last name words, "Baby (X) Surname" read as X Surname (the naming the lists use for
+  newborns), Mohamad/Mohammad/Mohammed, Hussein/Hussain, Ahmad/Ahmed as one; a one word record name, an INCOMPLETE
+  line, when it is in the patient's name; a record that two census patients could be is nobody's, so siblings and
+  twins never mask each other), same normalised specimen word (Blood, CSF, ..., Urine, Mycology, Respiratory, Stool,
+  Catheter tip, Wound, Fluid; a screen site matches only the same site, rectal and perianal one site, axilla, groin,
+  nasal each their own, and a plain "screen" matches any site), collection date within 2 days either way. A culture
+  whose specimen reads as no kind ("Isolate": throat, bile, "culture") is held only by a dated record that has no
+  kind either; a record without a kind holds nothing else. A record without a date holds nothing: a Daily Report row
+  or digest line without "coll." takes its file's or digest's date (2 or 4 digit year; today when the digest header
+  has none) and holds only cultures collected on or before it (a report never precedes its sample), an archive row without a Collected date its Sign-off, else First reported date.
+- One line per culture (one patient, one kind, each screen site its own, collection dates within 2 days of its first
   date; every source once; the resistance word, the strongest when sources differ, is a label, not part of the key):
   `<room> <Name> | <kind> | collected dd/mm/yy | seen in the Register, the Feed [v<8 hex>]`; the kind is a fixed
   label, so no dose and no dash reaches the email (checks_R text gates it with the rest). Informational: not under
