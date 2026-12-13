@@ -364,6 +364,8 @@ python3 "$T/tests/test_recon_routing.py" "$I" "$W/recon_routing" "$W/stages/stag
 python3 "$T/tests/test_culture_alerts.py" "$I" "$W/culture_alerts" "$W/stages/stage" || fail culture_alerts "tests/test_culture_alerts.py failed"
 # ---------------- VITAL CULTURES in the ID Reconciliation email; no IDP Culture Alerts Drive file (Chris 13.12.2026) ----------------
 python3 "$T/tests/test_vital_cultures.py" "$I" "$W/vital_cultures" "$W/stages/stage" || fail vital_cultures "tests/test_vital_cultures.py failed"
+# Historical, unverified cultures (Chris 13.12.2026): own packet, tagged, clashes dropped, no leak; vs the code before it
+python3 "$T/tests/test_historical_cultures.py" "$I" "$W/historical_cultures" "$W/stages/stage" || fail historical_cultures "tests/test_historical_cultures.py failed"
 
 # ---------------- Run speedups (29.11.2026): ward rows link to their patient; coalesced Sheets ops, chkw-range ----------------
 python3 "$T/tests/test_speedups.py" "$I" "$W/speedups" || fail speedups "tests/test_speedups.py failed"

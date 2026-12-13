@@ -32,11 +32,11 @@ digits read, spaces or hyphens allowed; fewer than 5 or 10+ digits are not read 
 changes membership, and owns its patient over a cardio/neuro row only when it linked by MRN) or `wards.json`,
 `ams_spill.json`, `ams2_spill.json`, `edits_dl/`, `state.json`, `reg_Register.json` + `reg_History_*.json`,
 `roster.txt`, `as_today.json` (or `--as-missing`), `as_yday.json`, `last_delta_sent.txt` (dd.mm.yyyy),
-`email_today.txt`, `service_list.json`, `cultures.txt`, `cx_archive.json`, `reg_Verification.json`,
+`email_today.txt`, `service_list.json`, `cultures.txt`, `cx_archive.json`, `cx_historical.json`, `reg_Verification.json`,
 `feed_now/` (feed tabs, `review.json`, `rules.json`, `answered.json`), `recon_prev.txt`, `recon_reply.txt`,
 `roster_yday.txt`, `chain.txt` (the stdout of `drive_state.py unpackchain`, saved as it printed). Steps: feed snapshot (`in/feed_now` copied to `in/feed_before` before any feed
 write), parse_wards, parse_ams x2 + merge, edits collect, state_merge --find (report only), regjoin2,
-match.py, `out/day_updates.txt` and `out/app_handoffs.txt`, cultures.py, idp10 base, idp11 vqueue
+match.py, `out/day_updates.txt` and `out/app_handoffs.txt`, cultures.py, cultures_hist.py, idp10 base, idp11 vqueue
 (written to `out/vqueue.txt`), idp11 review, `recon_reply.py prev` (builds `in/recon_prev.json` from
 `in/recon_prev.txt`; an item without a key gets `"k" + sha1(text)[:8]`), recon_reply.py (when the reply
 is not empty), `recon_reply.py promote` (writes `out/promote_ops.json` and `in/active_rules.txt`, the
@@ -441,6 +441,45 @@ it into a warning (use it only when a miss is a toolkit fault, and say so in the
 
 The sections below are the older procedure and history; where they disagree with this section, this
 section wins.
+
+## Historical, unverified cultures (Chris 13.12.2026)
+
+The Daily Cultures Archive workbook has a tab `Historical (unverified)` beside `Finalised results`: older culture rows
+(about 6,500) in the same columns A to Q as `Finalised results` (see `cultures.ARCHIVE_COLS`), then R, and column S
+reading `Unverified historical: <source>`. They are patient history, never a current result.
+
+- **Gather.** Read `'Historical (unverified)'!A1:S7000` of the Daily Cultures Archive with `get_values` (the same
+  workbook as `in/cx_archive.json`) and save the result as it came back to `in/cx_historical.json`. When the read
+  fails or the tab is not there, save the error text as it came back (or an empty file): prep turns it into a
+  `[note]` run item. Leave the file out only when the gather step was not run at all: an absent file means "not
+  gathered", nothing is read or written, and the run is exactly as before.
+- **prep** (`cultures_hist.py`, after cultures.py; never a stage failure) reads the tab, by its header row when there
+  is one, else by position; column S gives the source (`source not given` when blank). A row needs a patient (name or
+  MRN) and a specimen or a result; no SID is needed. A row is **dropped as a clash** when `Finalised results`
+  (`in/cx_archive.json`) or a daily Cultures file (`in/cultures.txt`) has a row for the same patient (MRN when both
+  rows have one, else the name, case and spacing folded), the same specimen kind (`cultures.family`; two `other`
+  specimens compare by their text) and a collection date within 2 days, or the same SID: Finalised always wins. A
+  historical row without a collection date never clashes. The rows left for **census patients, matched by MRN only**
+  (a row without an MRN never reaches a packet) go to `out/cultures_historical.txt`: headed `HISTORICAL, UNVERIFIED`,
+  then the rule line, then per patient `=== <room> <name> (<pid>, MRN <mrn>): n historical, unverified` and one line
+  per specimen, `<dd/mm/yyyy> <specimen> <organisms or result> (R ..; S ..) (unverified historical: <source>)
+  [SID x, row n]` (the year is kept: an old culture must not read as this year's). Counts and rows in
+  `out/cultures_historical.json`. The step line: `historical cultures: HISTORICAL cultures read: N rows, M for census
+  patients, K dropped as clashes`.
+- **Never** in `out/cultures.json`, `out/cultures_packets.txt`, the Feed Cultures rows, the culture alerts, the vital
+  cultures, the coverage gate, membership, age or room: only the two files above read them.
+- **Synthesis rule.** Historical rows are patient history for the Recap, the WhatsApp Handout and the ID list. Any
+  text written from one keeps the literal tag `(unverified historical: <source>)`, with the date as dd/mm/yyyy;
+  write them as `micro` lines (`<dd/mm/yyyy> <specimen> <result> (unverified historical: <source>)`, the micro
+  grammar accepts it), not in the 160-character `micro_recap`. A historical row never replaces, contradicts or
+  updates a Finalised or daily result. validate_synth warns (never an error) on a synthesis text of a census patient
+  that quotes one of that patient's historical rows (its SID, or an organism with its collection date) without the
+  words `unverified historical`: `WARN historical tag: <pid> quotes a historical, unverified culture ...`. Fix the
+  text; the warning is advisory because a date and organism can match a current result by chance.
+- **Run items and run log.** A missing, empty or unreadable tab, a tab with no culture rows, or any error: a `[note]`
+  run item (RUN NOTES of the run log, never the email), and the packet says `not read today: <why>`. A read that
+  fills the whole range (7000 rows): a `[note]` to widen the range. post appends the counts line `HISTORICAL cultures
+  read: N rows, M for census patients, K dropped as clashes` to `out/run_log.txt` (only when prep read the file today).
 
 ## Fellow-edited service list text (Chris, 06.12.2026)
 
