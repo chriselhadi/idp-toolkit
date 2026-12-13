@@ -178,6 +178,80 @@ def list_date_from(subject, msg_date, filenames=()):
     return recv or subj
 
 
+# 13.12.2026: a list whose table is only in the quoted (replied-to or forwarded) part is dated by that quoted
+# message's own header block (Sent: / Date: and Subject: AS List dd.mm.yyyy), never by the reply's Date header.
+QHDR_RE = re.compile(r"(?:<b>\s*|<span[^>]*>\s*)?From:\s*(?:</b>|</span>)?|-{3,}\s*Forwarded message\s*-{3,}", re.I)
+MONTHS = {m: i + 1 for i, m in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"))}
+
+
+def _header_lines(html):
+    """The quoted header block as text lines: <br>, </p>, </div> and </tr> end a line; tags dropped, entities read."""
+    from html import unescape
+    t = re.sub(r"(?i)<br\s*/?>|</p>|</div>|</tr>", "\n", html)
+    t = unescape(re.sub(r"<[^>]+>", " ", t)).replace("\xa0", " ")
+    return [re.sub(r"[ \t]+", " ", l).strip() for l in t.splitlines() if l.strip()]
+
+
+def header_date(v):
+    """A quoted Sent:/Date: value to an ISO date, as written (no zone change: Outlook's Sent: is the sender's local
+    time). 'Saturday, December 12, 2026 7:54 AM', 'Sat, Dec 12, 2026 at 7:54 AM', '12 December 2026', RFC 2822; a
+    numeric date only when day and month cannot be swapped (13/12/2026 yes, 05/12/2026 no). None when unreadable."""
+    v = v or ""
+    m = re.search(r"\b([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})\b", v)       # December 12, 2026
+    order = (2, 1, 3)
+    if not m or m.group(1)[:3].lower() not in MONTHS:
+        m = re.search(r"\b(\d{1,2})\s+([A-Za-z]{3,9})\.?,?\s+(\d{4})\b", v)    # 12 December 2026 / 12 Dec 2026
+        order = (1, 2, 3)
+    if m and m.group(order[1])[:3].lower() in MONTHS:
+        try:
+            return dt.date(int(m.group(order[2])), MONTHS[m.group(order[1])[:3].lower()], int(m.group(order[0]))).isoformat()
+        except ValueError:
+            return None
+    m = re.search(r"\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b", v)
+    if m and (int(m.group(1)) > 12 or int(m.group(2)) > 12 or m.group(1) == m.group(2)):
+        return _date_in(m.group(0))
+    return None
+
+
+def quoted_header(block_html):
+    """(sent_date, subject_date) of one quoted header block; either may be None."""
+    sent = subj = None
+    for l in _header_lines(block_html[:8000])[:15]:
+        k = re.match(r"(Sent|Date|Subject)\s*:\s*(.*)", l, re.I)
+        if not k:
+            continue
+        if k.group(1).lower() in ("sent", "date") and sent is None:
+            sent = header_date(k.group(2)) or "?"
+        elif k.group(1).lower() == "subject" and subj is None:
+            subj = _date_in(k.group(2)) or ""
+    return (None if sent in (None, "?") else sent), (subj or None)
+
+
+def quoted_rows(quoted):
+    """The quoted html split at each quoted header block (nested replies/forwards); the segment whose table gives the
+    most rows (ties: the outermost) wins. Returns (rows, sent_date, subject_date)."""
+    cuts = [m.start() for m in QHDR_RE.finditer(quoted)]
+    cuts = [0] + [c for c in cuts if c > 0] + [len(quoted)]
+    best = ([], None, None)
+    for a, b in zip(cuts, cuts[1:]):
+        seg = quoted[a:b]
+        rows = rows_from_html(seg)
+        if len(rows) > len(best[0]):
+            best = (rows, *quoted_header(seg))
+    return best
+
+
+def quoted_list_date(sent, subj):
+    """(list_date, reason): the quoted list's own date, or None with the reason it has none."""
+    if not sent and not subj:
+        return None, "the quoted part has no readable Sent:/Date: date and no dated subject"
+    if not sent:
+        return None, "the quoted part has no readable Sent:/Date: date (subject dated %s)" % subj
+    if subj and subj != sent:
+        return min(sent, subj), "the quoted Sent: date %s and its subject date %s disagree" % (sent, subj)
+    return sent, ""
+
+
 ONCE_REGIMEN = re.compile(r"\bONCE\s+(?:DAILY|A\s+DAY|WEEKLY|A\s+WEEK)\b")
 
 
@@ -262,7 +336,7 @@ def main(inp, outp):
     msg = load_message(inp)
     subject = msg.get("subject", ""); sender = msg.get("from", ""); date = msg.get("date", "")
     recv = _received_date(date)
-    tried = []; cands = []
+    tried = []; cands = []; quoted_dates = {}
     for part in msg.walk():
         ct = part.get_content_type(); fn = part.get_filename() or ""; fl = fn.lower()
         if part.is_multipart(): continue
@@ -295,7 +369,9 @@ def main(inp, outp):
                 cands.append((2 if not fn else sheet_prio, rows_from_html(fresh), label, fdate))
                 if quoted:
                     tried.append(label + " (quoted part)")
-                    cands.append((5, rows_from_html(quoted), label + " (quoted part)", None))
+                    qrows, qsent, qsubj = quoted_rows(quoted)
+                    quoted_dates[label + " (quoted part)"] = (qsent, qsubj)
+                    cands.append((5, qrows, label + " (quoted part)", None))
             elif ct == "text/plain" and not fn:
                 txt = payload.decode(part.get_content_charset() or "utf-8", "replace")
                 cut = re.search(r"^(>|-----Original Message-----|On .{5,80} wrote:|From: )", txt, re.M)
@@ -310,10 +386,16 @@ def main(inp, outp):
     list_date = fdate if (fdate and fdate == recv) else list_date_from(subject, date, ())
     out = {"subject": subject, "from": sender, "date": date, "list_date": list_date, "received_date": recv,
            "filename_date": fdate, "source_used": src, "sources_tried": tried, "n_rows": len(rows), "patients": patients}
+    if src in quoted_dates:   # 13.12.2026: rows only in the quoted part: the quoted message's own date, never the reply's
+        qsent, qsubj = quoted_dates[src]
+        out["list_date"], why = quoted_list_date(qsent, qsubj)
+        out["quoted"] = {"sent_date": qsent, "subject_date": qsubj, "reason": why}
     jdump(out, outp)
     print("AS list %s: %d order rows, %d patients (%d standing, %d once-only), source=%s" % (
         out["list_date"], len(rows), len(patients), sum(1 for p in patients if not p["once_only"]),
         sum(1 for p in patients if p["once_only"]), src))
+    if "quoted" in out:
+        print("note: rows from the quoted part, dated %s by its own header%s" % (out["list_date"], ("; " + out["quoted"]["reason"]) if out["quoted"]["reason"] else ""))
     if fdate and fdate != recv:
         print("note: chosen file is dated %s but the email arrived %s" % (fdate, recv))
     print("sources tried:", ", ".join(tried) or "none")

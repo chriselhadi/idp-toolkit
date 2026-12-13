@@ -255,6 +255,17 @@ a reset doc's floor until it seeds; `_on`, `_was`: the day and the morning snaps
 the last AS list}. A same-day re-run, with the same or other inputs, recomputes from `_was`, so it gives what a
 first run on its inputs would. An app-removed patient is off the census and never counted.
 
+**AS gate on a quoted list (13.12.2026, `as_gate.py`, `parse_as.py`).** A list whose rows come only from the
+quoted part of a reply or forward (`source=inline html (quoted part)`) is dated by the quoted message's own header
+block (`Sent:` or `Date:`, read as written, and the `Subject: AS List dd.mm.yyyy` date), never by the reply's Date
+header or its `Re: AS List <today>` subject: parse_as writes that date as `list_date` and the evidence under `quoted`.
+It is today's list only when that date is today. Quoted from another day (a reply that quotes yesterday's list, even
+byte-identical to it), with no readable date, or with a `Sent:` date and a subject date that disagree, it was not
+received today: `AS GATE WAIT` (exit 3) with the reason (`list quoted from <date>, not today`), so the search goes
+on and at 08:00 the run goes to `--as-missing`. A reply carrying its own table above the quote, an original sent
+today, and a reply or forward quoting a list sent today pass as before; an as_today.json parsed before this rule
+with a quoted source WAITs until parse_as is re-run.
+
 **AS list deadline (rule C).** No AS list by 08:00 Beirut: `run.py prep --as-missing`. match.py takes
 rooms from `in/as_yday.json` (or the state's last list), changes no membership from it and computes no
 delta; build.py renders the one-line Delta Report `AS list dd.mm.yyyy not received by 08:00; delta follows
