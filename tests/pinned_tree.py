@@ -327,7 +327,7 @@ def without_vital_cultures(outputs):
                     if out and out[-1] == "":
                         out.pop()
                     continue
-                if l.startswith("VITAL CULTURES records read:"):
+                if l.startswith("VITAL CULTURES "):   # the records read and digest sites unknown lines
                     continue
                 for i, rx in enumerate(_RUN_LOG_REWORDED):
                     m = rx.match(l)

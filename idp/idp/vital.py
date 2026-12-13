@@ -44,9 +44,10 @@ On record (never questioned), all compared the same way:
   never; without an MRN the same first and last name words (name_tokens: "Baby (X)" read as X, a small table of
   spelling variants), or a one word record name held by the patient's name; a record two census patients could be is
   nobody's); kinds that meet (kinds_of gives every kind a specimen field names, "Throat/nose" two; kinds_meet: any
-  shared kind; screen sites apart; a plain screen meets any site only on the Culture Digest; covers: an archive or
-  daily-file record holds a sterile site culture only by naming that site, a multi-site screen only by naming every
-  site; record_kinds: a record's unknown site word is its own kind, only an unspecified wording is kind-less); a
+  shared kind; screen sites apart; a plain screen meets any site only on the Culture Digest; on_record: an archive or
+  daily-file record holds a sterile site culture only by naming that site, a multi-site screen only when the
+  patient's records together name every site; record_kinds: a record's unknown site word is its own kind, which on
+  the Culture Digest also holds a sterile site culture; only an unspecified wording is kind-less); a
   collection date within
   DATE_TOL_DAYS (2) days either way. A culture on a recent Culture Digest is never questioned: a dated digest record
   holds a culture without a kind, and a digest record whose site is unspecified holds any. Elsewhere a culture without a kind
@@ -83,9 +84,10 @@ import cultures as CX  # noqa: E402
 WINDOW_DAYS = 14
 DATE_TOL_DAYS = 2
 
-STERILE = (("Blood", r"\bblood\b(?!\s+pressure)|\bb\.?cx\w*|\bbc\b|\bb/c\b|\bh/c\b|\bbactec\b|\bh[a\u00e9e]?[e\u00e9]?mocult\w*"),
-           ("CSF", r"\bcsf\b|\blp\b|\blumbar\s+puncture\b|\bspinal\s+fluid\b|\bevd\b|\bventricular\s+(?:drain|fluid)\b|\bshunt\b(?!\s+tip)"),
-           ("Pleural fluid", r"\bpleural\b|\bthoracentesis\b"), ("Peritoneal fluid", r"\bascit\w*|\bperitone\w*|\bparacentesis\b"),
+STERILE = (("Blood", r"\bblood\b(?!\s+pressure)|\b(?:an)?aerobic\s+bottles?\b|\bp(?:a)?ediatric\s+bottles?\b|\bb\.?cx\w*|\bbc\b|\bb/c\b|\bh/c\b|\bbactec\b|\bh[a\u00e9e]?[e\u00e9]?mocult\w*"),
+           ("CSF", r"\bcsf\b|\bcerebro.?spinal\b|\blp\b|\blumbar\s+puncture\b|\bspinal\s+fluid\b|\bevd\b|\bventricular\s+(?:drain|fluid)\b|\bshunt\b(?!\s+tip)"),
+           ("Pleural fluid", r"\bpleural\b|\bthoracentesis\b|\bempyema\b|\bchest\s+(?:tube|drain)\b"),
+           ("Peritoneal fluid", r"\bascit\w*|\bperitone\w*|\bparacentesis\b|\bpd\s+(?:fluid|effluent)\b|\bdialysate\b"),
            ("Joint fluid", r"\bsynovi\w*|\bjoint\b|\barthrocentesis\b|\b(?:knee|hip|shoulder|ankle|elbow|wrist)\s+(?:aspirate|fluid|tap)\b"),
            ("Pericardial fluid", r"\bpericardi\w*"))
 SCREEN = (("Rectal screen", r"\brectal\b|\bperi.?rectal\b|\bperianal\b|\banal\b"), ("Nasal screen", r"\bnasal\b|\bnose\b|\bnares\b"),
@@ -102,8 +104,9 @@ OTHER = (("Urine", r"\burine\b|\bucx\b|\burinary\b"), ("Mycology", r"\bmycolog\w
                    r"\bhands?\b|\bfingers?\b|\bcoccyx\b|\bbuttocks?\b|\bgluteal\b|\bknee\b|\bhip\b"))
 # generic words: a kind only when the specimen names no specific one ("Rectal and nose screen" is two sites, not a
 # plain screen; "Throat swab" is a throat)
-GENERIC = (("Blood", r"\b(?:peripheral|central)\s+sets?\b|\bsets?\s+(?:i{1,3}|iv|[1-4])\b"),   # "Peripheral set I"
-           ("Screen", r"\bscreens?\b|\bscreening\b|\bmdro\b|\bsurveillance\b"), ("Wound", r"\bswabs?\b"),
+# a blood culture's bottle and set words: blood only when the specimen names nothing else ("Drain fluid (set 1)" is fluid)
+GENERIC_BLOOD = re.compile(r"\b(?:peripheral|central)\s+sets?\b|\bsets?\s+(?:i{1,3}|iv|[1-4])\b|\b(?:an)?aerobic\b")   # a bare "bottle" is not blood
+GENERIC = (("Screen", r"\bscreens?\b|\bscreening\b|\bmdro\b|\bsurveillance\b"), ("Wound", r"\bswabs?\b"),
            ("Fluid", r"\bdrain\w*|\bfluid\b|\baspirate\b"))
 SCREEN_KINDS = {k for k, _ in SCREEN} | {"Screen"}
 STERILE_KINDS = {k for k, _ in STERILE}
@@ -203,15 +206,20 @@ def kinds_of(spec):
     """Every specimen kind a specimen field names (a set of fixed labels: "Throat/nose" is {Throat, Nasal screen});
     the generic words (screen, swab, drain, fluid, aspirate) only when no specific kind is named; empty when none."""
     low = (spec or "").lower()
+    bare = re.sub(r"\(\s*label\b[^)]*\)", " ", low)   # "Axilla/inguinal (label: pus swab)": the site, not the label
+    if bare != low and any(re.search(rx, bare) for _, rx in STERILE + SCREEN + OTHER):
+        low = bare
     found = {lab for lab, rx in STERILE + SCREEN + OTHER if re.search(rx, low)}
     if "Wound" in found and not re.search(r"\bscreen", low):   # "Axillary abscess pus" is a wound, not a screen
         found -= {k for k, _ in SCREEN}
     if not found:
         found = {lab for lab, rx in GENERIC if re.search(rx, low)}
+    if not found and GENERIC_BLOOD.search(low):
+        found = {"Blood"}
     return frozenset(found)
 
 
-UNSPECIFIED = re.compile(r"not\s+specified|unspecified|not\s+legible|illegible|unknown|^[\W_]*$", re.I)
+UNSPECIFIED = re.compile(r"not\s+specified|unspecified|not\s+legible|illegible|unknown|not\s+written|\bliq\b|^[\W_]*$", re.I)
 SITE_STOP = {"left", "right", "prior", "cx", "culture", "cultures", "specimen", "sample", "the", "of", "and", "from", "site",
              "outpatient", "repeat", "second", "first", "new", "old"}
 
@@ -234,19 +242,6 @@ def kind_of(spec):
         if lab in k:
             return lab
     return ""
-
-
-def covers(seen, rec):
-    """Archive and daily-file records hold a culture only on its decisive kinds: a culture naming a sterile site is held
-    only by a record naming that sterile site ("Blood culture CVC" is not held by a "CVC tip"); a screen of several
-    sites only by a record naming every one of them; other cultures on any shared kind (kinds_meet)."""
-    st = {k for k, _ in STERILE} & seen
-    if st:
-        return bool(st & rec)
-    sites = seen & {k for k, _ in SCREEN}
-    if sites:
-        return sites <= rec
-    return True
 
 
 def kinds_meet(seen, rec, plain_screen_any_site):
@@ -455,32 +450,57 @@ def records(archive_rows, digest_text, cultures_text, ref, archive_path=None):
 
 
 def on_record(pid, it, recs):
-    """The source of the first record that holds this culture, or None. A record holds it when it is this patient's
-    (rec["pids"]), has a date (an undated record holds nothing; a date taken from a report holds only cultures
-    collected on or before it) within DATE_TOL_DAYS, and its kinds meet the culture's (kinds_meet; a plain screen of
-    the Culture Digest meets any screen site). A culture without a kind (an Isolate) is held by a record without a
-    kind, or by any dated record of the Culture Digest; a Culture Digest record without a kind holds any culture: a
-    culture on a recent digest is never questioned. Any other record without a kind holds nothing else."""
+    """The source of the first record that holds this culture, or None. Every record must be this patient's
+    (rec["pids"]) and dated (an undated record holds nothing; a date taken from a report holds only cultures collected
+    on or before it) within DATE_TOL_DAYS. Then:
+      Culture Digest records (a culture on a recent digest is never questioned): any shared kind (kinds_meet; a plain
+      screen meets any screen site); an unspecified site (no kind) holds any culture; a site word the table lacks
+      ("Site:<word>") holds a sterile site culture or a culture without a kind, never a screen or another named kind;
+      any dated digest record holds a culture without a kind (an Isolate).
+      Archive and daily-file records: a culture naming a sterile site only by a record naming that sterile site; a
+      screen of several sites only when the patient's records together (within the tolerance) name every site (the
+      archive files one site per row); other cultures on any shared kind; an Isolate only by a record without a kind;
+      a record without a kind holds nothing else."""
     d = it["collected"]
+    seen = it["kinds"]
+    sterile = seen & STERILE_KINDS
+    sites = seen & {k for k, _ in SCREEN}
+    union = set()
     for r in recs:
         if pid not in r["pids"] or not r["collected"]:
-            continue
-        if not it["kinds"]:
-            if r["kinds"] and r["src"] != "digest":
-                continue
-        elif not r["kinds"]:
-            if r["src"] != "digest":   # a Culture Digest record without a kind ("Site not specified") holds any kind
-                continue
-        elif not kinds_meet(it["kinds"], r["kinds"], r["src"] == "digest"):
-            continue
-        elif r["src"] != "digest" and not covers(it["kinds"], r["kinds"]):
             continue
         try:
             rd = dt.date.fromisoformat(r["collected"])
         except ValueError:
             continue
         if abs((rd - d).days) > DATE_TOL_DAYS or (r.get("report_date") and d > rd):
-            continue   # a row dated by its report (file, digest, sign-off) date cannot hold a culture collected after it
+            continue
+        rk = r["kinds"]
+        if r["src"] == "digest":
+            if not seen or not rk:
+                return r["src"]
+            if all(k.startswith("Site:") for k in rk):
+                if sterile:
+                    return r["src"]
+                continue
+            if kinds_meet(seen, rk, True):
+                return r["src"]
+            continue
+        if not seen:
+            if not rk:
+                return r["src"]
+            continue
+        if not rk or not kinds_meet(seen, rk, False):
+            continue
+        if sterile:
+            if sterile & rk:
+                return r["src"]
+            continue
+        if sites:
+            union |= rk & sites
+            if sites <= union:
+                return r["src"]
+            continue
         return r["src"]
     return None
 
@@ -526,6 +546,8 @@ def vital_cultures(today, census, archive_path, digest_text=None, cultures_text=
     for r in recs:
         r["pids"] = record_pids(r, pats)
     counts = {k: sum(1 for r in recs if r["src"] == k) for k in ("archive", "digest", "daily file")}
+    counts["digest sites unknown"] = sum(1 for r in recs if r["src"] == "digest" and r["kinds"]
+                                         and all(k.startswith("Site:") for k in r["kinds"]))
     lines, nrec = [], 0
     order = {"Register": 0, "Feed": 1}
     for g in sorted(groups, key=lambda g: ((byp[g["pid"]].get("room") or "~"), g["pid"], g["d"], g["fam"])):

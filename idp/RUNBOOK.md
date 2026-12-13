@@ -193,9 +193,14 @@ after SETTLED BY THE RUN.
   own; a plain "screen" meets any site only on the Culture Digest, elsewhere only a plain screen). An archive or
   daily-file record holds a culture only on its decisive kinds: a sterile site culture only when the record names
   that sterile site ("Blood culture CVC" is not held by a "CVC tip", "Blood & urine" not by a "Urine"), a screen of
-  several sites only when the record names every site; a digest record on any shared kind. A record's site word that
-  the table lacks is its own kind (it meets only the same word); only an unspecified wording ("Site not specified",
-  "Unspecified site", "sample not legible", "?") leaves a record without a kind. Wound also covers leg, thigh, calf,
+  several sites only when the patient's records within the tolerance together name every site (the archive files one
+  site per row); a digest record on any shared kind. A record's site word that the table lacks is its own kind (it
+  meets only the same word; on the Culture Digest it also holds any sterile site culture, never a screen, and the run
+  log counts it as "digest sites unknown" so the table can be extended); only an unspecified wording ("Site not
+  specified", "Unspecified site", "sample not legible", "type not written", LIQ, "?") leaves a record without a kind.
+  A "(label: ...)" annotation is not read as the site when the rest names one. Sterile site synonyms: cerebrospinal;
+  chest tube, empyema; PD fluid, PD effluent, dialysate; aerobic, anaerobic and paediatric bottles; "set N", aerobic
+  and anaerobic read as blood only when nothing else is named, and a bare "bottle" is not blood. Wound also covers leg, thigh, calf,
   arm, hand, finger, coccyx, buttock, gluteal, knee and hip surfaces (a knee or hip aspirate, fluid or tap is joint
   fluid); KT is a catheter; a shunt tip is a catheter tip, not CSF; "blood pressure" is not blood. Collection date
   within 2 days either way.

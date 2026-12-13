@@ -700,6 +700,9 @@ def main():
         rc_ = vit.get("records") or {}
         log += ["VITAL CULTURES records read: archive %d, digest %d, daily files %d (a digest that was read but gives 0 "
                 "records means its format was not understood)" % (rc_.get("archive", 0), rc_.get("digest", 0), rc_.get("daily file", 0))]
+        if rc_.get("digest sites unknown"):
+            log += ["VITAL CULTURES digest sites unknown: %d (digest specimen words the kind table lacks: extend vital.py)"
+                    % rc_["digest sites unknown"]]
     al = os.path.join(os.path.dirname(os.path.abspath(a.out)), "culture_alerts.txt")
     if os.path.isfile(al):
         try:
