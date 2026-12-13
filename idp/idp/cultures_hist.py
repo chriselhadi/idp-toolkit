@@ -5,9 +5,10 @@
         [--archive in/cx_archive.json] [--cultures in/cultures.txt]
 
 The Daily Cultures Archive workbook has a tab 'Historical (unverified)' beside 'Finalised results': older culture
-rows in the same columns A to Q (cultures.ARCHIVE_COLS: SID, Patient, DOB, MRN, Unit, Specimen, Collected, Status,
-Result, Organism, AST S, AST R, AST notes, Sign-off, Daily Report no., First reported, Last updated), then R, and
-column S reading 'Unverified historical: <source>'. The gather saves 'Historical (unverified)'!A1:S7000 (get_values)
+rows in 19 columns A to S: SID, Patient, DOB, MRN, Unit, Specimen, Collected, Status, Result, Organism(s), AST S,
+AST R, AST notes, Sign-off, Daily Report no., First reported, Last updated (as cultures.ARCHIVE_COLS; header names
+matched by col_key: case, spacing, punctuation and a trailing '(s)' ignored), Stage, and Source (column S) reading
+'Unverified historical: <source>'. SID is blank on the historical rows. The gather saves 'Historical (unverified)'!A1:S7000 (get_values)
 as in/cx_historical.json.
 
 Rows:
@@ -110,21 +111,29 @@ def load_values(path):
     return None, "unreadable (not a get_values JSON): %s" % " ".join(txt.split())[:120]
 
 
+def col_key(h):
+    """A header name folded for matching: case, spacing, punctuation and a trailing '(s)' ignored
+    ('Organism(s)' = 'Organism', 'AST  s' = 'AST S', 'Daily Report no' = 'Daily Report no.')."""
+    t = re.sub(r"\(s\)\s*$", "", str(h or "").strip().lstrip("'").casefold())
+    return re.sub(r"[^a-z0-9]+", "", t)
+
+
 def _cell(r, i):
     return str(r[i]).strip().lstrip("'") if i is not None and i < len(r) and r[i] is not None else ""
 
 
 def parse_rows(rows, ref):
     """The historical rows (dicts) of the tab's values."""
-    known = {h.casefold(): h for h in CX.ARCHIVE_COLS}
+    known = {col_key(h): h for h in CX.ARCHIVE_COLS}
+    known.update({col_key("Organisms"): "Organism"})
     head_i, idx = None, None
     for i, r in enumerate(rows[:20]):
         cells = [str(c).strip().lstrip("'") for c in r]
-        if (cells and cells[0] == "SID") or sum(1 for c in cells if c.casefold() in known) >= 3:
+        if (cells and cells[0] == "SID") or sum(1 for c in cells if col_key(c) in known) >= 3:
             head_i, idx = i, {}
             for j, c in enumerate(cells):
-                if c.casefold() in known and known[c.casefold()] not in idx:
-                    idx[known[c.casefold()]] = j
+                if col_key(c) in known and known[col_key(c)] not in idx:
+                    idx[known[col_key(c)]] = j
             break
     if idx is None:
         idx = {h: j for j, h in enumerate(CX.ARCHIVE_COLS)}
@@ -206,6 +215,27 @@ def build_index(verified):
     return ix
 
 
+def dedupe(rows):
+    """One line per identical printed specimen of one patient (same MRN, date, specimen, organisms, result, AST):
+    the sources merged into one tag ('a; b'), the sheet rows and SIDs kept. Returns (rows, number merged away)."""
+    out, seen, merged = [], {}, 0
+    for h in rows:
+        k = (h["mrn"], h["collected"], h["specimen"], tuple(h["organisms"]), h["result"], h["ast_s"], h["ast_r"])
+        if k not in seen:
+            seen[k] = dict(h, rows=[h["row"]], sids=[h["sid"]] if h["sid"] else [])
+            out.append(seen[k])
+            continue
+        g, merged = seen[k], merged + 1
+        g["rows"].append(h["row"])
+        if h["sid"] and h["sid"] not in g["sids"]:
+            g["sids"].append(h["sid"])
+        if h["hist_source"] not in g["hist_source"].split("; "):
+            g["hist_source"] += "; " + h["hist_source"]
+    for g in out:
+        g["sid"] = ", ".join(g["sids"])
+    return out, merged
+
+
 def hist_line(h):
     """'<dd/mm/yyyy|undated> <specimen> <organisms or result> (R ..; S ..) (unverified historical: <source>)'."""
     d = h["collected"]
@@ -247,7 +277,8 @@ def run(src, census_path, out, date, archive="", cultures_txt=""):
         res["undated"] += 0 if h["collected"] else 1
         if h["mrn"] in mrns:
             keep.append(h)
-    res["read"], res["census"] = len(hist), len(keep)
+    keep, res["merged"] = dedupe(keep)
+    res["read"], res["census"] = len(hist), len(keep) + res["merged"]
     res["census_patients"] = len({h["mrn"] for h in keep})
     res["rows"] = keep
     lines = [HEADER, RULE, ""]
@@ -261,7 +292,8 @@ def run(src, census_path, out, date, archive="", cultures_txt=""):
             continue
         lines.append("=== %s %s (%s, MRN %s): %d historical, unverified" % (c.get("room") or "?", c.get("name") or "",
                                                                          c.get("pid") or "?", mrn, len(mine)))
-        lines += ["  %s  [SID %s, row %d]" % (hist_line(h), h["sid"] or "-", h["row"]) for h in mine]
+        lines += ["  %s  [SID %s, row%s %s]" % (hist_line(h), h["sid"] or "-", "s" if len(h["rows"]) > 1 else "",
+                                                ", ".join(str(x) for x in h["rows"])) for h in mine]
     os.makedirs(out, exist_ok=True)
     open(os.path.join(out, OUT_TXT), "w", encoding="utf-8").write("\n".join(lines) + "\n")
     json.dump(res, open(os.path.join(out, OUT_JSON), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
@@ -313,8 +345,9 @@ def prep_step(work, date, log_dir=None):
             pass
     notes = [log_line(res) + ("" if res.get("status") == "ok" else " (not read: %s)" % res.get("why"))]
     if res.get("status") == "ok":
-        notes.append("out/%s: %d line(s) for %d census patient(s), %d row(s) without an MRN not matched"
-                     % (OUT_TXT, res.get("census", 0), res.get("census_patients", 0), res.get("no_mrn", 0)))
+        notes.append("out/%s: %d line(s) for %d census patient(s) (%d identical row(s) merged), %d row(s) without an "
+                     "MRN not matched" % (OUT_TXT, len(res.get("rows") or []), res.get("census_patients", 0),
+                                          res.get("merged", 0), res.get("no_mrn", 0)))
     items = run_items(res)
     if log_dir:
         try:
@@ -382,8 +415,9 @@ def tag_warnings(mod, census_path):
                 d = h.get("collected") or ""
                 dates = ["%s/%s/%s" % (d[8:10], d[5:7], d[0:4]), "%s/%s/%s" % (d[8:10], d[5:7], d[2:4]),
                          "%s/%s" % (d[8:10], d[5:7])] if d else []
-                sid = (h.get("sid") or "").strip()
-                hit = (len(sid) >= 4 and re.search(r"(?<!\d)%s(?!\d)" % re.escape(sid), t)) or any(
+                sids = [x for x in (h.get("sids") or [(h.get("sid") or "").strip()]) if len(x) >= 4]
+                sid = ", ".join(sids)
+                hit = any(re.search(r"(?<!\d)%s(?!\d)" % re.escape(x), t) for x in sids) or any(
                     len(o) >= 4 and o.lower() in t.lower() and any(x in t for x in dates) for o in h.get("organisms") or [])
                 if hit:
                     out.append("historical tag: %s quotes a historical, unverified culture (row %s%s) without "

@@ -5,12 +5,15 @@ Usage: test_historical_cultures.py <toolkit idp/idp dir> <workdir> <stage dir of
 Prints "CHECK <name> OK" per check; exit 1 on the first failure (HIST_ALL=1 lists every failure);
 "HISTORICAL CULTURES TESTS OK" at the end.
 
-  U1-U9   cultures_hist.run on a synthetic tab with a header row: rows without a SID kept, a row without a patient
+  U1-U11  cultures_hist.run on a synthetic tab with a header row: rows without a SID kept, a row without a patient
           left out, column S read as the source ('source not given' when blank), ISO and dd/mm/yyyy dates; clashes
           dropped (same MRN + kind + date within 2 days of a 'Finalised results' row; name-only against a daily Cultures
           file; same SID; 'other' specimens by their text), a 3-day gap and another kind kept (Finalised wins); rows of
           non-census patients and rows without an MRN never in the packet; the packet format (header, rule line,
-          dd/mm/yyyy, every specimen line tagged); the counts line; cultures.json inputs untouched
+          dd/mm/yyyy, every specimen line tagged); the counts line; cultures.json inputs untouched; the tab's real
+          19-column header ('Organism(s)', 'Stage', 'Source'): organisms read from J and printed, the warning fires on
+          an untagged quote by organism and date (SID blank); identical printed rows of one patient: one line, sources
+          merged into one tag
   P1-P2   a tab without a header row read by position; 7000 rows read: a [note] that the range may be cut off
   A1-A7   run.py's prep hook: file absent (nothing written, a stale packet removed, no run item); an empty file, an
           empty values list, an error text, a JSON without values, a header-only tab, a broken census: a [note]
@@ -22,8 +25,9 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure (HIST_ALL=1 list
           line at the end of out/run_log.txt; against the same stage with the file absent every other file is
           byte-identical (cultures.json, cultures_packets.txt, the Feed ops, culture alerts, recon, census, state,
           cards); the historical organism appears in no other file; an unreadable tab: a [note] in the run log;
-          the documented route (a NEW patient's one_liner and a WA line, tagged) passes build and post, reaches the
-          Recap and the WhatsApp Handout, no Feed culture tab, and every copy anywhere keeps the tag; a tagged line in
+          the documented route (a NEW patient's one_liner, a carried patient's one_liner with its CHANGES entry, a WA
+          line, tagged) passes build and post, reaches the Recap and the WhatsApp Handout, the Feed Patients one_liner
+          cells and the Evolution log with the tag, no Feed culture tab, and every copy anywhere keeps the tag; a tagged line in
           micro stops build at validate_synth
   D1      against the code before this change (commit pinned in tests/pinned_tree.py), with in/cx_historical.json
           absent: run.py prep, build and post give byte-identical files
@@ -152,6 +156,32 @@ ok("u8_every_line_tagged", len(spec_lines) == 7 and all("(unverified historical:
 ok("u9_log_line_and_inputs_untouched", H.log_line(res) == "HISTORICAL cultures read: 14 rows, 7 for census patients, 4 dropped as clashes"
    and open(os.path.join(U, "cx_archive.json"), "rb").read() == arch_before
    and sorted(os.listdir(os.path.join(U, "out"))) == ["cultures_historical.json", "cultures_historical.txt"])
+
+# U10: the tab's real 19-column header (J is 'Organism(s)', R 'Stage', S 'Source'), SID blank as on the real tab
+REAL_HEAD = ["SID", "Patient", "DOB", "MRN", "Unit", "Specimen", "Collected", "Status", "Result", "Organism(s)", "AST S", "AST R",
+             "AST notes", "Sign-off", "Daily Report no.", "First reported", "Last updated", "Stage", "Source"]
+rr_ = ["", "Bravo Tester Two", "01/01/1960", "100002", "ICU4B", "Blood", "11/03/2021", "Final", "GNB seen", "Historicus realis | Historicus alter",
+       "Mero", "Cipro", "", "14/03/2021", "", "", "", "final", "Unverified historical: Old ledger"]
+J(os.path.join(U, "real.json"), {"values": [REAL_HEAD, rr_]})
+r10 = H.run(os.path.join(U, "real.json"), os.path.join(U, "census.json"), os.path.join(U, "out_real"), "2026-09-07")
+pk10 = open(os.path.join(U, "out_real", "cultures_historical.txt"), encoding="utf-8").read()
+ok("u10_real_header_organisms", r10["census"] == 1 and r10["rows"][0]["organisms"] == ["Historicus realis", "Historicus alter"]
+   and "  11/03/2021 Blood Historicus realis; Historicus alter (R Cipro; S Mero) (unverified historical: Old ledger)  [SID -, row 2]" in pk10
+   and "GNB seen" not in pk10, (r10["rows"], pk10))
+shutil.copy(os.path.join(U, "census.json"), os.path.join(U, "out_real", "census.json"))
+m10 = types.SimpleNamespace(SYNTH={"P0002": {"one_liner": "60M; Hx: BCx 11/03/2021 Historicus realis; IM: none."}}, WA={}, SIGNED_OFF={})
+w10 = H.tag_warnings(m10, os.path.join(U, "out_real", "census.json"))
+ok("u10_warning_fires_by_organism_and_date", len(w10) == 1 and w10[0].startswith("historical tag: P0002 quotes") and "SID" not in w10[0], w10)
+ok("u10_header_keys", H.col_key("Organism(s)") == H.col_key("organism") and H.col_key(" AST  s ") == H.col_key("AST S")
+   and H.col_key("Daily Report no") == H.col_key("Daily Report no."))
+# U11: identical printed rows of one patient: one line, the sources merged into one tag
+dup = [REAL_HEAD, rr_, rr_[:18] + ["Unverified historical: Second ledger"], rr_]
+J(os.path.join(U, "dup.json"), {"values": dup})
+r11 = H.run(os.path.join(U, "dup.json"), os.path.join(U, "census.json"), os.path.join(U, "out_dup"), "2026-09-07")
+pk11 = open(os.path.join(U, "out_dup", "cultures_historical.txt"), encoding="utf-8").read()
+ok("u11_identical_rows_merged", r11["census"] == 3 and r11["merged"] == 2 and len(r11["rows"]) == 1
+   and "(unverified historical: Old ledger; Second ledger)  [SID -, rows 2, 3, 4]" in pk11
+   and sum(1 for l in pk11.splitlines() if l.startswith("  ")) == 1, pk11)
 
 # ======================================================================= P positional, capped
 J(os.path.join(U, "pos.json"), {"values": ROWS[1:3]})
@@ -295,17 +325,26 @@ ok("s6_unreadable_is_a_run_note", all(un[s][0] == 0 and "STAGE FAIL" not in un[s
 LROW = hrow(sid="700201", patient="Lima Tester Ten", mrn="100010", spec="Urine", coll="03/02/2019", org="Historicus limae",
             tag="Unverified historical: Bench book 2019")
 HX = "Hx: UCx 03/02/2019 Historicus limae (unverified historical: Bench book 2019)"
+AROW = hrow(patient="Alpha Tester One", mrn="100001", spec="Urine", coll="04/02/2019", org="Historicus alphae",
+            tag="Unverified historical: Ward register")
+HX2 = "Hx: UCx 04/02/2019 Historicus alphae (unverified historical: Ward register)"
 
 
 def route(field):
     def f(dd):
-        write(os.path.join(dd, "in", "cx_historical.json"), json.dumps({"values": [HEAD, LROW]}))
+        write(os.path.join(dd, "in", "cx_historical.json"), json.dumps({"values": [HEAD, LROW, AROW]}))
         p = os.path.join(dd, "synth_delta.py")
         t = open(p, encoding="utf-8").read()
         if field == "micro":
             t += "\nNEW['P0013']['micro'] = [%r]\nNEW['P0013']['micro_recap'] = 'UCx 03/02/2019 Historicus limae'\n" % HX.replace("Hx: UCx", "03/02/2019 UCx")
         else:
             t += "\nNEW['P0013']['one_liner'] = NEW['P0013']['one_liner'].replace('; IM:', '; %s; IM:')\nWA['P0013'] = WA['P0013'] + [%r]\n" % (HX, HX)
+            # a carried patient's one_liner gains the history: a CHANGES entry, as any change (evolve, Evolution log)
+            old = [l for l in open(os.path.join(dd, "synth_base.py"), encoding="utf-8").read().split("'P0001'", 1)[1].splitlines()
+                   if "'one_liner':" in l][0].split("'one_liner': ", 1)[1].rstrip(",")
+            t += ("_old = %s\n_new = _old.replace('; IM:', '; %s; IM:')\nDELTA['P0001']['one_liner'] = _new\n"
+                  "CHANGES = {'P0001': [{'field': 'one_liner', 'kind': 'AMENDED', 'old': _old, 'new': _new, "
+                  "'source': 'Daily Cultures Archive, Historical (unverified)'}]}\n" % (old, HX2))
         open(p, "w", encoding="utf-8").write(t)
     return f
 
@@ -316,6 +355,10 @@ po = rt["post"][1]
 ok("s7_on_the_cards", all(HX in po[f].decode() for f in ("out/recap_email.txt", "out/wa_handout.txt")),
    [f for f in ("out/recap_email.txt", "out/wa_handout.txt") if HX not in po[f].decode()])
 fd = json.loads(po["out/feed/feed_desired.json"])
+ok("s7_tag_survives_in_feed_patients_one_liner", sum(1 for r in fd.get("Feed Patients") or [] if any(isinstance(c, str) and (HX in c or HX2 in c) for c in r)) == 2,
+   [r[:14] for r in fd.get("Feed Patients") or []][:3])
+ev = po.get("out/evolution.json", b"").decode()
+ok("s7_tag_survives_in_the_evolution_log", HX2 in ev and "Daily Cultures Archive, Historical (unverified)" in ev, ev[:600])
 ok("s7_no_feed_culture_row", not any("Historicus" in json.dumps(v) for k, v in fd.items() if k != "Feed Patients"), list(fd))
 bad = []
 for k, v in po.items():

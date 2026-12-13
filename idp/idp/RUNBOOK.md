@@ -449,8 +449,11 @@ section wins.
 ## Historical, unverified cultures (Chris 13.12.2026)
 
 The Daily Cultures Archive workbook has a tab `Historical (unverified)` beside `Finalised results`: older culture rows
-(about 6,500) in the same columns A to Q as `Finalised results` (see `cultures.ARCHIVE_COLS`), then R, and column S
-reading `Unverified historical: <source>`. They are patient history, never a current result.
+(3,776 on 13.12.2026) in 19 columns A to S: `SID, Patient, DOB, MRN, Unit, Specimen, Collected, Status, Result,
+Organism(s), AST S, AST R, AST notes, Sign-off, Daily Report no., First reported, Last updated, Stage, Source`, the
+first 17 as in `Finalised results` (`cultures.ARCHIVE_COLS`; header names are matched with case, spacing,
+punctuation and a trailing `(s)` ignored, so `Organism(s)` is `Organism`), column S (`Source`) reading `Unverified
+historical: <source>`. SID is blank on the historical rows. They are patient history, never a current result.
 
 - **Gather.** Read `'Historical (unverified)'!A1:S7000` of the Daily Cultures Archive with `get_values` (the same
   workbook as `in/cx_archive.json`) and save the result as it came back to `in/cx_historical.json`. When the read
@@ -467,7 +470,8 @@ reading `Unverified historical: <source>`. They are patient history, never a cur
   (a row without an MRN never reaches a packet) go to `out/cultures_historical.txt`: headed `HISTORICAL, UNVERIFIED`,
   then the rule line, then per patient `=== <room> <name> (<pid>, MRN <mrn>): n historical, unverified` and one line
   per specimen, `<dd/mm/yyyy> <specimen> <organisms or result> (R ..; S ..) (unverified historical: <source>)
-  [SID x, row n]` (the year is kept: an old culture must not read as this year's). Counts and rows in
+  [SID x, row n]` (identical printed rows of one patient are one line, their sources merged into one tag `a; b`,
+  `rows n, m`) (the year is kept: an old culture must not read as this year's). Counts and rows in
   `out/cultures_historical.json`. The step line: `historical cultures: HISTORICAL cultures read: N rows, M for census
   patients, K dropped as clashes`.
 - **Never** in `out/cultures.json`, `out/cultures_packets.txt`, the Feed Cultures rows, the culture alerts, the vital
