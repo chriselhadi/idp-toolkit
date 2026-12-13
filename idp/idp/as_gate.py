@@ -54,12 +54,14 @@ def main():
             print("AS GATE WAIT: the AS list is in a forwarded message (%s): %s; not received today (%s)"
                   % (src, fw.get("reason") or "list forwarded from %s, not today" % fd, dmy)); return 3
         note = "; forwarded, dated %s" % fd
-    elif src.endswith("(quoted part)") and (a.get("quoted") or reply):
+    elif src.endswith("(quoted part)") and (a.get("quoted") or {}).get("original"):
+        note = "; %s" % a["quoted"]["note"]   # a bare <blockquote> in an original message: the rule below, as before
+    elif src.endswith("(quoted part)"):   # never the received-today rule below
         q = a.get("quoted")
         qd = a.get("list_date") if q else None
         pre = "AS GATE WAIT: the AS list is only in the quoted part of the email (%s): " % src
         if not q:
-            print(pre + "the quoted part carries no date (parsed before 13.12.2026: re-run parse_as); not received today")
+            print(pre + "the quoted part carries no date (parsed before this rule: re-run parse_as); not received today")
             return 3
         if q.get("reason") or not qd:
             print(pre + "%s; not received today (%s)" % (q.get("reason") or "no date", dmy)); return 3

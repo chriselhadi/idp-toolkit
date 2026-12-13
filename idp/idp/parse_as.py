@@ -345,7 +345,8 @@ def quoted_list_date(sent, subj, why=""):
 # them all; a pharmacist's own list e-mail is an original message or carries an attachment. Evidence of a reply or
 # forward: In-Reply-To or References, a reply/forward subject prefix, a forwarded message attached (message/rfc822),
 # or in the body an 'On ... wrote:' line, an original/forwarded-message line, or a header block (consecutive label
-# lines with a From and a Sent/Date label). A bare <blockquote>, a lone 'From:' line, a rule of underscores or
+# lines with a From, a Sent/Date and a Subject label), or a mail client's reply/forward marker around the
+# quoted part (any QUOTE_RE marker but a bare <blockquote>, which Gmail also uses to indent). A bare <blockquote>, a lone 'From:' line, a rule of underscores or
 # '--- x ---' are not evidence: an original message with them is read exactly as before.
 REPLY_SUBJ_RE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)*(?:re|res|rif|r|fw|fwd|tr|wg|aw|rv|sv|vs|i|enc|vb|doorst|pd|رد|إعادة توجيه|تحويل)"
                            r"\s*(?:\[\d+\]|\(\d+\))?\s*[:：]", re.I)
@@ -363,7 +364,8 @@ def _body_evidence(lines):
         if k and len(run) < 10:
             run.append(k.group(1).lower())
             continue
-        if any(x in FROM_LABELS for x in run) and any(x in SENT_LABELS for x in run):
+        if any(x in FROM_LABELS for x in run) and any(x in SENT_LABELS for x in run) \
+                and any(x in SUBJ_LABELS for x in run):   # a quoted header names its subject; a letterhead need not
             return "a quoted header block"
         run = [k.group(1).lower()] if k else []
     return ""
@@ -381,6 +383,18 @@ def reply_evidence(msg, subject, htmls, plains, forwarded=False):
     if body:
         why.append(body)
     return ", ".join(why)
+
+
+def client_quote_marker(html):
+    """True when the html holds a mail client's reply/forward marker: any QUOTE_RE match but a bare <blockquote> (a
+    <blockquote> with type="cite" or class gmail_quote counts)."""
+    for m in QUOTE_RE.finditer(html):
+        if not m.group(0).lower().startswith("<blockquote"):
+            return True
+        tag = html[m.start():html.find(">", m.start()) + 1].lower()
+        if 'type="cite"' in tag or "gmail_quote" in tag:
+            return True
+    return False
 
 
 def _walk(part, inner=None):
@@ -475,7 +489,7 @@ def main(inp, outp):
     msg = load_message(inp)
     subject = msg.get("subject", ""); sender = msg.get("from", ""); date = msg.get("date", "")
     recv = _received_date(date)
-    tried = []; cands = []; quoted_dates = {}; htmls = []; plains = []; fwd_dates = {}; has_fwd = False
+    tried = []; cands = []; quoted_dates = {}; htmls = []; plains = []; fwd_dates = {}; has_fwd = False; marked = set()
     for part, inner in _walk(msg):
         ct = part.get_content_type(); fn = part.get_filename() or ""; fl = fn.lower()
         if part.is_multipart(): continue
@@ -514,6 +528,8 @@ def main(inp, outp):
                 tried.append(label)
                 cands.append((2 if not fn else sheet_prio, rows_from_html(fresh), label, fdate))
                 if quoted:
+                    if client_quote_marker(html):
+                        marked.add(label + " (quoted part)")
                     tried.append(label + " (quoted part)")
                     qrows, qsent, qsubj, qwhy = quoted_rows(quoted)
                     quoted_dates[label + " (quoted part)"] = (qsent, qsubj, qwhy)
@@ -548,10 +564,13 @@ def main(inp, outp):
     if src in fwd_dates:   # 13.12.2026: the list is in a forwarded message: that message's date
         out["list_date"], why = fwd_dates[src]
         out["forwarded"] = {"date": out["list_date"], "reason": why}
-    if src in quoted_dates and rep:   # 13.12.2026: rows only in the quoted part of a reply: its own header's date
+    if src in quoted_dates and (rep or src in marked):   # 13.12.2026: rows only in the quoted part: its own header's date
         qsent, qsubj, qwhy = quoted_dates[src]
         out["list_date"], why, note = quoted_list_date(qsent, qsubj, qwhy)
         out["quoted"] = {"sent_date": qsent, "subject_date": qsubj, "reason": why, "note": note}
+    elif src in quoted_dates:   # only a bare <blockquote> (Gmail indent) in an original message: its own list, as before
+        out["quoted"] = {"original": True, "reason": "", "note": "a bare <blockquote> in an original message (no reply "
+                         "evidence, no mail client quote marker): read as the message's own list"}
     jdump(out, outp)
     print("AS list %s: %d order rows, %d patients (%d standing, %d once-only), source=%s" % (
         out["list_date"], len(rows), len(patients), sum(1 for p in patients if not p["once_only"]),

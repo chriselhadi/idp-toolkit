@@ -42,6 +42,12 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "AS GATE QUOTED
       it passes. A header written as a table (Arabic labels) between a Gmail quote of today and yesterday's table
       WAITs, also inside a further blockquote. Forward detection: an Arabic Outlook for Mac forward
       ('إعادة توجيه:'), an Italian 'I:' forward, a Thunderbird Italian forward on its own: WAIT
+  Q15 review round 5. A list only inside a mail client's reply/forward marker (divRplyFwdMsg with appendonsend,
+      gmail_quote, Apple 'Begin forwarded message:' blockquote type=cite) is dated by its quoted header even with no
+      other reply evidence (unknown subject prefix, no In-Reply-To, header in Swedish, Polish, Russian, Turkish,
+      Czech, Greek or Chinese): WAIT. Original messages whose body carries From/Date-style lines without a Subject
+      (a list footer, html or plain; Arabic letterhead lines; a From/Date report table; Italian 'Da:/Data:' lines):
+      OK, as on main
   D1  against the code before this change (pinned): every fixture whose list is not from a quoted part, not a reply and
       not a forward (no message/rfc822 part)
       gives a byte-identical as_today.json and the same gate result
@@ -377,7 +383,7 @@ for nm, kw in (("q14_orig_gmail_indent_bq", dict(html='<div>List:</div><blockquo
                ("q14_orig_plain_underscore", dict(plain="AS list\n" + "_" * 20 + "\n" + PT)),
                ("q14_orig_plain_dashes", dict(plain="--- AS list ---\n" + PT))):
     a, rc, msg = mk(nm, ORIG, **kw)
-    ok(nm + "_ok", rc == 0 and "reply" not in a and "quoted" not in a, (rc, msg, a.get("source_used")))
+    ok(nm + "_ok", rc == 0 and "reply" not in a and ("quoted" not in a or a["quoted"].get("original") is True), (rc, msg, a.get("source_used")))
 Y12 = "Sat, 12 Dec 2026 07:54:00 +0200"
 inner = mk("", "AS List 12.12.2026", html=KINDLY + table(ROWS_A), date_hdr=Y12, inner_only=True)
 inner_x = mk("", "AS List 12.12.2026", html=KINDLY, atts=[("AS list.xlsx", xlsx(ROWS_A))], date_hdr=Y12, inner_only=True)
@@ -411,6 +417,45 @@ for nm, subj, html in (("q14_ar_mac_fwd", "إعادة توجيه: AS List 12.12.
                        ("q14_ext_tag_enc", "[EXTERNAL] ENC: AS List", KINDLY + table(ROWS_A))):
     a, rc, msg = mk(nm, subj, html=html)
     ok(nm + "_wait", rc == 3 and msg.startswith("AS GATE WAIT"), (rc, msg, a.get("source_used")))
+
+# Q15 review round 5
+def olhdr(L, sentval, subj="AS List 12.12.2026", hr=True):
+    f, sl, t, su = L
+    return (('<div id="appendonsend"></div><hr style="display:inline-block;width:98%" tabindex="-1">' if hr else "")
+            + '<div id="divRplyFwdMsg" dir="ltr"><font face="Calibri" style="font-size:11pt" color="#000000">'
+            '<b>%s</b> Pharmacy &lt;pharmacy@example.invalid&gt;<br><b>%s</b> %s<br><b>%s</b> Ward<br><b>%s</b> %s</font>'
+            '<div>&nbsp;</div></div>' % (f, sl, sentval, t, su, subj))
+
+
+LANGS = {"sv": ("Från:", "Skickat:", "Till:", "Ämne:"), "pl": ("Od:", "Wysłano:", "Do:", "Temat:"),
+         "ru": ("От:", "Отправлено:", "Кому:", "Тема:"),
+         "tr": ("Kimden:", "Gönderildi:", "Kime:", "Konu:"), "cs": ("Od:", "Odesláno:", "Komu:", "Předmět:"),
+         "el": ("Από:", "Στάλθηκε:", "Προς:", "Θέμα:"),
+         "zh": ("发件人:", "发送时间:", "收件人:", "主题:")}
+Q15 = []
+for lg in ("sv", "pl", "ru", "tr"):
+    for hr in (False, True):
+        Q15.append(("q15_fwd_%s_subjtoday%s" % (lg, "_hr" if hr else ""), ORIG, KINDLY + olhdr(LANGS[lg], "Saturday, December 12, 2026 7:54 AM", hr=hr) + table(ROWS_A)))
+Q15 += [("q15_tr_outlook_fwd_ILT", "İLT: AS List 12.12.2026", KINDLY + olhdr(LANGS["tr"], "12 Aralık 2026 Cumartesi 07:54") + table(ROWS_A)),
+        ("q15_cs_outlook_fwd_PR", "PŘ: AS List 12.12.2026", KINDLY + olhdr(LANGS["cs"], "sobota 12. prosince 2026 7:54") + table(ROWS_A)),
+        ("q15_el_outlook_fwd", "ΠΡΘ: AS List 12.12.2026", KINDLY + olhdr(LANGS["el"], "Σάββατο, 12 Δεκεμβρίου 2026 7:54 πμ") + table(ROWS_A)),
+        ("q15_zh_outlook_fwd", "转发: AS List 12.12.2026", KINDLY + olhdr(LANGS["zh"], "2026年12月12日 7:54") + table(ROWS_A)),
+        ("q15_tr_outlook_fwd_subj_undated", "İLT: AS List", KINDLY + olhdr(LANGS["tr"], "12 Aralık 2026 Cumartesi 07:54") + table(ROWS_A)),
+        ("q15_gmailquote_noattr_subjtoday", ORIG, KINDLY + '<div class="gmail_quote"><blockquote class="gmail_quote">' + table(ROWS_A) + "</blockquote></div>"),
+        ("q15_apple_fwd_noheaders", ORIG, KINDLY + '<div>Begin forwarded message:</div><blockquote type="cite">' + table(ROWS_A) + "</blockquote>")]
+for nm, subj, html in Q15:
+    a, rc, msg = mk(nm, subj, html=html)
+    ok(nm + "_wait", rc == 3 and a["source_used"] == "inline html (quoted part)" and "quoted" in a and not a["quoted"].get("original"), (rc, msg))
+for nm, kw in (("q15_orig_listfooter", dict(html=KINDLY + table(ROWS_A) + "<div>--<br>From: AS distribution list<br>Date: 13.12.2026<br>Unsubscribe: list@example.invalid</div>")),
+               ("q15_orig_listfooter_plain", dict(plain="AS list\n" + PT + "\n--\nFrom: AS distribution list\nDate: 13.12.2026\nTo unsubscribe: x\n")),
+               ("q15_orig_ar_header_lines", dict(html="<div>من: الصيدلية</div><div>التاريخ: 13.12.2026</div>"
+                                                 "<div>إلى: العناية المركزة</div>" + table(ROWS_A))),
+               ("q15_orig_report_header_table", dict(html="<table><tr><td>From:</td><td>Pharmacy Department</td></tr><tr><td>Date:</td><td>13.12.2026</td></tr></table>" + table(ROWS_A))),
+               ("q15_orig_it_lines", dict(plain="Da: Farmacia\nData: 13/12/2026\n\n" + PT))):
+    a, rc, msg = mk(nm, ORIG, **kw)
+    ok(nm + "_ok", rc == 0 and "reply" not in a and "quoted" not in a, (rc, msg, a.get("reply")))
+a, rc, msg = mk("q15_orig_gmail_indent_bq_marked", ORIG, html='<div>List:</div><blockquote style="margin:0 0 0 40px;border:none;padding:0px">' + table(ROWS_A) + "</blockquote>")
+ok("q15_bare_blockquote_original_ok", rc == 0 and a["quoted"].get("original") is True and a["list_date"] == "2026-12-13", (rc, msg))
 
 # D1 against the code before this change: non-quoted, non-reply fixtures are byte-identical
 import pinned_tree  # noqa: E402

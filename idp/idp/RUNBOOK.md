@@ -277,10 +277,15 @@ Reply guard: a message is a reply or forward when it has an In-Reply-To or Refer
 subject prefix (`Re:`, `RE:`, `RES:`, `RIF:`, `R:`, `Fw:`, `Fwd:`, `TR:`, `WG:`, `AW:`, `RV:`, `SV:`, `VS:`, `I:`, `ENC:`,
 `VB:`, `Doorst:`, `PD:`, Arabic `رد:`, `إعادة توجيه:`, `تحويل:`, after any `[EXTERNAL]`-style tags), a forwarded message
 attached (message/rfc822), or in its body an `On ... wrote:` line (and its localized forms), an original or
-forwarded-message line, or a quoted header block (consecutive label lines with a From and a Sent/Date label, also in
-French, German, Dutch, Italian, Spanish and Arabic). A bare `<blockquote>` (Gmail indent), a lone `From:`/`De:` line, a
-rule of underscores or a `--- x ---` line are not evidence: an original message with them is read exactly as before
-(no false WAIT on an original). parse_as writes the evidence as `reply`. For a reply or forward an inline or
+forwarded-message line, or a quoted header block (consecutive label lines with a From, a Sent/Date and a Subject
+label, also in French, German, Dutch, Italian, Spanish and Arabic). A bare `<blockquote>` (Gmail indent), a lone
+`From:`/`De:` line, From/Date lines without a Subject (a list footer, a letterhead, a report header table), a rule of
+underscores or a `--- x ---` line are not evidence: an original message with them is read exactly as before (no false
+WAIT on an original). A table inside a mail client's reply/forward marker (any quote marker but a bare `<blockquote>`:
+`divRplyFwdMsg`, `appendonsend`, `gmail_quote`, an Outlook border-top, Outlook for Mac and Thunderbird containers, a
+`<blockquote type="cite">`) is always a quoted list, dated by its own quoted header whatever the subject or header
+language; with no readable date it WAITs. A list labelled `quoted part` never takes the received-today rule, except a
+bare `<blockquote>` in an original message (`quoted.original` in as_today.json), which is read as before. parse_as writes the evidence as `reply`. For a reply or forward an inline or
 plain-text table outside the quote is not taken as today's list: `AS GATE WAIT: reply or forward without an attachment
 dated today or a readable quoted date: fetch the attachment or wait`. A pharmacist's own list e-mail is an original
 message or carries an attachment; a reply with only an inline table needs a human look, the run then searches again
