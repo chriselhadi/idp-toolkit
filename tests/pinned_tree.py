@@ -36,9 +36,15 @@ EMAIL_RULE_2 = '            if SIGNOFF.search(ln) and names_line(ln, rec.get("na
 EMAIL_RULE_3 = '    if block and not any(_in_block(l["name"], a) for l in block["lines"] for a in [rec.get("name", "")] + rec.get("aliases", [])):\n'
 
 
+OLD_REMOVAL_CAUSE = "def removal_cause(rec, pid, svc, emails, block"   # the signature that carried the email rules
+
+
 def without_email_removals(src):
-    """The source of an old match.py with removal_cause rules (2) and (3) switched off (`if False:`); raises when either
-    line is not there exactly once."""
+    """The source of an old match.py with removal_cause rules (2) and (3) switched off (`if False:`). A match.py without
+    the old removal_cause signature (this change or later) comes back unchanged; one with it raises when either line is
+    not there exactly once."""
+    if OLD_REMOVAL_CAUSE not in src:
+        return src
     for line in (EMAIL_RULE_2, EMAIL_RULE_3):
         if src.count(line) != 1:
             raise RuntimeError("pinned_tree: the email removal line is in the old match.py %d times, not once: %r"

@@ -232,11 +232,13 @@ if OLD and OFF:
     ok("d1_pinned_tree_has_the_old_rules", pinned_tree.EMAIL_RULE_2 in om and pinned_tree.EMAIL_RULE_3 in om)
     ok("d1_pinned_tree_off_has_neither", "pinned_tree: no email removals" in open(os.path.join(OFF, "match.py"), encoding="utf-8").read()
        and pinned_tree.EMAIL_RULE_2 not in open(os.path.join(OFF, "match.py"), encoding="utf-8").read())
-    try:
-        pinned_tree.without_email_removals("no such lines\n")
-        ok("d1_patch_fails_loudly", False, "without_email_removals accepted a match.py without the lines")
+    try:   # an old removal_cause without the two lines: loud, never a silent no-op
+        pinned_tree.without_email_removals(pinned_tree.OLD_REMOVAL_CAUSE + ", extra=None):\n    return None, None\n")
+        ok("d1_patch_fails_loudly", False, "without_email_removals accepted an old removal_cause without the lines")
     except RuntimeError:
         ok("d1_patch_fails_loudly", True)
+    cur = open(os.path.join(I, "match.py"), encoding="utf-8").read()   # this change and later pins: nothing to switch off
+    ok("d1_patch_leaves_new_code_unchanged", pinned_tree.without_email_removals(cur) == cur)
     old = {k: run_match(OLD, "old_" + k, *v[:2], email=v[2], today_svc=v[3], edits=v[4], extra_state=v[5]) for k, v in CASES.items()}
     off = {k: run_match(OFF, "off_" + k, *v[:2], email=v[2], today_svc=v[3], edits=v[4], extra_state=v[5]) for k, v in CASES.items()}
     # what the old code did: the very removals this change takes out
