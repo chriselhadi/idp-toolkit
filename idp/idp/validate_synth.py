@@ -217,6 +217,29 @@ def short_course_warnings(mod, cens, today, list_date):
     return out
 
 
+def wa_issue_order_warnings(mod):
+    """PR 68 review (Chris 14.12.2026): the WhatsApp Handout puts each numbered issue's own On: line under it only when
+    the numbered WA lines line up with the synth issues (wa_align.alignment: as many lines as issues, each issue with a
+    drug line shares a word with its own line, the written order scores best). Advisory WARN lines, never an error, for
+    a card of two or more numbered lines that do not line up while an issue has a drug line: fix the WA order or
+    numbering (or the issues) before the build, else the card keeps the single On: line."""
+    import wa_align
+    out = []
+    for pid, lines in (getattr(mod, "WA", {}) or {}).items():
+        e = (getattr(mod, "SYNTH", {}) or {}).get(pid)
+        if not isinstance(e, dict) or not isinstance(lines, list):
+            continue
+        texts = wa_align.numbered_texts(lines)
+        issues = [i for i in e.get("issues") or [] if isinstance(i, dict)]
+        if len(texts) < 2 or not any(i.get("abx") for i in issues):
+            continue
+        ok_, why = wa_align.alignment(issues, texts)
+        if not ok_:
+            out.append("[note] WA issue order: %s: %s; the WhatsApp Handout keeps the single On: line (number the active "
+                       "issues as the synth lists them)" % (pid, why))
+    return out
+
+
 def validate(mod, census, today):
     errors, warns = [], []
     S = getattr(mod, "SYNTH", None)
@@ -407,6 +430,7 @@ def validate(mod, census, today):
     for o in getattr(mod, "OBSERVATIONS", []):
         if not isinstance(o, dict) or set(o) < {"date", "text", "mine"}: errors.append("OBSERVATIONS entries need date, text, mine")
     warns += short_course_warnings(mod, cens, today, __import__("datamodel").as_list_date(census))   # 10.12.2026: advisory, never an error
+    warns += wa_issue_order_warnings(mod)   # PR 68 review (14.12.2026): advisory, never an error
     return errors, warns
 
 

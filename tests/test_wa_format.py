@@ -11,14 +11,15 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
       PR included, frequency, no note, no AS-only "~"), a hand-written "on abx:" line replaced in place
   W2  no course ("On: none"), many issues (each its own On: line), no numbered issue (WA WARN, never an
       error), a culture line gets "Micro: " ("cx team" does not), "micro:" in any case is kept, "Micro BCx" gets the colon
-  I1  to I9 (Chris 14.12.2026, each numbered issue carries its own antibiotics): an issue with courses gets its own On:
+  I1  to I14 (Chris 14.12.2026, each numbered issue carries its own antibiotics; mapping gate of the PR 68 review): on
+      a card of two or more numbered lines that line up with the synth issues an issue with courses gets its own On:
       line right under it, one without none; a course listed under two issues shown under each; abx_other alone on the
-      line after the last issue, after the last issue's own line, not repeated when an issue shows it; no numbered
-      issue: the single line as before; struck courses per issue; a hand-written On:/Abx: line under an issue kept,
-      with the collision WA WARN; a Support: relabel under an issue; numbered lines and synth issues differ: the single
-      line with a WA WARN; "On: none" once; rendered lines never count toward the 6; the markup rule on each line
-  W3  checks_R text accepts the tilde; a dose or a tilde in a WA line is still a WA ERROR; the rendered On: line gets the
-      full markup rule with only its paired strike tildes taken out
+      On: line after the last issue; with issue lines, on "Also on:" after the last issue's own line, not repeated when
+      an issue shows it; no numbered issue, one numbered issue or a one-issue card: the single line; struck courses per
+      issue; a hand-written On:/Abx:/Also on: line kept, with the collision WA WARN under an issue; a Support: relabel
+      under an issue; two lines swapped, an equal count with a substituted issue, a count difference and a tie: the
+      single line, one aggregated WA WARN for the run; a shared dx word broken by other words stays mapped; rendered
+      lines never count toward the 6; the markup rule on each line; validate_synth's advisory WARN
   Y1  (second review) an end date is read against its own segment start: ends 32, 60 and 120 days ahead run; year wrap
       28/12-02/01 struck on 05/01, plain on 02/01; an end today plain, yesterday struck
   M1  'Micro:' only on whole culture words (not blood, urine, stool), never doubled (a line holding 'Micro:' anywhere is
@@ -119,17 +120,14 @@ def card(txt, head):
 rc, o, txt = wa()
 ok("w0_renders", rc == 0 and "WA OK: 4 patients" in o, o + txt)
 a1 = card(txt, "401").splitlines()
-# Chris 14.12.2026: the issue's own courses right under it, the courses of no issue (abx_other) on the On: line after it
-ok("w1_issue_on_line_its_own_courses", a1[3] == "On: ~Ceftriax OD 01/12-04/12~; Mero q8h 04/12-", a1)
-ok("w1_on_line_finished_struck_running_plain", a1[4] == "On: Bactrim PO TIW 20/11-; "
-   "~Metro PR TID 01/12-04/12~; Amik OD 01/12-03/12, 05/12-; ~Vanco x1 02/12~; Fluco PO OD 03/12-06/12, 08/12-; "
+# one numbered issue: the single On: line of every course (PR 68 review)
+ok("w1_on_line_finished_struck_running_plain", a1[3] == "On: Bactrim PO TIW 20/11-; ~Ceftriax OD 01/12-04/12~; "
+   "~Metro PR TID 01/12-04/12~; Amik OD 01/12-03/12, 05/12-; ~Vanco x1 02/12~; Fluco PO OD 03/12-06/12, 08/12-; Mero q8h 04/12-; "
    "Cipro PO BID 05/12-; Teico q12h 06/12-; Tige q12h ?-", a1)
-ok("w1_note_never_strikes_an_open_course", "~Cipro" not in a1[4] and "~Teico" not in a1[4] and "~Amik" not in a1[4], a1[4])
-ok("w1_hand_written_line_passes_through", a1[:6] == ["401 Alpha Example One CH", "70F, DM2, CKD 3", "1. UTI, E. coli ESBL", a1[3], a1[4],
+ok("w1_note_never_strikes_an_open_course", "~Cipro" not in a1[3] and "~Teico" not in a1[3] and "~Amik" not in a1[3], a1[3])
+ok("w1_hand_written_line_passes_through", a1[:5] == ["401 Alpha Example One CH", "70F, DM2, CKD 3", "1. UTI, E. coli ESBL", a1[3],
                                                     "on abx: Mero IV q8h 04/12-"]
-   and "WA WARN A1: hand-written antibiotics line kept as written next to the rendered On: line" in o
-   and "WA WARN A1: issue 1: its own On: line goes right under it, above the hand-written antibiotics line kept as written "
-       "there (drop it from the synthesis): on abx: Mero IV q8h 04/12-" in o, (a1, o))
+   and "WA WARN A1: hand-written antibiotics line kept as written next to the rendered On: line" in o, (a1, o))
 ok("w2_culture_line_gets_micro", "Micro: BCx 04/12 neg, UCx 01/12 ESBL" in a1 and "Afebrile since 05/12, seen by the cx team" in a1, a1)
 b2 = card(txt, "402").splitlines()
 ok("w2_no_course_and_micro_kept", b2 == ["402 Bravo Example Two CH", "60M, no immunosuppression", "1. Fever, no source yet", "On: none",
@@ -141,7 +139,7 @@ d4 = card(txt, "404").splitlines()
 ok("w2_no_numbered_issue_warns", d4[1:4] == ["45F, healthy", "Cellulitis left leg", "On: Cefazolin q8h 07/12-"]
    and "Micro: wound swab 07/12 MSSA" in d4 and "Micro: Micro" not in "\n".join(d4)
    and "WA WARN no numbered issue line on 1 card(s) (D4)" in o and rc == 0 and "WA OK" in o, (d4, o))
-ok("w1_running_on_the_end_day_is_plain", "~" not in wa("04.12.2026")[2].split("On: ")[1].split("\n")[0].split(";")[0], wa("04.12.2026")[2])
+ok("w1_running_on_the_end_day_is_plain", "~" not in wa("04.12.2026")[2].split("On: ")[1].split("\n")[0].split(";")[1], wa("04.12.2026")[2])
 rc, o, txt = wa()
 r = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", P("wa_handout.txt")], capture_output=True, text=True)
 ok("w3_checks_R_accepts_tilde", r.returncode == 0 and "~" in txt, r.stdout)
@@ -269,42 +267,43 @@ open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
 
 # ======================================================================= I each numbered issue carries its own On: line (Chris 14.12.2026)
 def b2_issues(issues, abx_other, wa_b2, day="08.12.2026"):
-    """Render with B2's issues (list of abx lists), abx_other and WA lines; returns (stdout, B2's card lines under the header)."""
-    e = {"issues": [{"dx": "Issue %d (01/12) | x | -" % (k + 1), "abx": a} for k, a in enumerate(issues)], "abx_other": abx_other}
+    """Render with B2's issues ([(dx name, abx lines)]), abx_other and WA lines; returns (stdout, B2's card lines under the header)."""
+    e = {"issues": [{"dx": "%s (01/12) | x | -" % dx, "abx": a} for dx, a in issues], "abx_other": abx_other}
     open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (dict(SYNTH, B2=e), dict(WA, B2=wa_b2)))
     rc, o, txt = wa(day)
     return o, card(txt, "402").splitlines()[1:]
 
 
-o, c = b2_issues([["Mero IV q8h 04/12-"], []], [], ["60M", "1. Septic shock", "2. AKI", "Plan: watch"])
+MERO_I, DAPTO_I, BACT = ["Mero IV q8h 04/12-"], ["Dapto IV OD 05/12-"], ["Bactrim PO TIW 20/11- (proph)"]
+o, c = b2_issues([("Septic shock", MERO_I), ("AKI", [])], [], ["60M", "1. Septic shock", "2. AKI", "Plan: watch"])
 ok("i1_issue_with_and_without_abx", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "2. AKI", "Plan: watch"]
-   and "WA WARN B2" not in o, (c, o))
-o, c = b2_issues([["Vanco IV q12h 03/12-", "Mero IV q8h 04/12-"], ["Vanco IV q12h 03/12-"]], [],
+   and "WA WARN B2" not in o and "single On: line" not in o, (c, o))
+o, c = b2_issues([("Septic shock", ["Vanco IV q12h 03/12-", "Mero IV q8h 04/12-"]), ("Line infection", ["Vanco IV q12h 03/12-"])], [],
                  ["60M", "1. Septic shock", "2. Line infection", "Plan: watch"])
 ok("i2_shared_course_under_each_issue", c == ["60M", "1. Septic shock", "On: Vanco q12h 03/12-; Mero q8h 04/12-", "2. Line infection",
                                               "On: Vanco q12h 03/12-", "Plan: watch"] and "WA WARN B2" not in o, (c, o))
-o, c = b2_issues([[], []], ["Bactrim PO TIW 20/11- (proph)", "Fluco PO OD 01/12-03/12"], ["60M", "1. Fever", "2. AKI", "Plan: watch"])
-ok("i3_abx_other_only_one_line_after_the_last_issue", c == ["60M", "1. Fever", "2. AKI", "On: Bactrim PO TIW 20/11-; ~Fluco PO OD 01/12-03/12~",
-                                                            "Plan: watch"], c)
-o, c = b2_issues([["Mero IV q8h 04/12-"], ["Dapto IV OD 05/12-"]], ["Bactrim PO TIW 20/11- (proph)"],
-                 ["60M", "1. Septic shock", "Micro: BCx 04/12 E. coli", "2. CLABSI", "Plan: watch"])
-ok("i4_abx_other_last_after_the_last_issues_own_line", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Micro: BCx 04/12 E. coli",
-                                                             "2. CLABSI", "On: Dapto OD 05/12-", "On: Bactrim PO TIW 20/11-", "Plan: watch"], c)
-o, c = b2_issues([["Mero IV q8h 04/12-"], []], ["Bactrim PO TIW 20/11- (proph)", "Mero IV q8h 04/12-"],
-                 ["60M", "1. Septic shock", "2. AKI", "Plan: watch"])
-ok("i4_last_issue_without_course_and_abx_other_not_repeated", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "2. AKI",
-                                                                    "On: Bactrim PO TIW 20/11-", "Plan: watch"], c)
-o, c = b2_issues([["Mero IV q8h 04/12-"], ["Dapto IV OD 05/12-"]], ["Bactrim PO TIW 20/11-"], ["60M", "Septic shock", "Plan: watch"])
+o, c = b2_issues([("Fever", []), ("AKI", [])], BACT + ["Fluco PO OD 01/12-03/12"], ["60M", "1. Fever", "2. AKI", "Plan: watch"])
+ok("i3_abx_other_only_one_on_line_after_the_last_issue", c == ["60M", "1. Fever", "2. AKI", "On: Bactrim PO TIW 20/11-; ~Fluco PO OD 01/12-03/12~",
+                                                               "Plan: watch"] and "single On: line" not in o, (c, o))
+o, c = b2_issues([("Septic shock", MERO_I), ("CLABSI", DAPTO_I)], BACT, ["60M", "1. Septic shock", "Micro: BCx 04/12 E. coli", "2. CLABSI",
+                                                                         "Plan: watch"])
+ok("i4_also_on_last_after_the_last_issues_own_line", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Micro: BCx 04/12 E. coli",
+                                                           "2. CLABSI", "On: Dapto OD 05/12-", "Also on: Bactrim PO TIW 20/11-", "Plan: watch"], c)
+o, c = b2_issues([("Septic shock", MERO_I), ("AKI", [])], BACT + MERO_I, ["60M", "1. Septic shock", "2. AKI", "Plan: watch"])
+ok("i4_last_issue_without_course_also_on_not_repeated", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "2. AKI",
+                                                              "Also on: Bactrim PO TIW 20/11-", "Plan: watch"], c)
+o, c = b2_issues([("Septic shock", MERO_I), ("CLABSI", DAPTO_I)], ["Bactrim PO TIW 20/11-"], ["60M", "Septic shock", "Plan: watch"])
 ok("i5_no_numbered_issue_single_line_as_before", c == ["60M", "Septic shock", "On: Bactrim PO TIW 20/11-; Mero q8h 04/12-; Dapto OD 05/12-",
                                                        "Plan: watch"] and "no numbered issue line on 2 card(s) (B2, D4)" in o, (c, o))
-o, c = b2_issues([["Ceftriax IV OD 01/12-04/12", "Mero IV q8h 04/12-"], ["Vanco IV x1 x1 02/12"]], ["Metro PR TID 01/12-04/12"],
-                 ["60M", "1. UTI", "2. Line infection", "Plan: watch"])
+o, c = b2_issues([("UTI", ["Ceftriax IV OD 01/12-04/12", "Mero IV q8h 04/12-"]), ("Line infection", ["Vanco IV x1 x1 02/12"])],
+                 ["Metro PR TID 01/12-04/12"], ["60M", "1. UTI", "2. Line infection", "Plan: watch"])
 ok("i6_struck_courses_per_issue", c == ["60M", "1. UTI", "On: ~Ceftriax OD 01/12-04/12~; Mero q8h 04/12-", "2. Line infection",
-                                        "On: ~Vanco x1 02/12~", "On: ~Metro PR TID 01/12-04/12~", "Plan: watch"], c)
+                                        "On: ~Vanco x1 02/12~", "Also on: ~Metro PR TID 01/12-04/12~", "Plan: watch"], c)
 ok("i6_course_ending_today_plain_under_its_issue",
-   b2_issues([["Mero IV q8h 01/12-07/12"], []], [], ["60M", "1. UTI", "2. AKI"], "07.12.2026")[1][2] == "On: Mero q8h 01/12-07/12"
-   and b2_issues([["Mero IV q8h 01/12-07/12"], []], [], ["60M", "1. UTI", "2. AKI"], "08.12.2026")[1][2] == "On: ~Mero q8h 01/12-07/12~")
-o, c = b2_issues([["Mero IV q8h 04/12-"], ["Dapto IV OD 05/12-"]], [], ["60M", "1. Septic shock", "On: Mero advised to stop 12/12",
+   b2_issues([("UTI", ["Mero IV q8h 01/12-07/12"]), ("AKI", [])], [], ["60M", "1. UTI", "2. AKI"], "07.12.2026")[1][2] == "On: Mero q8h 01/12-07/12"
+   and b2_issues([("UTI", ["Mero IV q8h 01/12-07/12"]), ("AKI", [])], [], ["60M", "1. UTI", "2. AKI"], "08.12.2026")[1][2]
+   == "On: ~Mero q8h 01/12-07/12~")
+o, c = b2_issues([("Septic shock", MERO_I), ("CLABSI", DAPTO_I)], [], ["60M", "1. Septic shock", "On: Mero advised to stop 12/12",
                                                                      "2. CLABSI", "Abx: Dapto held for CK", "Plan: watch"])
 ok("i7_hand_written_line_under_an_issue_kept_and_warned",
    c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "On: Mero advised to stop 12/12", "2. CLABSI", "On: Dapto OD 05/12-",
@@ -312,28 +311,64 @@ ok("i7_hand_written_line_under_an_issue_kept_and_warned",
    and "WA WARN B2: issue 1: its own On: line goes right under it, above the hand-written antibiotics line kept as written "
        "there (drop it from the synthesis): On: Mero advised to stop 12/12" in o
    and "WA WARN B2: issue 2: its own On: line" in o and HAND in o and "WA OK" in o, (c, o))
-o, c = b2_issues([["Mero IV q8h 04/12-"], []], [], ["60M", "1. Septic shock", "2. AKI", "On: Mero to stop 12/12", "Plan: watch"])
+o, c = b2_issues([("Septic shock", MERO_I), ("AKI", [])], [], ["60M", "1. Septic shock", "2. AKI", "On: Mero to stop 12/12", "Plan: watch"])
 ok("i7_hand_written_line_under_an_issue_without_course", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "2. AKI",
                                                                "On: Mero to stop 12/12", "Plan: watch"]
-   and HAND in o and "issue 2: its own On: line" not in o, (c, o))
-o, c = b2_issues([["Mero IV q8h 04/12-"], []], [], ["60M", "1. Septic shock", "On: NE since 06/12, HFNC 40L", "2. AKI", "Plan: watch"])
+   and HAND in o and "B2: issue 2: its own On: line" not in o, (c, o))
+o, c = b2_issues([("Septic shock", MERO_I), ("AKI", [])], BACT, ["60M", "1. Septic shock", "2. AKI", "Also on: Bactrim PO TIW 20/11-", "Plan: watch"])
+ok("i7_hand_written_also_on_line_passes_through", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "2. AKI",
+                                                        "Also on: Bactrim PO TIW 20/11-", "Also on: Bactrim PO TIW 20/11-", "Plan: watch"]
+   and HAND in o, (c, o))
+o, c = b2_issues([("Septic shock", MERO_I), ("AKI", [])], [], ["60M", "1. Septic shock", "On: NE since 06/12, HFNC 40L", "2. AKI", "Plan: watch"])
 ok("i8_support_relabel_under_an_issue", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "Support: NE since 06/12, HFNC 40L",
                                               "2. AKI", "Plan: watch"]
    and "labelled Support:" in o and "B2: issue 1: its own On: line" not in o and HAND not in o, (c, o))
-o, c = b2_issues([["Mero IV q8h 04/12-"], ["Dapto IV OD 05/12-"]], ["Bactrim PO TIW 20/11-"], ["60M", "1. Septic shock", "Plan: watch"])
-ok("i9_numbered_lines_and_issues_differ_single_line_warned",
-   c == ["60M", "1. Septic shock", "On: Bactrim PO TIW 20/11-; Mero q8h 04/12-; Dapto OD 05/12-", "Plan: watch"]
-   and "WA WARN B2: 1 numbered issue line(s) on the card, 2 issue(s) in the synthesis: one On: line of every course" in o, (c, o))
-o, c = b2_issues([[], []], [], ["60M", "1. Fever", "2. AKI", "Plan: watch"])
-ok("i9_no_course_on_none_once", c == ["60M", "1. Fever", "2. AKI", "On: none", "Plan: watch"] and "WA WARN B2" not in o, (c, o))
-o, c = b2_issues([["Mero IV q8h 04/12-"], ["Dapto IV OD 05/12-"], ["Caspo IV OD 05/12-"]], ["Bactrim PO TIW 20/11-"],
-                 ["60M", "1. a", "2. b", "3. c", "Micro: BCx neg", "Plan: watch"])
-ok("i9_rendered_lines_do_not_count_toward_six", "WA OK" in o and "lines, max 6" not in o and len(c) == 10, (c, o))
-o, c = b2_issues([["odd_course 01/12-"], []], [], ["60M", "1. Fever", "2. AKI"])
-ok("i9_markup_rule_on_an_issue_on_line", "WA ERROR B2: WhatsApp markup in: On: odd_course 01/12-" in o, o)
-o, c = b2_issues([["Mero IV x1 x1 05/12", "Vanco IV q12h 06/12-"], []], [], ["60M", "1. Colitis", "2. AKI"])
-ok("i9_under_24h_course_listed_under_its_issue", c[2] == "On: ~Mero x1 05/12~; Vanco q12h 06/12-", c)
+
+# the mapping gate (PR 68 review): only lines that line up with the synth issues get their own On: lines
+SINGLE = "On: Bactrim PO TIW 20/11-; Mero q8h 04/12-; Dapto OD 05/12-"
+o, c = b2_issues([("Septic shock", MERO_I), ("CLABSI", DAPTO_I)], BACT, ["60M", "1. Septic shock", "Plan: watch"])
+ok("i9_one_numbered_issue_keeps_the_single_line", c == ["60M", "1. Septic shock", SINGLE, "Plan: watch"] and "single On: line" not in o, (c, o))
+o, c = b2_issues([("Septic shock", MERO_I + DAPTO_I)], BACT, ["60M", "1. Septic shock", "Plan: watch"])
+ok("i9_one_issue_card_keeps_the_single_line", c == ["60M", "1. Septic shock", SINGLE, "Plan: watch"] and "WA WARN B2" not in o, (c, o))
+o, c = b2_issues([("Septic shock", MERO_I), ("CLABSI", DAPTO_I)], BACT, ["60M", "1. CLABSI", "2. Septic shock", "Plan: watch"])
+ok("i10_two_lines_swapped_single_line_warned", c == ["60M", "1. CLABSI", "2. Septic shock", SINGLE, "Plan: watch"]
+   and "WA WARN single On: line on 1 card(s) (B2: numbered line 1 shares no word with synth issue 1)" in o, (c, o))
+o, c = b2_issues([("Septic shock", MERO_I), ("CLABSI", DAPTO_I)], BACT, ["60M", "1. Septic shock", "2. Pneumonia", "Plan: watch"])
+ok("i10_equal_count_substituted_issue_single_line", c == ["60M", "1. Septic shock", "2. Pneumonia", SINGLE, "Plan: watch"]
+   and "(B2: numbered line 2 shares no word with synth issue 2)" in o, (c, o))
+o, c = b2_issues([("Septic shock", MERO_I), ("CLABSI", DAPTO_I)], BACT, ["60M", "1. Septic shock", "2. CLABSI", "3. AKI", "Plan: watch"])
+ok("i10_count_differs_single_line_warned", c == ["60M", "1. Septic shock", "2. CLABSI", "3. AKI", SINGLE, "Plan: watch"]
+   and "(B2: 3 numbered lines, 2 synth issues)" in o and "renumber" not in o and "number the" not in o, (c, o))
+o, c = b2_issues([("Bacteremia", MERO_I), ("Bacteremia", DAPTO_I)], [], ["60M", "1. Bacteremia", "2. Bacteremia", "Plan: watch"])
+ok("i11_tie_single_line_warned", c[3] == "On: Mero q8h 04/12-; Dapto OD 05/12-" and "(B2: numbered line 2 reads as synth issue 1)" in o, (c, o))
+o, c = b2_issues([("Kp bacteremia", MERO_I), ("Bacteremia line related", DAPTO_I)], [],
+                 ["60M", "1. Kp bacteremia", "2. Bacteremia, line related, dapto", "Plan: watch"])
+ok("i11_shared_dx_word_broken_by_other_words_mapped", c == ["60M", "1. Kp bacteremia", "On: Mero q8h 04/12-", "2. Bacteremia, line related, dapto",
+                                                            "On: Dapto OD 05/12-", "Plan: watch"] and "single On: line" not in o, (c, o))
+S3 = dict(SYNTH, B2={"issues": [{"dx": "Septic shock (01/12) | x", "abx": MERO_I}, {"dx": "CLABSI (01/12) | x", "abx": DAPTO_I}], "abx_other": []})
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (S3, dict(WA, B2=["60M", "1. CLABSI", "2. Septic shock"],
+                                                                  C3=["55M, AML on chemo", "1. CLABSI, MRSA", "2. CAP", "3. Candidemia"])))
+rc, o, txt = wa()
+ok("i12_one_aggregated_warning_for_the_run", o.count("single On: line on") == 1 and "single On: line on 2 card(s) (B2: " in o
+   and "; C3: numbered line 1 " in o, o)
+o, c = b2_issues([("Septic shock", MERO_I), ("CLABSI", DAPTO_I), ("Candida", ["Caspo IV OD 05/12-"])], BACT,
+                 ["60M", "1. Septic shock", "2. CLABSI", "3. Candidemia", "Micro: BCx neg", "Plan: watch"])
+ok("i13_rendered_lines_do_not_count_toward_six", "WA OK" in o and "lines, max 6" not in o and len(c) == 10, (c, o))
+o, c = b2_issues([("Fever", ["odd_course 01/12-"]), ("AKI", [])], [], ["60M", "1. Fever odd", "2. AKI"])
+ok("i13_markup_rule_on_an_issue_on_line", "WA ERROR B2: WhatsApp markup in: On: odd_course 01/12-" in o, o)
+o, c = b2_issues([("Colitis", ["Mero IV x1 x1 05/12", "Vanco IV q12h 06/12-"]), ("AKI", [])], [], ["60M", "1. Colitis", "2. AKI"])
+ok("i13_under_24h_course_listed_under_its_issue", c[2] == "On: ~Mero x1 05/12~; Vanco q12h 06/12-", c)
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
+
+# validate_synth prints the same check as an advisory WARN (never an error), so the writer fixes the order first
+sys.path.insert(0, I)
+import validate_synth  # noqa: E402
+import types  # noqa: E402
+_vm = types.SimpleNamespace(SYNTH={"B2": S3["B2"], "C3": SYNTH["C3"], "A1": SYNTH["A1"]},
+                            WA={"B2": ["60M", "1. CLABSI", "2. Septic shock"], "C3": WA["C3"], "A1": WA["A1"]})
+_vw = validate_synth.wa_issue_order_warnings(_vm)
+ok("i14_validate_synth_advisory_warning", _vw == ["[note] WA issue order: B2: numbered line 1 shares no word with synth issue 1; the "
+                                                  "WhatsApp Handout keeps the single On: line (number the active issues as the synth lists them)"], _vw)
 
 # ======================================================================= Z1 per-card zero loss (property test, round 5 review)
 import random  # noqa: E402
@@ -401,19 +436,20 @@ def z_case(seed):
     if "2) UTI" in body and random.Random(seed * 7 + 1).random() < .7:   # two issues (own stream: the old cases stay)
         r2 = random.Random(seed * 7 + 2)
         a, b = [c for c in courses if r2.random() < .5], [c for c in courses if r2.random() < .5]
-        e = {"issues": [{"abx": a}, {"abx": b + a[:1]}], "abx_other": [c for c in courses if c not in a + b]}
+        e = {"issues": [{"dx": "Pneumonia (01/12) | x", "abx": a}, {"dx": "UTI (02/12) | x", "abx": b + a[:1]}],
+             "abx_other": [c for c in courses if c not in a + b]}
     return body, e
 
 
 REGRESSION = [233, 15813, 16412, 17242, 16322, 18443, 1299, 1113, 14710]   # seeds that lost words before round 5
-_RENDERED = lambda x: x.startswith("On: ")
+_RENDERED = lambda x: x.startswith(("On: ", "Also on: "))
 
 
 def body_after(body):
     """The synth lines as card_body writes them, rendered On: lines left out (Micro: and the Support: label applied)."""
     return [x for j, x in enumerate(card_body(list(body), {"issues": [], "abx_other": []}, "2026-12-10")[0]) if x != "On: none"
             or j != card_body(list(body), {"issues": [], "abx_other": []}, "2026-12-10")[2][0]]
-_courses = lambda on: [] if on == "On: none" else [c.replace("~", "") for c in on[4:].split("; ")]
+_courses = lambda on: [] if on.endswith(": none") else [c.replace("~", "") for c in on.split(": ", 1)[1].split("; ")]
 
 
 def hand_exact(body, new):
@@ -552,19 +588,20 @@ if MAIN2:
     ok("d2_build_only_the_wa_handout_changes", m1[0] == b[0] == 0 and diffb == ["out/wa_handout.txt"], (diffb, b[2][-800:]))
     mw, bw = m1[1]["out/wa_handout.txt"].decode(), b[1]["out/wa_handout.txt"].decode()
     ok("d2_only_rendered_on_lines_differ", pinned_tree.wa_without_card_format(mw) == pinned_tree.wa_without_card_format(bw)
-       and all(l.startswith("On: ") for l in set(bw.splitlines()) ^ set(mw.splitlines())), (mw, bw))
+       and all(l.startswith(("On: ", "Also on: ")) for l in set(bw.splitlines()) ^ set(mw.splitlines())), (mw, bw))
     mc, bc = mw.split("\n\n"), bw.split("\n\n")
-    ons = lambda blk: {c.replace("~", "") for l in blk.splitlines() if l.startswith("On: ") and l != "On: none" for c in l[4:].split("; ")}
+    ons = lambda blk: {c.replace("~", "") for l in blk.splitlines() if l.startswith(("On: ", "Also on: ")) and not l.endswith(": none")
+                       for c in l.split(": ", 1)[1].split("; ")}
     ok("d2_every_course_still_shown_per_card", len(mc) == len(bc) and all(ons(x) == ons(y) for x, y in zip(mc, bc)),
        [(x, y) for x, y in zip(mc, bc) if ons(x) != ons(y)])
     g = card(bw, "302 Golf").splitlines()
     ok("d2_per_issue_lines_on_the_two_issue_card", g[1:8] == ["Test patient, line one", "1. Cellulitis L leg", "On: Augmentin PO BID 01/09-",
                                                               "2. UTI", "On: ~Cipro PO BID 03/09-05/09~",
-                                                              "On: Fluco PO OD 02/09-", "Plan: as per the test"], g)
+                                                              "Also on: Fluco PO OD 02/09-", "Plan: as per the test"], g)
     ok("d2_one_issue_card_unchanged", [x for x in bc if "1. Urosepsis" in x] == [x for x in mc if "1. Urosepsis" in x]
        and [x for x in bc if "1. Urosepsis" in x], bc)
     ok("d2_mismatch_card_single_line_warned", [x for x in bc if "2. AKI" in x] == [x for x in mc if "2. AKI" in x]
-       and "WA WARN P0002: 2 numbered issue line(s) on the card, 1 issue(s) in the synthesis" in b[2], b[2][-1500:])
+       and "WA WARN single On: line on 1 card(s) (P0002: 2 numbered lines, 1 synth issue)" in b[2], b[2][-1500:])
     ok("d2_recap_unchanged", m1[1]["out/recap_email.txt"] == b[1]["out/recap_email.txt"]
        and m1[1]["out/recap_email.html"] == b[1]["out/recap_email.html"])
 else:

@@ -19,15 +19,18 @@ unchanged):
     latest end is before today. Starts are read with segdates.seg_start, ends with segdates.seg_end; a segment may
     carry a "[route ]freq " change prefix (PR 56); an end or start that cannot be read, or a course outside the abx
     grammar, gets a WA WARN and is never struck. No note, no dose. "~" is only ever the strikethrough marker.
-    Placement (Chris 14.12.2026, each issue carries its own antibiotics): the k-th numbered WA line is the synth's k-th
-    issue; each numbered line whose issue has courses gets its own On: line right under it (that issue's abx lines; a
-    course listed under two issues is shown under each), and the courses of no issue (abx_other, less any already
-    shown under an issue) get one On: line after the last numbered issue and its own On: line. An issue without a
-    course gets no On: line. The single On: line of every course (issues' abx and abx_other), right after the last
-    numbered issue, stays when no issue has a course of its own, and, with a WA WARN when some issue has one, when the
-    number of numbered lines differs from the number of synth issues (a drug is never put under an issue it may not
-    belong to). "On: none" when the card has no course at all. Without a numbered line, see the infection line above;
-  - a hand-written line starting "On:", "On abx" (with or without a colon), "Abx:", "Antibiotics:" or "Support:"
+    Placement (Chris 14.12.2026, each issue carries its own antibiotics): on a card of two or more numbered lines
+    that line up with the synth issues (idp/idp/wa_align.py: as many lines as issues, each issue with courses shares a
+    word with its own line, the written order scores strictly best), the k-th numbered line is the synth's k-th issue:
+    each numbered line whose issue has courses gets its own On: line right under it (that issue's abx lines; a course
+    listed under two issues is shown under each), and the courses of no issue (abx_other, less any already shown under
+    an issue) get one "Also on: " line after the last numbered issue and its own On: line. An issue without a course
+    gets no On: line. Every other card keeps the single On: line of every course (issues' abx and abx_other), right
+    after the last numbered issue: one numbered line, no issue with a course of its own, or lines that do not line up
+    (then, when some issue has a course, one aggregated WA WARN "single On: line on N card(s) (...)" names each card
+    and why; a drug is never put under an issue it may not belong to). "On: none" when the card has no course at all.
+    Without a numbered line, see the infection line above;
+  - a hand-written line starting "On:", "On abx" (with or without a colon), "Also on:", "Abx:", "Antibiotics:" or "Support:"
     passes through exactly as written, in place: no splitting, no stripping, no duplicate removal, no moving. The one
     change: an "On:" line whose whole text is support words (NE, levophed, norepinephrine, vaso, vasopressin,
     epinephrine, HFNC, NC, NIV, BiPAP, CPAP, vent, intubated, O2 ..., with numbers, litres, percent, "since" and
@@ -45,6 +48,7 @@ import sys, json, re, runpy, os
 import datetime as _dt
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "idp", "idp"))
 import cards
+import wa_align   # do the numbered issue lines line up with the synth issues (PR 68 review, 14.12.2026)
 from segdates import seg_start, seg_end   # course segment dates (PR 55): the start against today, the end against its start
 from validate_synth import ABX_RE
 from coverage_gate import DRUGS as _GATE_DRUGS
@@ -82,7 +86,7 @@ CULT = re.compile(r"\b%s\b" % CULT_WORDS, re.I)   # whole words; not bare blood,
 CX_TEAM = re.compile(r"\bcx\s+team\b", re.I)
 # a hand-written On:, On abx:, Abx: or Antibiotics: line (classified, on_kind)
 # a hand-written antibiotics line (On:, On abx with or without a colon, Abx:, Antibiotics:): passed through as written
-ON_LINE = re.compile(r"^\s*(?:on\s*abx\b\s*:?|on\s*:|abx\s*:|antibiotics\s*:)", re.I)
+ON_LINE = re.compile(r"^\s*(?:on\s*abx\b\s*:?|on\s*:|also\s+on\s*:|abx\s*:|antibiotics\s*:)", re.I)
 ON_COLON = re.compile(r"^(\s*)(on)(\s*:)", re.I)       # the plain "On:" label, the only one swapped for "Support:"
 SUPPORT_LINE = re.compile(r"^\s*support\s*:", re.I)        # the pressor / oxygen support line (Chris 10.12.2026), kept
 # "Micro:", "Micro BCx", "MICRO - BCx", "Microbiology: BCx", "Micro-BCx"; not "micro-organism", "Micro organism grew",
@@ -198,20 +202,25 @@ def shown_texts(lines):
     return {course_text(ABX_RE.match(ab), ab) for ab in lines}
 
 
-def issue_on_lines(e, today_iso, n_numbered):
-    """Chris 14.12.2026: each numbered issue carries its own antibiotics. The k-th numbered WA line is the synth's
-    k-th issue (both most active first). Returns ([the On: line under each numbered line, or None when that issue has
-    no course], the On: line of the courses of no issue (abx_other) or None), or None when the card keeps the single
-    On: line: the number of numbered lines differs from the number of synth issues (a drug is never put under an issue
-    it may not belong to), or no issue has a course of its own. A course listed under two issues is shown under each;
-    an abx_other course already shown under an issue is not repeated on the last line."""
+def issue_on_lines(e, today_iso, texts):
+    """Chris 14.12.2026: each numbered issue carries its own antibiotics. texts: the numbered WA lines' text after the
+    number, in order. Returns (split, reason). split is ([the On: line under each numbered line, or None when that
+    issue has no course], the "Also on: " line of the courses of no issue (abx_other, less any already shown under an
+    issue), or None), or None when the card keeps the single On: line of every course: fewer than two numbered lines,
+    no issue with a course of its own, or numbered lines that do not line up with the synth issues (wa_align: counts,
+    a shared word per issue with courses, the written order strictly best); reason then says why when the lines do not
+    line up and some issue has a course (for the aggregated WARN), else None. A course listed under two issues is
+    shown under each."""
     issues = e.get("issues") or []
-    if n_numbered != len(issues) or not any(iss.get("abx") for iss in issues):
-        return None
+    if len(texts) < 2 or not any(iss.get("abx") for iss in issues):
+        return None, None
+    ok_, why = wa_align.alignment(issues, texts)
+    if not ok_:
+        return None, why
     per = [on_line(e, today_iso, lines=list(iss.get("abx") or [])) if iss.get("abx") else None for iss in issues]
     have = shown_texts([ab for iss in issues for ab in iss.get("abx") or []])
     other = [ab for ab in e.get("abx_other") or [] if course_text(ABX_RE.match(ab), ab) not in have]
-    return per, (on_line(e, today_iso, lines=other) if other else None)
+    return (per, ("Also on: " + on_line(e, today_iso, lines=other)[4:]) if other else None), None
 
 
 def drug_words(e):
@@ -252,9 +261,10 @@ def card_body(body, e, today_iso):
     rule); the one change: an "On:" line whose whole text is support words gets the label "Support:" instead (a pure
     label swap). Warnings: a hand-written antibiotics line next to the rendered one, a hand-written line mixing
     antibiotic and support words, two Support: lines, an unreadable course, an issue's own On: line above a
-    hand-written antibiotics line under that issue, numbered lines that do not match the synth issues. Returns (lines,
+    hand-written antibiotics line under that issue. Returns (lines,
     warnings, indices of the rendered On: lines, the line count toward the 6 line limit: every synth line once, flags)
-    where flags holds "unnumbered" (no numbered issue line), for one aggregated warning."""
+    where flags holds "unnumbered" (no numbered issue line) and ("single", why) (numbered lines that do not line up
+    with the synth issues), for one aggregated warning each."""
     out, warn, flags = [], [], set()
     drugs = drug_words(e)
     numbered = any(ISSUE.match(b) for b in body)
@@ -288,10 +298,9 @@ def card_body(body, e, today_iso):
     if sum(1 for b in out if SUPPORT_LINE.match(b)) > 1:
         warn.append("two Support: lines on the card (merge them in the synthesis)")
     nums = [j for j, b in enumerate(out) if ISSUE.match(b)]
-    split = issue_on_lines(e, today_iso, len(nums)) if nums else None
-    if nums and split is None and len(nums) != len(e.get("issues") or []) and any(iss.get("abx") for iss in e.get("issues") or []):
-        warn.append("%d numbered issue line(s) on the card, %d issue(s) in the synthesis: one On: line of every course "
-                    "after the last issue (number the issues as the synthesis lists them)" % (len(nums), len(e.get("issues") or [])))
+    split, why = issue_on_lines(e, today_iso, [wa_align.ISSUE.sub("", out[j], count=1).strip() for j in nums])
+    if why:
+        flags.add(("single", why))                        # one aggregated WARN for the run
     if split is not None:                                 # Chris 14.12.2026: each numbered issue carries its own On:
         per, other = split
         res, at = [], []
@@ -305,7 +314,7 @@ def card_body(body, e, today_iso):
                         warn.append("issue %d: its own On: line goes right under it, above the hand-written antibiotics "
                                     "line kept as written there (drop it from the synthesis): %s" % (k + 1, out[j + 1]))
                 if k == len(nums) - 1 and other is not None:
-                    at.append(len(res)); res.append(other)   # the courses of no issue: last, after the last issue
+                    at.append(len(res)); res.append(other)   # "Also on:" the courses of no issue, after the last issue
         if body and not numbered:
             flags.add("unnumbered")
         return res, warn, at, len(body), flags
@@ -372,7 +381,10 @@ for i, s in enumerate(LINES):
     body, w, at, n, fset = card_body(body, SYNTH.get(pid) or {}, TODAY)   # Chris 08.12.2026: On:, Micro:, numbered issues
     warns += ["%s: %s" % (pid, x) for x in w]
     for f in fset:
-        agg.setdefault(f, []).append(pid)
+        if isinstance(f, tuple):                          # ("single", why): the card keeps the single On: line
+            agg.setdefault(f[0], []).append("%s: %s" % (pid, f[1]))
+        else:
+            agg.setdefault(f, []).append(pid)
     # the lines the synth wrote, one each (card_body's count: a hand-written On: line that leaves nothing does not count)
     if n > 6: err.append(pid + ": %d lines, max 6 under the header" % n)
     for on in (body[j] for j in at):   # every rendered On: line (one per issue with courses, and the last)
@@ -390,5 +402,7 @@ print("\n".join("WA ERROR " + e for e in err) if err else "WA OK: %d patients, %
 if agg.get("unnumbered"):   # one warning for all cards, not one per card
     warns.append("no numbered issue line on %d card(s) (%s): write the active issues as '1. ...'"
                  % (len(agg["unnumbered"]), ", ".join(agg["unnumbered"])))
+if agg.get("single"):   # one warning for all cards whose numbered lines do not line up with the synth issues
+    warns.append("single On: line on %d card(s) (%s)" % (len(agg["single"]), "; ".join(agg["single"])))
 for w in warns:   # after the verdict line: a warning never blocks the send
     print("WA WARN " + w)
