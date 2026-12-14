@@ -122,7 +122,7 @@ def without_culture_alerts(outputs):
 # tools/wa_handout.py writes them: "On: none" or "Drug[ route] freq dates" joined by "; ", finished ones in tildes) at
 # its own place, the "Support:" label of a hand-written "On:" line made of support words alone, and the Micro: prefixes
 _COURSE = r"~?[A-Z][A-Za-z0-9/]*(?: [A-Za-z0-9?/]+){0,2}? (?:x1 )?(?:\d{1,2}/\d{1,2}|\?)[-0-9/, A-Za-z?]*?~?"
-_RENDERED_ON = re.compile(r"^(?:On|Also on): (?:none|%s(?:; %s)*)$" % (_COURSE, _COURSE))   # "Also on:" since 14.12.2026
+_RENDERED_ON = re.compile(r"^(?:On|Also on|All abx): (?:none|%s(?:; %s)*)$" % (_COURSE, _COURSE))   # Also on, All abx: 14.12.2026
 _SUPPORT_TOK = re.compile(r"^(?:ne|levophed|norepinephrine|norepi|noradrenaline|noradr|vaso|vasopressin|epinephrine|epi|"
                           r"adrenaline|dobutamine|dobut|dopamine|milrinone|pressors?|hfnc|nc|niv|bipap|cpap|vent|ventilator|"
                           r"ventilated|intubated|o2|fio2|peep|nrb|ra)$", re.I)
@@ -149,7 +149,7 @@ _MICRO_NEXT = (r"(?:%s|swabs?|blood|urine|sputum|wound|stool|bal|tip|fluid|tissu
 _MICRO = re.compile(r"^\s*micro(?:\s*:\s*|\s*-\s*(?=%s\b)|\s+(?=%s\b))(?=\S)" % (_MICRO_NEXT, _MICRO_NEXT), re.I)
 _MICRO_ANY = re.compile(r"\bmicro(?:biology)?\s*:", re.I)
 _ISSUE = re.compile(r"^\d+(?:\)|\.(?!\d)|-(?!\d))")
-_LABEL = re.compile(r"^\s*(?:on\s*abx\b\s*:?|on\s*:|also\s+on\s*:|abx\s*:|antibiotics\s*:|support\s*:)", re.I)
+_LABEL = re.compile(r"^\s*(?:on\s*abx\b\s*:?|on\s*:|also\s+on\s*:|all\s+abx\s*:|abx\s*:|antibiotics\s*:|support\s*:)", re.I)
 
 
 def _card(body, rendered):
@@ -157,7 +157,7 @@ def _card(body, rendered):
     at the places the renderer puts them when they have the rendered form, on the rendered side (this tree), which is
     otherwise compared as it stands: one right under each numbered issue (its own courses, Chris 14.12.2026), then one
     more at the place of the single On: line (after the last numbered issue; with none, after the second line or before
-    a Plan: line there; the "Also on:" courses of no issue, or every course); on the side before the format, an On: line of
+    a Plan: line there; the "Also on:" courses of no issue, or every course, "On:" or "All abx:"); on the side before the format, an On: line of
     support words alone read as Support: and the Micro: rule applied forward (what the renderer would do to it). So a label the branch loses is never put back."""
     def where(lines):   # tools/wa_handout.py card_body: the place the rendered On: line is inserted into lines
         n = [j for j, x in enumerate(lines) if _ISSUE.match(x)]

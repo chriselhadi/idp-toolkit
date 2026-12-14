@@ -221,8 +221,9 @@ def wa_issue_order_warnings(mod):
     """PR 68 review (Chris 14.12.2026): the WhatsApp Handout puts each numbered issue's own On: line under it only when
     the numbered WA lines line up with the synth issues (wa_align.alignment: as many lines as issues, each issue with a
     drug line shares a word with its own line, the written order scores best). Advisory WARN lines, never an error, for
-    a card of two or more numbered lines that do not line up while an issue has a drug line: fix the WA order or
-    numbering (or the issues) before the build, else the card keeps the single On: line."""
+    a card of two or more numbered lines that do not line up while an issue has a drug line, or of one numbered line
+    while two or more issues have one: fix the WA order or numbering (or the issues) before the build, else the card
+    keeps the single line of every course, labelled 'All abx:'."""
     import wa_align
     out = []
     for pid, lines in (getattr(mod, "WA", {}) or {}).items():
@@ -231,12 +232,13 @@ def wa_issue_order_warnings(mod):
             continue
         texts = wa_align.numbered_texts(lines)
         issues = [i for i in e.get("issues") or [] if isinstance(i, dict)]
-        if len(texts) < 2 or not any(i.get("abx") for i in issues):
-            continue
+        withc = sum(1 for i in issues if i.get("abx"))
+        if not texts or not withc or (len(texts) == 1 and withc < 2):
+            continue                                        # unnumbered, no issue course, or one line for one issue
         ok_, why = wa_align.alignment(issues, texts)
         if not ok_:
-            out.append("[note] WA issue order: %s: %s; the WhatsApp Handout keeps the single On: line (number the active "
-                       "issues as the synth lists them)" % (pid, why))
+            out.append("[note] WA issue order: %s: %s; the WhatsApp Handout keeps the single line of every course, "
+                       "'All abx:' (number the active issues as the synth lists them)" % (pid, why))
     return out
 
 

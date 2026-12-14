@@ -712,23 +712,28 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
   the card has no course at all. A course under 24 hours that PR 57 leaves out of a new patient's Recap is still listed
   on `On:` (an open point for Chris). `~` is only the strikethrough marker (a `~` in a WA line the synth writes is a
   `WA ERROR`);
-- placement (Chris 14.12.2026: each numbered issue carries its own antibiotics; mapping gate of the PR 68 review):
-  on a card of two or more numbered lines that line up with the synth issues (`idp/idp/wa_align.py`: as many numbered
-  lines as issues; each issue with a course shares a word with its own line, an issue's words being its dx name before
-  the first `|` and its drug name stems, two words matching when equal or alike in their first 4 letters; the written
-  order scores strictly higher than every other order of the lines), the k-th numbered line is the synth's k-th issue.
-  Each numbered line whose issue has courses gets its own `On:` line right under it, that issue's abx lines only (a
-  course listed under two issues is shown under each; validate_synth already refuses a drug in two issues); an issue
-  without a course gets no `On:` line. The courses of no issue (abx_other, less any already shown under an issue) get
-  one `Also on: ` line after the last numbered issue and its own `On:` line. Every other card keeps the single `On:`
-  line of every course right after the last numbered issue: one numbered line, no issue with a course of its own, or
-  lines that do not line up; then, when an issue has a course, one aggregated `WA WARN single On: line on N card(s)
-  (<pid>: N numbered lines, M synth issues; <pid>: numbered line k shares no word with synth issue k; <pid>: numbered
-  line j reads as synth issue k)` for the run: a drug is never put under an issue it may not belong to.
+- placement (Chris 14.12.2026: each numbered issue carries its own antibiotics; mapping gate and labels of the two
+  PR 68 reviews): on a card of two or more numbered lines that line up with the synth issues (`idp/idp/wa_align.py`:
+  as many numbered lines as issues; each issue with a course shares a word with its own line, an issue's words being
+  its dx name before the first `|` and its drug name stems, two words matching when equal or alike in their first 4
+  letters; each issue with a course strictly dominates: its own line scores higher for it than any other line, and
+  higher for it than for any other issue; the written order scores strictly higher than every other order of the
+  lines; more than 7 lines fail closed), the k-th numbered line is the synth's k-th issue. Each numbered line whose
+  issue has courses gets its own `On:` line right under it, that issue's abx lines only (a course listed under two
+  issues is shown under each; validate_synth already refuses a drug in two issues); an issue without a course gets no
+  `On:` line. The courses of no issue (abx_other, less any already shown under an issue) get one `Also on: ` line after
+  the last numbered issue and its own `On:` line. Every other numbered card keeps the single line of every course
+  right after the last numbered issue: labelled `On: ` on a card of one numbered line with at most one issue with a
+  course; else `All abx: ` (Chris: the single line never reads as one issue's own line). When such a card has an issue
+  with a course (one numbered line: two or more issues with a course), one aggregated `WA WARN single On: line on N
+  card(s) (<pid>: N numbered lines, M synth issues; <pid>: numbered line k shares no word with synth issue k; <pid>:
+  numbered line j reads as synth issue k)` for the run: a drug is never put under an issue it may not belong to.
   `validate_synth.py` prints the same check as an advisory `WARN [note] WA issue order: ...` (never an error) so the
-  synthesis fixes the WA order before the build. Example (synthetic): `1. UTI` / `On: ~Ceftriax OD 01/12-04/12~; Mero
-  q8h 04/12-` / `2. Line infection` / `On: ~Vanco x1 02/12~` / `Also on: Bactrim PO TIW 20/11-`;
-- a hand-written line starting `On:`, `On abx` (with or without a colon), `Also on:`, `Abx:`, `Antibiotics:` or `Support:` passes
+  synthesis fixes the WA order before the build. An unnumbered card keeps the single `On:` line as before; `On: none`
+  when the card has no course. Example (synthetic): `1. UTI` / `On: ~Ceftriax OD 01/12-04/12~; Mero q8h 04/12-` /
+  `2. Line infection` / `On: ~Vanco x1 02/12~` / `Also on: Bactrim PO TIW 20/11-`;
+- a hand-written line starting `On:`, `On abx` (with or without a colon), `Also on:`, `All abx:`, `Abx:`, `Antibiotics:` or
+  `Support:` passes
   through exactly as written, in place: no splitting, no stripping, no duplicate removal, no moving. The one change:
   an `On:` line whose whole text is support words (NE, levophed, norepinephrine, vaso, vasopressin, epinephrine, HFNC,
   NC, NIV, BiPAP, CPAP, vent, intubated, O2 ..., with numbers, litres, percent, `since` and dates; never a bare
@@ -738,7 +743,7 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
   antibiotics line kept as written there`; both kept), when a hand-written line mixes antibiotic and support words,
   when two `Support:` lines result, and when an `On:` line is relabelled: the synthesis is fixed, never the card;
 - line count toward the 6 line limit: every synth line once, hand-written lines included as the lines they are; the
-  rendered `On:` and `Also on:` lines do not count, so a card shows at most 6 lines plus its rendered lines under its
+  rendered `On:`, `Also on:` and `All abx:` lines do not count, so a card shows at most 6 lines plus its rendered lines under its
   header;
 - a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA, MRSA screen, MRSA
   nares, a rectal, nasal or MDRO screen or swab; not the bare words blood, urine or stool, and not "cx team") and is
@@ -749,12 +754,12 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
 Doses and dashes stay forbidden (spec 1.3); checks_R text accepts the tilde.
 Differentials against a commit before this format (`tests/pinned_tree.without_wa_format_res`, `wa_without_card_format`)
 take out only what it adds, card by card: on the branch side only the rendered `On:` lines at the places the renderer
-puts them (one right under each numbered issue, then one, `On:` or `Also on:`, at the place of the single line; a hand-written line in the
+puts them (one right under each numbered issue, then one, `On:`, `Also on:` or `All abx:`, at the place of the single line; a hand-written line in the
 exact rendered form right there would be taken out too; every other branch line compared as it stands); on the side before the format the `Support:` relabel and `Micro:`
 prefixes the renderer would apply; so a hand-written line or label the branch loses is still a difference. A
 `wa_handout.txt` the same on both sides is left alone. The differential of the per-issue lines
 (`pinned_tree.BEFORE_WA_ON_PER_ISSUE`, test_wa_format D2) builds the stage with numbered cards on both sides: only
-`out/wa_handout.txt` differs, only in rendered `On:` and `Also on:` lines, with every course of each card still shown.
+`out/wa_handout.txt` differs, only in rendered `On:`, `Also on:` and `All abx:` lines, with every course of each card still shown.
 
 ## Phonetic name matching (Chris 08.12.2026): candidates, flag only
 

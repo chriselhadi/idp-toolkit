@@ -5,8 +5,11 @@ prints the same check as an advisory WARN, so the writer fixes the order before 
 
 The k-th numbered WA line is taken as the synth's k-th issue only when ALL hold:
   - as many numbered lines as synth issues;
-  - every issue that has an abx line shares at least one word with its own numbered line;
-  - the written order scores strictly higher than every other order of the lines (at most 7 lines: brute force).
+  - every issue that has an abx line shares at least one word with its own numbered line, and is strictly dominant
+    there: its own line scores strictly higher for it than every other line does, and its own line scores strictly
+    higher for it than for every other issue (second review of PR 68);
+  - the written order scores strictly higher than every other order of the lines (at most 7 lines: brute force; more
+    lines fail closed).
 An issue's words are its dx name (the text before the first '|'; the date and stopwords left out) and the stems of
 its drug names; a line's words are its text after the number. Two words match when equal, or when both have at least
 4 letters and the same first 4 (so 'Candida' matches 'candidemia', 'Mero' matches 'meropenem').
@@ -47,8 +50,9 @@ def numbered_texts(lines):
 
 def alignment(issues, texts):
     """(True, None) when the k-th numbered line text is the synth's k-th issue by the rules above, else (False, reason):
-    'N numbered lines, M synth issues', 'numbered line k shares no word with synth issue k', or 'numbered line j reads
-    as synth issue k' (the first issue another order places better)."""
+    'N numbered lines, M synth issues', 'numbered line k shares no word with synth issue k', 'numbered line j reads
+    as synth issue k' (another line or issue scores as high, or another order places it as well or better), or 'more
+    than 7 numbered lines'."""
     issues = [i for i in issues or [] if isinstance(i, dict)]
     n = len(texts)
     if n != len(issues):
@@ -58,8 +62,16 @@ def alignment(issues, texts):
     for k in range(n):
         if issues[k].get("abx") and M[k][k] == 0:
             return False, "numbered line %d shares no word with synth issue %d" % (k + 1, k + 1)
+    for k in range(n):                                      # strict dominance of each issue with courses
+        if not issues[k].get("abx"):
+            continue
+        for j in range(n):
+            if j != k and M[k][j] >= M[k][k]:
+                return False, "numbered line %d reads as synth issue %d" % (j + 1, k + 1)
+            if j != k and M[j][k] >= M[k][k]:
+                return False, "numbered line %d reads as synth issue %d" % (k + 1, j + 1)
     if n > MAX_PERM:
-        return True, None                                   # never reached on a card (6 lines at most)
+        return False, "more than %d numbered lines" % MAX_PERM   # fail closed (a card has 6 lines at most)
     ident = sum(M[k][k] for k in range(n))
     for p in itertools.permutations(range(n)):
         if list(p) != list(range(n)) and sum(M[k][p[k]] for k in range(n)) >= ident:
