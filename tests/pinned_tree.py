@@ -26,6 +26,31 @@ BEFORE_TOOLKIT_FIXES_1212 = "f4c684e"                           # before the too
 BEFORE_VITAL_CULTURES = "704b5a0"                               # before VITAL CULTURES and no IDP Culture Alerts Drive file (Chris 13.12.2026)
 BEFORE_AS_GATE_QUOTED = "704b5a0"                               # before the AS gate on quoted lists and replies (13.12.2026)
 BEFORE_HISTORICAL_CULTURES = "5b7c8cc"                          # before historical, unverified cultures (Chris 13.12.2026)
+BEFORE_NO_EMAIL_REMOVALS = "4e3d353"                            # before 'an update email never removes' (Chris 14.12.2026)
+
+# Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
+# block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN
+# change, so `extract` takes rules (2) and (3) out of the old match.py (the two lines below, each exactly once, or the
+# extract fails loudly). Only the differential of that change itself (BEFORE_NO_EMAIL_REMOVALS) keeps them.
+EMAIL_RULE_2 = '            if SIGNOFF.search(ln) and names_line(ln, rec.get("name") or "", rec.get("mrn")):\n'
+EMAIL_RULE_3 = '    if block and not any(_in_block(l["name"], a) for l in block["lines"] for a in [rec.get("name", "")] + rec.get("aliases", [])):\n'
+
+
+OLD_REMOVAL_CAUSE = "def removal_cause(rec, pid, svc, emails, block"   # the signature that carried the email rules
+
+
+def without_email_removals(src):
+    """The source of an old match.py with removal_cause rules (2) and (3) switched off (`if False:`). A match.py without
+    the old removal_cause signature (this change or later) comes back unchanged; one with it raises when either line is
+    not there exactly once."""
+    if OLD_REMOVAL_CAUSE not in src:
+        return src
+    for line in (EMAIL_RULE_2, EMAIL_RULE_3):
+        if src.count(line) != 1:
+            raise RuntimeError("pinned_tree: the email removal line is in the old match.py %d times, not once: %r"
+                               % (src.count(line), line.strip()[:60]))
+        src = src.replace(line, line[:len(line) - len(line.lstrip())] + "if False:   # pinned_tree: no email removals (14.12.2026)\n")
+    return src
 
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
@@ -35,10 +60,11 @@ def available(repo, commit):
                           capture_output=True).returncode == 0
 
 
-def extract(repo, commit, dest, paths=("idp/idp",), synthetic="user@example.invalid", only_py_top=False):
+def extract(repo, commit, dest, paths=("idp/idp",), synthetic="user@example.invalid", only_py_top=False, email_removals=False):
     """Write the commit's files under `paths` into `dest` (keeping their repo-relative layout) and return the
     toolkit dir dest/idp/idp, or None when the commit is not available. Text files get every real-domain address
-    replaced by `synthetic` before they are written. `only_py_top`: only the .py files directly in idp/idp."""
+    replaced by `synthetic` before they are written. `only_py_top`: only the .py files directly in idp/idp.
+    idp/idp/match.py loses the update email removals (without_email_removals) unless `email_removals`."""
     if not available(repo, commit):
         return None
     a = subprocess.run(["git", "-C", repo, "archive", commit] + list(paths), capture_output=True)
@@ -56,6 +82,8 @@ def extract(repo, commit, dest, paths=("idp/idp",), synthetic="user@example.inva
             except UnicodeDecodeError:
                 if REAL.search(b.decode("latin-1")):
                     continue                     # a binary file that names an address: left out
+            if m.name == "idp/idp/match.py" and not email_removals:
+                b = without_email_removals(b.decode("utf-8")).encode("utf-8")
             p = os.path.join(dest, m.name)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             open(p, "wb").write(b)

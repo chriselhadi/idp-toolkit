@@ -5,7 +5,7 @@ Usage: test_stages.py <toolkit idp/idp dir> <workdir> <day-1 run dir> <day-2 run
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "STAGES TESTS OK" at the end.
 
   A. run.py prep / build / post on the e2e day-2 fixture: STAGE OK lines, post_ops INDEX, chkw, a failed gate
-  B. membership (match.py): removal only by a fellow removal, a sign-off email or a newer full roster block;
+  B. membership (match.py): removal only by a fellow removal (an update email never removes, Chris 14.12.2026);
      absence alone = "possibly gone"; re-entry by AS list, handoff Cs ID row or email dated after the removal
   C. AS list missing by 08:00: rooms from yesterday's list, one-line Delta Report, missed day carried to the next delta
   D. learned rules: plain-answer rules "proposed", RULE: lines "active", promote after one email, undo, active_rules
@@ -90,7 +90,8 @@ rc, o = run(RUN, "prep", "--date", "2026-09-07", "--work", S)
 ok("prep_stage_ok", rc == 0 and "STAGE OK: prep 2026-09-07" in o and "STAGE FAIL" not in o, o)
 ok("prep_one_line_per_step", all(l.startswith(("STAGE ", "  ")) for l in o.strip().splitlines()), o)
 ok("prep_feed_snapshot", os.path.exists(os.path.join(S, "in", "feed_before", "rules.json")), o)
-ok("prep_membership_removed", "1 removed line(s)" in o, o)
+# 14.12.2026: the email's roster block leaves RANIYA out; an update email never removes, so she is kept, not removed
+ok("prep_membership_kept", "1 kept line(s)" in o and "removed line(s)" not in o, o)
 pj = J(os.path.join(S, "in", "recon_prev.json"))
 import hashlib  # noqa: E402
 k2 = "k" + hashlib.sha1(pj["need"][1]["text"].encode()).hexdigest()[:8]
@@ -128,8 +129,10 @@ write(os.path.join(S, "synth_delta.py"), "\n".join([
     "CHANGES = {}",
     "WAIVED = %r" % {alpha: [{"item": "Blood I 900101: Klebsiella pneumoniae", "reason": "fixture: blood isolate left out on purpose"}]},
     ""]))
-write(os.path.join(S, "out", "roster_out.txt"),   # the agent resolves the room and initials of the consult-note patient
-      open(os.path.join(D2, "in", "roster.txt")).read().replace("*?* Lima Tester Ten (new) ?", "*206* Lima Tester Ten (new) CH"))
+# the agent resolves the room and initials of the consult-note patient, and keeps RANIYA, whom the email's roster block
+# leaves out (an update email never removes, Chris 14.12.2026: she is on today's census, carried forward)
+write(os.path.join(S, "out", "roster_out.txt"),
+      open(os.path.join(D2, "in", "roster.txt")).read().replace("*?* Lima Tester Ten (new) ?", "707A RANIYA Kilo JULIET MA\n*206* Lima Tester Ten (new) CH"))
 rc, o = run(RUN, "build", "--date", "2026-09-07", "--long-date", "07 September 2026", "--work", S)
 ok("build_stage_ok", rc == 0 and "STAGE OK: build 2026-09-07" in o, o)
 ok("build_gates_seen", all(x in o for x in ("APPLY OK", "0 errors", " 0 unexplained", "COVERAGE OK: ", "1 waived", "BUILD OK",
@@ -431,7 +434,8 @@ def match(out, *extra, email="email.txt", state_p="state.json", as_t="as_today.j
 
 cen, c, fl = match("m1")
 ok("member_fellow_removal", "P0003" not in cen and "removed: Charlie Example (P0003): removed by a fellow in the service list" in fl, fl)
-ok("member_signed_off_email", "P0004" not in cen and "signed off" in fl.split("(P0004)")[1].splitlines()[0], fl)
+# an update email never removes (Chris 14.12.2026): the signed off line keeps Delta Example on the list
+ok("member_signed_off_email_keeps", "P0004" in cen and not any(l.startswith("removed:") and "(P0004)" in l for l in fl.splitlines()), fl)
 ok("member_absence_never_removes", "P0002" in cen and "possibly gone: P0002 absent from AS list, handoffs and emails" in fl
    and cen["P0002"]["room"] == "702", fl)
 ok("member_kept_flag", "kept: Bravo Example (P0002)" in fl, fl)
@@ -444,10 +448,11 @@ ok("member_old_row_stays_off", "P0009" not in cen and any(o["pid"] == "P0009" fo
 st = J(os.path.join(M, "m1", "state_matched.json"))
 ok("member_removed_state", st["patients"]["P0003"]["active"] is False and st["patients"]["P0003"]["archived"] == "2026-11-28"
    and "removed by a fellow" in st["patients"]["P0003"]["archived_reason"])
-# a full roster block in a newer update email decides; an email older than the service list's last edit does not
+# a full roster block in an update email removes nobody (Chris 14.12.2026), newer than the service list's last edit or not
 write(os.path.join(M, "email_block.txt"), "701 Alpha Example CH\n702 Bravo Example MA\n705 Echo Example CH\n")
 cen, c, fl = match("m2", email="email_block.txt")
-ok("member_roster_block_omits", "P0008" not in cen and "omitted from the full roster block" in fl and "P0002" in cen, fl)
+ok("member_roster_block_keeps", "P0008" in cen and "omitted from" not in fl and "P0002" in cen
+   and not any(l.startswith("removed:") and "(P0008)" in l for l in fl.splitlines()), fl)
 write(os.path.join(M, "email_old.txt"), "=== 2026-11-27T08:00:00\n701 Alpha Example CH\n702 Bravo Example MA\n705 Echo Example CH\n")
 cen, c, fl = match("m3", email="email_old.txt")
 ok("member_old_block_ignored", "P0008" in cen and "omitted from" not in fl, fl)

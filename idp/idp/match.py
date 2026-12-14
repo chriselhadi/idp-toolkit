@@ -8,16 +8,17 @@ Usage: match.py <state.json|MISSING> <as_today.json|MISSING> <wards.json|MISSING
 Writes outdir/census.json, delta.json, flags.txt, packets.txt, pending_check.txt. Prints counts only.
 
 Membership (rule B, Chris 28.11.2026): the roster plus yesterday's list; a patient leaves only on a fellow removal
-(service list removed[]), a signed off / signed out line in an update email, or a newer full roster block in an update
-email that omits them ("removed: ..." flags). Absence from every source flags "possibly gone: <pid> ..."; on 2 complete
-runs in a row it drops the patient (archived "absent 2 runs", Chris 10.12.2026; state absent_runs, absent_slots). A removed
-patient re-enters on an AS list start, a handoff Cs ID / UC ID row or an update email dated after the removal
-("re-entered: <pid> <source>"). App removals stick (Chris 10.12.2026): removed[] of every service list file since the
-last run (--service-lists) and the app final notes (--edits) remove; a patient removed in the app comes back only when
-the app lists them again after the removal, and any other source naming them is ONE question per run
-(outdir/membership_q.json). Pediatrics Handoff rows (doc "Pediatrics", 05.12.2026) only enrich: they link to
-census patients by MRN (else name and age) and never add, re-enter or list anyone off-list; a fresh Cs ID row whose
-MRN is not on the census or removed[] goes to outdir/peds_cs_id.json (run.py prep: one [membership] run item).
+(service list removed[] or the app final note; "removed: ..." flags). An update email never removes anyone (Chris
+14.12.2026: the active list is the AMS app's latest edit, taken as is): no sign off line, no roster block omission.
+Absence from every source flags "possibly gone: <pid> ..."; on 2 complete runs in a row it drops the patient (archived
+"absent 2 runs", Chris 10.12.2026; state absent_runs, absent_slots). A removed patient re-enters on an AS list start,
+a handoff Cs ID / UC ID row or an update email dated after the removal ("re-entered: <pid> <source>").
+App removals stick (Chris 10.12.2026): removed[] of every service list file since the last run (--service-lists) and the
+app final notes (--edits) remove; a patient removed in the app comes back only when the app lists them again after
+the removal, and any other source naming them is ONE question per run (outdir/membership_q.json).
+Pediatrics Handoff rows (doc "Pediatrics", 05.12.2026) only enrich: they link to census patients by MRN (else name
+and age) and never add, re-enter or list anyone off-list; a fresh Cs ID row whose MRN is not on the
+census or removed[] goes to outdir/peds_cs_id.json (run.py prep: one [membership] run item).
 Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on the Pediatrics rows, left out when
 --ward-stats (parse_wards --stats) says that doc is missing or failed today, or was on the last run. --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
 keeps as_missing_days for the next delta.
@@ -533,15 +534,6 @@ def roster_block(text):
     return out if len(out) >= BLOCK_MIN else []
 
 
-def latest_block(emails, svc_edit):
-    """The roster block of the latest email that carries one and is newer than the service list's last edit."""
-    for e in reversed(emails or []):
-        b = roster_block(e["text"])
-        if b and (not svc_edit or e["ts"] > svc_edit[:19]):
-            return {"ts": e["ts"], "lines": b}
-    return None
-
-
 def _surname(name):
     toks = [t for t in re.sub(r"[^a-z ]+", " ", (name or "").lower()).split() if len(t) >= 3]
     return toks[-1] if toks else ""
@@ -593,21 +585,6 @@ def parse_line_room(line):
         room, grp, _ = parse_bed(p["room"])
         return room, grp
     return None
-
-
-def _in_block(line_name, rec_name):
-    """A roster line names the record: whole-name similarity, or the same surname with a close first name
-    (Fatma, Fatima, Fatme)."""
-    if name_sim(line_name, rec_name) >= 0.5:
-        return True
-    from difflib import SequenceMatcher
-    def toks(n):
-        return [t for t in re.sub(r"[^a-z ]+", " ", (n or "").lower()).split() if len(t) >= 3]
-    a, b = toks(line_name), toks(rec_name)
-    if len(a) < 2 or len(b) < 2:
-        return False
-    r = lambda x, y: SequenceMatcher(None, x, y).ratio()
-    return r(a[-1], b[-1]) >= 0.8 and r(a[0], b[0]) >= 0.7
 
 
 # ---- App removals (Chris 10.12.2026): every service list file since the last run, matched exactly; removals stick ----
@@ -1059,12 +1036,14 @@ def app_readded(rec, pid, extra):
     return sorted(hits, key=lambda p: str(p.get("updated_at")))[-1] if hits else None
 
 
-def removal_cause(rec, pid, svc, emails, block, extra=None):
-    """Why a known patient leaves the ID list today: (cause, removed_at) or (None, None). (1) A fellow removed them in the
+def removal_cause(rec, pid, svc, extra=None):
+    """Why a known patient leaves the ID list today: (cause, removed_at) or (None, None). Only a fellow removal in the
     app: removed[] of today's or any other service list file read since the last run, or an app edit 'Final note on
     leaving the ID list' (`extra`: load_removals, matched by pid, else MRN, else every name word in order), unless a
-    patients[] of any file lists them again after it; an entry that fits more than one record removes nobody. (2) An
-    update email says signed off / signed out. (3) A newer full roster block in an update email omits them."""
+    patients[] of any file lists them again after it; an entry that fits more than one record removes nobody.
+    An update email never removes (Chris 14.12.2026: the active list is the AMS app's latest edit, service list plus
+    edit files, taken as is): neither a sign off / sign out line nor a roster block that omits the patient. The absence
+    drop (match ABSENT_REASON) is decided later, on its own."""
     extra = extra if extra is not None else resolve_removals(load_removals([], None, None, None, svc), {pid: rec})
     def back(at):   # listed again, in any file read, after the removal (entries that name this record only)
         return any(_after(p.get("updated_at"), at) for p in extra.get("listed_by", {}).get(pid, []))
@@ -1074,12 +1053,6 @@ def removal_cause(rec, pid, svc, emails, block, extra=None):
     if last and not back(last[0]):
         return ("removed by a fellow in the service list (%s)" if last[1] == "svc" else
                 "removed by a fellow in the app (final note %s)") % _local_date(last[0]), last[0]
-    for e in emails or []:
-        for ln in e["text"].splitlines():
-            if SIGNOFF.search(ln) and names_line(ln, rec.get("name") or "", rec.get("mrn")):
-                return "update email %s: %s" % (e["ts"][:10], "signed out" if re.search(r"out\b", SIGNOFF.search(ln).group(0), re.I) else "signed off"), None
-    if block and not any(_in_block(l["name"], a) for l in block["lines"] for a in [rec.get("name", "")] + rec.get("aliases", [])):
-        return "omitted from the full roster block of the update email %s" % block["ts"][:10], None
     return None, None
 
 
@@ -1227,11 +1200,10 @@ def main():
     PRIORITY = {"as": 0, "roster": 1, "ward": 2, "prior": 3, None: 9}
 
     # 1. Membership (Chris, 28.11.2026, rule B). The service = today's roster (the service list as the agent wrote
-    # it) plus every patient on yesterday's list (carry forward). A patient leaves ONLY on (1) a fellow removal
-    # (service list removed[]), (2) an update email saying signed off / signed out, (3) a newer full roster block in
-    # an update email that omits them. Absence from every source alone never removes (flag "possibly gone", below).
+    # it) plus every patient on yesterday's list (carry forward). A patient leaves ONLY on a fellow removal in the app
+    # (service list removed[] or the app final note) or the absence drop (below). An update email never removes anyone
+    # (Chris 14.12.2026: the active list is the AMS app's latest edit taken as is); it stays a source for additions.
     svc, emails = load_updates(a.update_text, today)
-    blk_mail = latest_block(emails, (svc or {}).get("last_edit_at"))
     # every removal since the last run (Chris 10.12.2026): today's service list, the other files since the last run and
     # the app final notes, from the start of the last run's day (Beirut); each entry names at most one record
     extra = resolve_removals(load_removals(a.service_lists, a.edits, state.get("date") if isinstance(state.get("date"), str) else "",
@@ -1283,7 +1255,7 @@ def main():
             flags.append(one_line("not re-entered: %s (%s) on today's roster, removed in the app %s: kept off" % (rec["name"], pid, ddmm(removal_date(rec)))))
             continue
         known = (rec.get("first_seen") or today) < today
-        cause, at = removal_cause(rec, pid, svc, emails, blk_mail, extra) if known else (None, None)
+        cause, at = removal_cause(rec, pid, svc, extra) if known else (None, None)
         if cause:
             rec["active"] = False; rec["archived"] = today; rec["archived_reason"] = cause
             if at:
@@ -1300,14 +1272,7 @@ def main():
     for pid in sorted(readded):
         rec = reg.p[pid]; prev = rec.get("synth", {})
         if pid not in census:   # on today's roster it came in with the roster's room and fellow above
-            cause, at = removal_cause(rec, pid, svc, emails, blk_mail, extra)
-            if cause:   # not on the roster: today's other removal sources still apply
-                rec["active"] = False; rec["archived"] = today; rec["archived_reason"] = cause
-                if at:
-                    rec["removed_at"] = at
-                removed_today.add(pid); archived_today.append("%s (%s)" % (rec["name"], pid))
-                flags.append("removed: %s (%s): %s" % (rec["name"], pid, cause))
-                continue
+            # re-added after its latest removal: no removal source applies (an update email never removes)
             touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
         census[pid]["reentered"] = "re-added in the app (service list %s)" % _local_date(readded[pid].get("updated_at"))
         flags.append("re-entered: %s %s" % (pid, census[pid]["reentered"]))

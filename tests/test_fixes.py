@@ -280,7 +280,14 @@ fdes = X.build(st, cen, None, {"specimens": []}, "2026-09-07")
 fh = X.TABS["Feed Patients"][0]
 ND = [fh.index(h) for h in ("Steroids", "Lines", "IM", "Not applied", "Pendings", "Conflicts", "ID plan", "Imaging", "Micro recap")]
 act = [r for r in fdes["Feed Patients"] if r[3] == "Active"]
-oth = [r for r in fdes["Feed Patients"] if r[3] != "Active"]
+# 14.12.2026: an update email never removes, so nobody leaves on day 2; the other rows come from the same day with
+# RANIYA removed in the app (as the email's roster block used to remove her)
+st_o, cen_o = json.loads(json.dumps(st)), json.loads(json.dumps(cen))
+rp = next(k for k, r in st_o["patients"].items() if r["name"] == "RANIYA Kilo JULIET")
+st_o["patients"][rp].update(active=False, archived="2026-09-07", archived_reason="removed by a fellow in the service list (07/09)",
+                           archive_note_sent="2026-09-07")
+cen_o["patients"] = [p for p in cen_o["patients"] if p["pid"] != rp]
+oth = [r for r in X.build(st_o, cen_o, None, {"specimens": []}, "2026-09-07")["Feed Patients"] if r[3] != "Active"]
 ok("feed_none_documented_active", act and all(r[i] for r in act for i in ND)
    and any(r[i] == "none documented" for r in act for i in ND)
    and any(r[i] not in ("", "none documented") for r in act for i in ND), json.dumps(act)[:600])
