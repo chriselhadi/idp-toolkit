@@ -27,6 +27,7 @@ BEFORE_VITAL_CULTURES = "704b5a0"                               # before VITAL C
 BEFORE_AS_GATE_QUOTED = "704b5a0"                               # before the AS gate on quoted lists and replies (13.12.2026)
 BEFORE_HISTORICAL_CULTURES = "5b7c8cc"                          # before historical, unverified cultures (Chris 13.12.2026)
 BEFORE_NO_EMAIL_REMOVALS = "4e3d353"                            # before 'an update email never removes' (Chris 14.12.2026)
+BEFORE_WA_ON_PER_ISSUE = "6cbd276"                              # before each numbered issue's own On: line (Chris 14.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
 # block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN
@@ -152,11 +153,12 @@ _LABEL = re.compile(r"^\s*(?:on\s*abx\b\s*:?|on\s*:|abx\s*:|antibiotics\s*:|supp
 
 
 def _card(body, rendered):
-    """One card's WA lines (header and "!!" lines left out) with the format taken out: the rendered On: line dropped
-    at the place the renderer puts it (after the last numbered issue; with none, after the second line or before a Plan:
-    line there) when it has the rendered form, on the rendered side (this tree), which is otherwise compared as it
-    stands; on the side before the format, an On: line of support words alone read as Support: and the Micro: rule
-    applied forward (what the renderer would do to it). So a label the branch loses is never put back."""
+    """One card's WA lines (header and "!!" lines left out) with the format taken out: the rendered On: lines dropped
+    at the places the renderer puts them when they have the rendered form, on the rendered side (this tree), which is
+    otherwise compared as it stands: one right under each numbered issue (its own courses, Chris 14.12.2026), then one
+    more at the place of the single On: line (after the last numbered issue; with none, after the second line or before
+    a Plan: line there; the courses of no issue, or every course); on the side before the format, an On: line of
+    support words alone read as Support: and the Micro: rule applied forward (what the renderer would do to it). So a label the branch loses is never put back."""
     def where(lines):   # tools/wa_handout.py card_body: the place the rendered On: line is inserted into lines
         n = [j for j, x in enumerate(lines) if _ISSUE.match(x)]
         if n:
@@ -164,6 +166,11 @@ def _card(body, rendered):
         q = min(2, len(lines))
         return q - 1 if q > 0 and lines[q - 1].lower().startswith("plan:") else q
     if rendered:
+        kept = []
+        for j, x in enumerate(body):                      # an issue's own On: line, right under it
+            if not (j > 0 and _ISSUE.match(body[j - 1]) and _RENDERED_ON.match(x)):
+                kept.append(x)
+        body = kept
         for p in range(len(body)):
             if _RENDERED_ON.match(body[p]) and where(body[:p] + body[p + 1:]) == p:
                 body = body[:p] + body[p + 1:]
