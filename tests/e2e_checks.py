@@ -93,13 +93,15 @@ def synth_extras():
 
 
 def spelling_variant_no_new_pid(d1_state):
-    """'Rania Juliet' (handoff, ID consulted, room 405) is the day-1 'RANIYA Kilo JULIET' (707A, off the list today)."""
+    """'Rania Juliet' (handoff, ID consulted, room 405) is the day-1 'RANIYA Kilo JULIET' (707A, left out of today's
+    email roster block). An update email never removes (Chris 14.12.2026): she stays on the census, carried forward."""
     s1 = jl(d1_state); s2 = jl("out/state_matched.json"); c = census()
     old = pids_like(s1, "raniya")
     assert len(old) == 1, "day-1 Raniya pids: %s" % old
     assert not pids_like(s2, "rania") or pids_like(s2, "rania") == old, "a pid was minted for Rania: %s" % pids_like(s2, "rania")
-    off = [o for o in c["cs_id_offlist"] if o["pid"] == old[0]]
-    assert off and off[0]["room"] == "405", "cs_id_offlist lacks %s in 405: %s" % (old[0], c["cs_id_offlist"])
+    on = [p for p in c["patients"] if p["pid"] == old[0]]
+    assert on and on[0]["room"] == "707A", "census lacks %s in 707A: %s" % (old[0], [p["pid"] for p in c["patients"]])
+    assert not [o for o in c["cs_id_offlist"] if o["pid"] == old[0]], "%s on cs_id_offlist: %s" % (old[0], c["cs_id_offlist"])
     new = sorted(set(s2["patients"]) - set(s1["patients"]))
     assert [s2["patients"][p]["name"] for p in new] == ["Lima Tester Ten"], "new pids on day 2: %s" % new
     assert s2["next_pid"] == s1["next_pid"] + 1, "next_pid %s -> %s" % (s1["next_pid"], s2["next_pid"])

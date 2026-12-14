@@ -289,11 +289,13 @@ For the recipient rule alone (a RAW readback has no field to compare), run
 `SENDCHECK FAIL: recipient <why>` (exit 1).
 
 **Membership (rule B, Chris 28.11.2026, match.py).** The service is today's roster plus everyone on
-yesterday's list. A patient leaves ONLY on (1) a fellow removal (service list `removed[]`, unless the
-fellows put them back later), (2) an update email saying signed off or signed out, (3) a newer full
-roster block (3 or more roster lines) in an update email that omits them (newer than the service list's
-`last_edit_at`; an email may carry a `=== <ISO time>` line, else it counts as received today), or (4)
-absence from every patient source on 2 complete runs in a row (below). Before that, absence only flags
+yesterday's list. A patient leaves ONLY on (1) a fellow removal in the app (service list `removed[]` or
+the app final note, unless the fellows put them back later), or (4) absence from every patient source on 2
+complete runs in a row (below). Rules (2) and (3) are gone (Chris 14.12.2026: "the active patient list is the
+AMS app's latest edit (service list plus edit files) taken as is; do not drop patients based on the ID Active
+Patients email"): an update email never removes anyone, neither a signed off / signed out line nor a roster
+block that omits a patient. The email stays a source for additions, `(new)` tags and re-entry (below); an
+email may carry a `=== <ISO time>` line, else it counts as received today. Before that, absence only flags
 `possibly gone: <pid> absent from AS list, handoffs and emails` (kept on).
 A removed patient re-enters when a source dated after the removal names them for ID: standing therapy
 new on the AS list, a handoff Cs ID / UC ID row dated after the removal, or an update email naming them

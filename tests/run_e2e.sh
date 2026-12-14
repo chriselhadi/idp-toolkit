@@ -99,7 +99,13 @@ python3 "$I/id_list.py" in/roster.txt --state "$D1/out/state_new.json" --date 20
 grep -A1 -x "CCU / CSU:" id_list.txt > id_list_ccu.txt || true
 grepcheck id_list_ccu_group "CCU2 Hotel Tester Eight MJ" id_list_ccu.txt
 python3 "$I/archive_split.py" out/archive_notes.txt out/archive 2026-09-07 || fail archive_notes_dose_free "archive_split.py refused a note"
-grepcheck archive_notes_split "RANIYA Kilo JULIET" out/archive/manifest.tsv
+# 14.12.2026: an update email never removes, so nobody leaves on day 2 (RANIYA, left out of the email's roster block,
+# stays): no archive note today. The splitter itself on one fictional note:
+[ ! -s out/archive_notes.txt ] && [ ! -s out/archive/manifest.tsv ] && echo "CHECK archive_notes_none_day2 OK" \
+  || fail archive_notes_none_day2 "an archive note on day 2: $(head -c 300 out/archive_notes.txt)"
+printf 'ARCHIVE  707A  RANIYA Kilo JULIET  (MRN 100011)\n  first seen by ID 2026-09-06, last seen 2026-09-06\n  59F, 7th fl\n' > archive_one.txt
+python3 "$I/archive_split.py" archive_one.txt archive_one 2026-09-07 || fail archive_notes_dose_free "archive_split.py refused a note"
+grepcheck archive_notes_split "Archive 2026-09-07 100011 RANIYA KILO JULIET" archive_one/manifest.tsv
 
 # cross-day verification and the daily export (dashboard bundle + research tables)
 python3 "$I/verify_days.py" "$D1/out/state_new.json" out/state_new.json out/census.json in/as_today.json MISSING out --date 2026-09-07 --synth synth.py | tee verify.txt
@@ -118,7 +124,7 @@ grepcheck verify_catches_dropped_culture "BLOCK E_MICRO_DROPPED:P0001:2026-09-04
 grepcheck verify_catches_as_drug "BLOCK E_AS_DRUG_NOT_RUNNING:P0001:Mero" verify_bad.txt
 python3 "$T/tests/make_ams_fixture.py" in/ams_fixture.xlsx
 python3 "$I/ams_check.py" in/ams_fixture.xlsx out/state_new.json out/census.json out --date 2026-09-07 | tee ams_check.txt
-grepcheck ams_check_links "AMS CHECK OK: 3 of 10 census patients linked" ams_check.txt
+grepcheck ams_check_links "AMS CHECK OK: 3 of 11 census patients linked" ams_check.txt
 grepcheck ams_open_course "X_AMS_COURSE_OPEN:P0001:vanco" out/ams_check.json
 grepcheck ams_culture_missing "X_AMS_CULTURE_NOT_ON_LIST:P0001:2026-09-05 blood" out/ams_check.json
 grepcheck ams_finalised_active "X_AMS_FINALISED_BUT_ACTIVE:P0002" out/ams_check.json
@@ -232,7 +238,7 @@ PY
 python3 "$I/ams_rows_all.py" --check out_all/AMS_rows_2026-09-07.xlsx | tee ams_rows_all_check.txt
 grepcheck ams_rows_all_check "AMS ROWS ALL OK" ams_rows_all_check.txt
 python3 "$I/export.py" . --date 2026-09-07 | tee export.txt
-grepcheck export_ok "EXPORT OK: 10 patients," export.txt
+grepcheck export_ok "EXPORT OK: 11 patients," export.txt
 grepcheck export_ams_link "Main sheet Sep 2026,3,4,0" "out/export/tables/patient_days 2026-09-07.csv"
 grepcheck export_ams_culture "2026-09-07,P0001,Main sheet Sep 2026,4,2026-09-05,blood" "out/export/tables/ams_cultures 2026-09-07.csv"
 python3 "$I/export.py" . --date 2026-09-07 --out export_split --part-chars 5000 | tee export_split.txt
@@ -276,7 +282,7 @@ PY
 mkdir -p "$W/rebuild"
 python3 "$I/rebuild_day.py" "$W/rebuild" --date 2026-09-07 --state out/state_new.json --tables out/export/tables \
     --workbook in/ams_fixture.xlsx --edits in/edits.json | tee rebuild.txt
-grepcheck rebuild_ok "REBUILD OK: 2026-09-07, 10 patients" rebuild.txt
+grepcheck rebuild_ok "REBUILD OK: 2026-09-07, 11 patients" rebuild.txt
 python3 - "$I" out/export "$W/rebuild/out/export" <<'PY'
 import glob, json, os, re, sys
 sys.path.insert(0, sys.argv[1])
@@ -399,6 +405,9 @@ python3 "$T/tests/test_as_gate_quoted.py" "$I" "$W/as_gate_quoted" || fail as_ga
 
 # ---------------- Historical, unverified cultures (Chris 13.12.2026): own tagged packet, clashes dropped, no leak; vs the code before it ----------------
 python3 "$T/tests/test_historical_cultures.py" "$I" "$W/historical_cultures" "$W/stages/stage" || fail historical_cultures "tests/test_historical_cultures.py failed"
+
+# ---------------- An update email never removes a patient (Chris 14.12.2026); vs the code before it ----------------
+python3 "$T/tests/test_no_email_removals.py" "$I" "$W/no_email_removals" "$D1" "$D2" || fail no_email_removals "tests/test_no_email_removals.py failed"
 
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"

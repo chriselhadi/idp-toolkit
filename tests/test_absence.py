@@ -383,9 +383,11 @@ EMAILS = {"old_email": ("=== %sT07:00:00Z\nGolf Will stable\n" % iso(-5), False)
 
           "recent_plain": ("=== %sT07:00:00Z\nGolf Will stable on day 5\n" % iso(-2), True),
           "undated_plain": ("Golf Will stable\n", True)}
+# a sign-off line removes nobody (Chris 14.12.2026) and is not presence either: the absence count decides, as with no email
 o = run_match("email_signoff_line", "c_day1", 2, email="=== %sT07:00:00Z\nGolf Will: ID signed off\n" % iso(2))
-ok("email_signoff_line_removal_rule", "P0002" not in o["census"] and not dropped(o) and ab(o) is None
-   and any(f.startswith("removed: Golf Will (P0002): update email") for f in o["flags"]), o["flags"])
+ok("email_signoff_line_no_removal_rule", "P0002" not in o["census"] and dropped(o)
+   and not any(f.startswith("removed: Golf Will (P0002): update email") for f in o["flags"])
+   and any(f.startswith("removed: Golf Will (P0002): absent 2 runs") for f in o["flags"]), o["flags"])
 for k, (em, present) in EMAILS.items():
     o = run_match("email_" + k, "c_day1", 2, email=em)
     ok("email_" + k, ("P0002" in o["census"] and ab(o) is None) if present else ("P0002" not in o["census"] and dropped(o)),

@@ -66,14 +66,17 @@ ENTRIES = [
                      issues=[("CAP (04/09) | CXR RLL consolidation | on Ceftriax, improving", ["Ceftriax IV OD 04/09-"])])),
     ((D1, D2), entry("Oscar Tester Fourteen", "66M, 3rd fl, AS bed blank; IM: none documented.",
                      issues=[("HAP (01/09) | - | on Cefe per AS list", ["Cefe IV q8h ~01/09-"])])),
-    ((D1,), entry("RANIYA Kilo JULIET", "59F, 7th fl; IM: none active.",
+    # day 2: left out of the email's roster block, so on the list only when the code keeps her (an update email never
+    # removes, Chris 14.12.2026); a pinned tree from before that change lists her off-list instead (see SYNTH below)
+    ((D1, D2), entry("RANIYA Kilo JULIET", "59F, 7th fl; IM: none active.",
                   issues=[("Pyelonephritis (03/09) | UCx pending | on Cipro", ["Cipro IV q12h ~03/09-"])],
                   pendings=["UCx (03/09) -> oral switch"])),
     ((D2,), entry("Lima Tester Ten", "45F, adm 07/09, 2nd fl; IM: none active.",
                   issues=[("Pyelonephritis (07/09) | UCx sent | on Ceftriax", ["Ceftriax IV OD ~07/09-"])],
                   pendings=["UCx (07/09) -> narrow"], updates=["new to service today"])),
 ]
-SYNTH = {PID[e["name"]]: e for days, e in ENTRIES if DAY in days}
+_ON = {p["name"] for p in _CENSUS["patients"]}
+SYNTH = {PID[e["name"]]: e for days, e in ENTRIES if DAY in days and (e["name"] in _ON or e["name"] != "RANIYA Kilo JULIET")}
 
 _OFF = {"Papa Tester Fifteen": "Line infection, ID signed off 05/09, ICU team following cultures.",
         "FOXTROT TESTER SIX": "On Zavi per AS list, not on the ID list; no ID follow-up.",
