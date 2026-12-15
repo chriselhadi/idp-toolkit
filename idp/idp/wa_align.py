@@ -14,8 +14,12 @@ for the aggregated WARN.
 import re
 
 ISSUE = re.compile(r"^\d+(?:\)|\.(?!\d)|-(?!\d))")         # "1. x", "1.x", "1) x", "1- x"; not "2.5 L", "2-3 d"
-TAG = re.compile(r"[ \t]*\{\s*i\s*(\d+)\s*\}", re.I)       # "{i2}", "{ i2 }", "{i 2}"; the blanks before it go with it
-LEFTOVER = re.compile(r"[{\uff5b]\s*[iI\uff49\uff29]")   # tag-like text a valid tag did not take: '{i1', '{i-1}', '{\uff491}'
+TAG = re.compile(r"[ \t]*\{\s*i\s*(\d{1,3})\s*\}", re.I)   # "{i2}", "{ i2 }", "{i 2}"; the blanks before it go with it;
+# at most 3 digits (fifth review): a longer number is no tag but a malformed one (never a huge int)
+# tag-like text a valid tag did not take: '{i1', '{i-1}', '{i1.0}', '{\uff491}', '{i}', '{ I2', '{i 1 2}' (an ERROR when
+# printed); an i followed by a letter is free text ('{IgG pending}', '{IV to PO}', '{isolate sent}': a brace WARN only)
+LEFTOVER = re.compile(r"[{\uff5b]\s*[iI\uff49\uff29](?![A-Za-z])")
+BRACE = re.compile("[{}\uff5b\uff5d\ufe5b\ufe5c\u2774\u2775]")   # any brace left on a printed line: a WA WARN
 STOP = {"and", "the", "with", "for", "of", "on", "in", "to", "no", "not", "new", "from", "at", "by", "or", "vs", "due",
         "per", "day", "days", "issue", "w", "s", "p", "r", "o", "x"}
 

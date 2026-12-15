@@ -32,8 +32,9 @@ unchanged):
     card of one numbered line, one synth issue and no abx_other (so "On:" under a numbered line always means that
     issue's own courses), else "All abx: ", with one aggregated WA WARN "single On: line on N card(s) (<pid>: line 2
     untagged; <pid>: line 2 has a malformed tag; <pid>: duplicate tag i1; ...)"; a one-line, one-issue card is quiet only
-    when its line is plainly untagged. Tag-like text a valid tag did not take ('{i1', '{i-1}') printed on any line is a
-    WA ERROR, any other brace a WA WARN. The dash, dose and markup rules run on every printed line (after the tags are
+    when its line is plainly untagged. Tag-like text a valid tag did not take ('{i1', '{i-1}', '{i}', a tag of more than 3
+    digits; an i followed by a letter is free text) printed on any line (header, card, '!!') is a WA ERROR, any other
+    brace a WA WARN. The dash, dose and markup rules run on every printed line (after the tags are
     taken out). "On: none" when the card has no course at all. When the last numbered line's issue has no course, the
     "Also on:" line sits directly under that line (accepted: its label says it is not that issue's).
     Without a numbered line, see the infection line above;
@@ -411,9 +412,10 @@ for i, s in enumerate(LINES):
         bare = re.sub(r"~([^~\s][^~]*[^~\s]|[^~\s])~", r"\1", x) if j in at else x
         for rx, what in BAD:
             if re.search(rx, bare, re.I): err.append("%s: %s in: %s" % (pid, what, x))
+    for x in [s] + body + fl:                             # every printed line: header, card lines, "!!" lines
         if wa_align.LEFTOVER.search(x):                   # a tag that was not read is never printed silently
             err.append("%s: malformed tag text printed in: %s" % (pid, x))
-        elif re.search("[{}\uff5b\uff5d]", x):
+        elif wa_align.BRACE.search(x):
             warns.append("%s: brace text printed (check for a malformed tag): %s" % (pid, x))
     out += [s] + body + fl + [""]
 for p in P:

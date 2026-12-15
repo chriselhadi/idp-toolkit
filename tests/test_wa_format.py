@@ -24,6 +24,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
       are ERRORs; dash and markup on On:, Also on: and All abx: lines); malformed tags ('{i1', '{i-1}', '{i1.0}',
       fullwidth, nested) are a WA ERROR and the fault 'line N has a malformed tag'; other braces a WA WARN; a bad tag
       on the one-line, one-issue card is named (WA WARN and validate_synth), never silent; a tag at the line start
+  K1  to K6 (fifth review): free text in braces ('{IgG pending}', '{IV to PO}', '{isolate sent}', '{ii2}') a WA WARN,
+      not an ERROR; malformed tags ('{i¹}', '{i 1 2}', '{i}', more than 3 digits) an ERROR without a crash, also on
+      Plan, Micro and On: lines, the header and the '!!' lines; a tilde pair on a hand-written line a markup ERROR;
+      lone and other braces (fullwidth, small, ornate) a WA WARN; validate_synth reads a huge tag without a crash
   Y1  (second review) an end date is read against its own segment start: ends 32, 60 and 120 days ahead run; year wrap
       28/12-02/01 struck on 05/01, plain on 02/01; an end today plain, yesterday struck
   M1  'Micro:' only on whole culture words (not blood, urine, stool), never doubled (a line holding 'Micro:' anywhere is
@@ -502,6 +506,39 @@ ok("j2_validate_synth_notes_bad_tags_on_a_quiet_card", _vw2 == [
     "[note] WA issue tags: B2: line 1: tag i5 out of range (1 synth issue); the WhatsApp Handout prints the single 'On:' line "
     "(end each numbered issue line with {iK}, K its synth issue)"], _vw2)
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
+# fifth review of PR 68: free text in braces is a WARN, a malformed tag an ERROR on every printed line, tag digits capped
+for line in ("CMV {IgG pending}", "Plan: {IV to PO 10/12}", "BCx 06/12 {isolate sent}"):
+    o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}", line])
+    ok("k1_free_text_braces_warn_not_error: " + line, "WA ERROR" not in o and "WA WARN B2: brace text printed (check for a malformed tag): " in o
+       and c[:5] == ["60M", "1. Septic shock", "On: Mero q8h 04/12-", "2. CLABSI", "On: Dapto OD 05/12-"], (c, o))
+for bad in ("{i¹}", "{i 1 2}", "{i}", "{i1234}", "{i99999999999999999999}"):
+    o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI " + bad])
+    ok("k2_malformed_tag_is_an_error: %r" % bad, "WA ERROR B2: malformed tag text printed in: 2. CLABSI" in o
+       and b2w(o, "line 2 has a malformed tag") and "Traceback" not in o, (c, o))
+o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {ii2}"])
+ok("k2_ii_is_brace_warn_and_untagged", "WA ERROR" not in o and "WA WARN B2: brace text printed" in o and b2w(o, "line 2 untagged"), (c, o))
+for line in ("Plan: TEE {i2", "Micro: BCx 06/12 neg {i-1}", "On: Mero {i1.0}"):
+    o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}", line])
+    ok("k3_malformed_tag_on_a_plan_micro_or_on_line_is_an_error: " + line, "WA ERROR B2: malformed tag text printed in: " + line in o, (c, o))
+o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}", "On: ~Mero~ stopped"])
+ok("k3_tilde_on_a_hand_written_line_is_a_markup_error", "WA ERROR B2: WhatsApp markup in: On: ~Mero~ stopped" in o, o)
+for line in ("Plan: x ｝", "Plan: ｛ y", "Plan: x}", "Plan: ﹛ y ﹜", "Plan: ❴ y ❵"):
+    o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}", line])
+    ok("k4_lone_or_other_braces_warned: %r" % line, "WA WARN B2: brace text printed (check for a malformed tag): " + line in o
+       and "WA ERROR" not in o, (c, o))
+S4 = dict(SYNTH, B2=dict(SYNTH["B2"], conflicts=["left leg {i1 vs right leg (Floors doc)"]))
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (S4, WA))
+_idl = open(P("idlist.txt")).read()
+open(P("idlist.txt"), "w").write(_idl.replace("402 Bravo Example Two CH", "402 Bravo Example Two {i2 CH"))
+rc, o, txt = wa()
+open(P("idlist.txt"), "w").write(_idl)
+ok("k5_header_and_flag_lines_checked", "WA ERROR B2: malformed tag text printed in: 402 Bravo Example Two {i2 CH" in o
+   and "WA ERROR B2: malformed tag text printed in: !! Conflict: left leg {i1 vs right leg" in o, o)
+_vm3 = types.SimpleNamespace(SYNTH={"B2": S3["B2"]}, WA={"B2": ["60M", "1. Septic shock {i99999999999999999999}", "2. CLABSI {i2}"]})
+_vw3 = validate_synth.wa_issue_order_warnings(_vm3)
+ok("k6_validate_synth_huge_tag_no_crash", any("malformed tag" in x for x in _vw3) and any("line 1 has a malformed tag" in x for x in _vw3), _vw3)
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
+
 
 # ======================================================================= Z1 per-card zero loss (property test, round 5 review)
 import random  # noqa: E402

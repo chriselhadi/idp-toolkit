@@ -713,7 +713,7 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
   on `On:` (an open point for Chris). `~` is only the strikethrough marker (a `~` in a WA line the synth writes is a
   `WA ERROR`);
 - placement (Chris 14.12.2026: each numbered issue carries its own antibiotics; third review of PR 68: the writer
-  declares the mapping, no word logic decides where a drug goes): each numbered WA issue line ends with a tag `{iK}`,
+  declares the mapping, no word logic decides where a drug goes): each numbered WA issue line ends with a tag `{iK}` (1 to 3 digits),
   K the 1-based index of the synth issue it describes (`2. Line infection {i2}`). Every tag is taken out of the printed
   card (blanks inside the braces are read; a tag on a line that is not a numbered issue line is taken out with a
   `WA WARN`). A card is mapped (`idp/idp/wa_align.plan`) only when every numbered line carries exactly one tag, the
@@ -728,9 +728,12 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
   i1; <pid>: line 2: tag i3 out of range (2 synth issues); <pid>: line 1 has 2 tags; <pid>: issue 2 has courses but no
   line tags it)` for the run. `On: none` when the card has no course; an unnumbered card keeps the single `On:` line as
   before. Malformed tags (fourth review): a numbered line whose text, its valid tags taken out, still holds tag-like
-  text (`{` or a fullwidth brace, blanks, then i: `{i1`, `{i-1}`, `{i1.0}`, `{ｉ1}`, `{i{i1}}`) is a fault, `line N has
-  a malformed tag` (never `untagged`), and every printed line holding such text is a `WA ERROR malformed tag text
-  printed in: ...`; any other brace left on a printed line is a `WA WARN brace text printed`. A one-line, one-issue
+  text (`{` or a fullwidth brace, blanks, then an i NOT followed by a letter: `{i1`, `{i-1}`, `{i1.0}`, `{ｉ1}`,
+  `{i{i1}}`, `{ I2`, `{i¹}`, `{i 1 2}`, `{i}`, a tag of more than 3 digits) is a fault, `line N has a malformed tag`
+  (never `untagged`), and every printed line holding such text (header, card lines, `!!` lines) is a `WA ERROR
+  malformed tag text printed in: ...`; free text in braces (`CMV {IgG pending}`, `Plan: {IV to PO 10/12}`,
+  `{isolate sent}`, `{ii2}`) and any other brace left on a printed line (`{ }`, fullwidth, small or ornate braces) is
+  a `WA WARN brace text printed` (an untagged numbered line is still the fault `line N untagged`). A one-line, one-issue
   card is quiet only when its line is plainly untagged: a bad tag there (`{i5}`, `{i1`) is named in the aggregated
   WARN and by validate_synth. The dash, dose, markup, `per ID` and ` to ` rules run on every line as printed (tags
   taken out, which can join text: `2 {i1}mg` prints `2mg`, a dose ERROR), the rendered `On:`, `Also on:` and
