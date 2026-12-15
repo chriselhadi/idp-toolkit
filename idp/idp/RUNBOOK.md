@@ -884,26 +884,26 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
   the card has no course at all. A course under 24 hours that PR 57 leaves out of a new patient's Recap is still listed
   on `On:` (an open point for Chris). `~` is only the strikethrough marker (a `~` in a WA line the synth writes is a
   `WA ERROR`);
-- placement (Chris 14.12.2026: each numbered issue carries its own antibiotics; mapping gate and labels of the two
-  PR 68 reviews): on a card of two or more numbered lines that line up with the synth issues (`idp/idp/wa_align.py`:
-  as many numbered lines as issues; each issue with a course shares a word with its own line, an issue's words being
-  its dx name before the first `|` and its drug name stems, two words matching when equal or alike in their first 4
-  letters; each issue with a course strictly dominates: its own line scores higher for it than any other line, and
-  higher for it than for any other issue; the written order scores strictly higher than every other order of the
-  lines; more than 7 lines fail closed), the k-th numbered line is the synth's k-th issue. Each numbered line whose
-  issue has courses gets its own `On:` line right under it, that issue's abx lines only (a course listed under two
-  issues is shown under each; validate_synth already refuses a drug in two issues); an issue without a course gets no
-  `On:` line. The courses of no issue (abx_other, less any already shown under an issue) get one `Also on: ` line after
-  the last numbered issue and its own `On:` line. Every other numbered card keeps the single line of every course
-  right after the last numbered issue: labelled `On: ` on a card of one numbered line with at most one issue with a
-  course; else `All abx: ` (Chris: the single line never reads as one issue's own line). When such a card has an issue
-  with a course (one numbered line: two or more issues with a course), one aggregated `WA WARN single On: line on N
-  card(s) (<pid>: N numbered lines, M synth issues; <pid>: numbered line k shares no word with synth issue k; <pid>:
-  numbered line j reads as synth issue k)` for the run: a drug is never put under an issue it may not belong to.
-  `validate_synth.py` prints the same check as an advisory `WARN [note] WA issue order: ...` (never an error) so the
-  synthesis fixes the WA order before the build. An unnumbered card keeps the single `On:` line as before; `On: none`
-  when the card has no course. Example (synthetic): `1. UTI` / `On: ~Ceftriax OD 01/12-04/12~; Mero q8h 04/12-` /
-  `2. Line infection` / `On: ~Vanco x1 02/12~` / `Also on: Bactrim PO TIW 20/11-`;
+- placement (Chris 14.12.2026: each numbered issue carries its own antibiotics; third review of PR 68: the writer
+  declares the mapping, no word logic decides where a drug goes): each numbered WA issue line ends with a tag `{iK}`,
+  K the 1-based index of the synth issue it describes (`2. Line infection {i2}`). Every tag is taken out of the printed
+  card (blanks inside the braces are read; a tag on a line that is not a numbered issue line is taken out with a
+  `WA WARN`). A card is mapped (`idp/idp/wa_align.plan`) only when every numbered line carries exactly one tag, the
+  tags are unique, each K is within the synth issue count, and every issue with a course is tagged. On a mapped card,
+  in the writer's line order, each numbered line whose tagged issue has courses gets that issue's own `On:` line right
+  under it (a course listed under two issues is shown under each; validate_synth already refuses a drug in two
+  issues); a line whose issue has no course gets none; the courses of no issue (abx_other, less any already shown
+  under an issue) get one `Also on: ` line after the last numbered line and its own `On:` line. Every other numbered
+  card keeps the single line of every course right after the last numbered line: `On: ` only on a card of one numbered
+  line, one synth issue and no abx_other (so `On:` under a numbered line always means that issue's own courses), else
+  `All abx: `, with one aggregated `WA WARN single On: line on N card(s) (<pid>: line 2 untagged; <pid>: duplicate tag
+  i1; <pid>: line 2: tag i3 out of range (2 synth issues); <pid>: line 1 has 2 tags; <pid>: issue 2 has courses but no
+  line tags it)` for the run. `On: none` when the card has no course; an unnumbered card keeps the single `On:` line as
+  before. `validate_synth.py` prints the same verdict as an advisory `WARN [note] WA issue tags: ...`, a tag off a
+  numbered line, and a cheap word cross-check (a tagged line that shares no word with its issue's dx name or drug
+  stems: check the tag); advisory only, never an error, never a change to the render. Example (synthetic): `1. UTI
+  {i1}` / `2. Line infection {i2}` print as `1. UTI` / `On: ~Ceftriax OD 01/12-04/12~; Mero q8h 04/12-` / `2. Line
+  infection` / `On: ~Vanco x1 02/12~` / `Also on: Bactrim PO TIW 20/11-`;
 - a hand-written line starting `On:`, `On abx` (with or without a colon), `Also on:`, `All abx:`, `Abx:`, `Antibiotics:` or
   `Support:` passes
   through exactly as written, in place: no splitting, no stripping, no duplicate removal, no moving. The one change:
@@ -930,7 +930,8 @@ puts them (one right under each numbered issue, then one, `On:`, `Also on:` or `
 exact rendered form right there would be taken out too; every other branch line compared as it stands); on the side before the format the `Support:` relabel and `Micro:`
 prefixes the renderer would apply; so a hand-written line or label the branch loses is still a difference. A
 `wa_handout.txt` the same on both sides is left alone. The differential of the per-issue lines
-(`pinned_tree.BEFORE_WA_ON_PER_ISSUE`, test_wa_format D2) builds the stage with numbered cards on both sides: only
+(`pinned_tree.BEFORE_WA_ON_PER_ISSUE`, test_wa_format D2) builds the stage with numbered cards on both sides (one
+tagged; the pinned main prints the tags as text, so its side is compared without them): only
 `out/wa_handout.txt` differs, only in rendered `On:`, `Also on:` and `All abx:` lines, with every course of each card still shown.
 
 ## Phonetic name matching (Chris 08.12.2026): candidates, flag only
