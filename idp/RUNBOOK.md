@@ -728,12 +728,15 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
   i1; <pid>: line 2: tag i3 out of range (2 synth issues); <pid>: line 1 has 2 tags; <pid>: issue 2 has courses but no
   line tags it)` for the run. `On: none` when the card has no course; an unnumbered card keeps the single `On:` line as
   before. Malformed tags (fourth review): a numbered line whose text, its valid tags taken out, still holds tag-like
-  text (`{` or a fullwidth brace, blanks, then an i NOT followed by a letter: `{i1`, `{i-1}`, `{i1.0}`, `{ｉ1}`,
-  `{i{i1}}`, `{ I2`, `{i¹}`, `{i 1 2}`, `{i}`, a tag of more than 3 digits) is a fault, `line N has a malformed tag`
-  (never `untagged`), and every printed line holding such text (header, card lines, `!!` lines) is a `WA ERROR
-  malformed tag text printed in: ...`; free text in braces (`CMV {IgG pending}`, `Plan: {IV to PO 10/12}`,
-  `{isolate sent}`, `{ii2}`) and any other brace left on a printed line (`{ }`, fullwidth, small or ornate braces) is
-  a `WA WARN brace text printed` (an untagged numbered line is still the fault `line N untagged`). A one-line, one-issue
+  text (an opening brace, ASCII or fullwidth, blanks, an i of any case, ASCII or fullwidth, not followed by a letter,
+  and then, before any letter, a digit, a closing brace or the line end: `{i1`, `{i-1}`, `{i1.0}`, `{ｉ1}`, `{i{i1}}`,
+  `{ I2`, `{i¹}`, `{i 1 2}`, `{i}`, `{I}`, a tag of more than 3 digits) is a fault, `line N has a malformed tag`
+  (never `untagged`; `{i100}` is a tag, out of range), and every printed line holding such text (header, card lines,
+  `!!` lines) is a `WA ERROR malformed tag text printed in: ...`. Free text in braces (`CMV {IgG pending}`, `{I think
+  resolved}`, `{I/O balance}`, `{I:E 1:2}`, `{i.e. no abx}`, `{i.v. to p.o.}`, `{i-STAT K 3.1}`, `{ii2}`) and any
+  other brace-like character left on a printed line (every character whose Unicode name holds CURLY BRACKET or BRACE:
+  ASCII, fullwidth, small, white, vertical, ornate, math pieces) is a `WA WARN brace text printed` (an untagged
+  numbered line is still the fault `line N untagged`). A one-line, one-issue
   card is quiet only when its line is plainly untagged: a bad tag there (`{i5}`, `{i1`) is named in the aggregated
   WARN and by validate_synth. The dash, dose, markup, `per ID` and ` to ` rules run on every line as printed (tags
   taken out, which can join text: `2 {i1}mg` prints `2mg`, a dose ERROR), the rendered `On:`, `Also on:` and

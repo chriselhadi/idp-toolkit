@@ -28,6 +28,9 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
       not an ERROR; malformed tags ('{i¹}', '{i 1 2}', '{i}', more than 3 digits) an ERROR without a crash, also on
       Plan, Micro and On: lines, the header and the '!!' lines; a tilde pair on a hand-written line a markup ERROR;
       lone and other braces (fullwidth, small, ornate) a WA WARN; validate_synth reads a huge tag without a crash
+  K7  to K9 (sixth review): '{I think resolved}', '{I/O balance}', '{I:E 1:2}', '{i.e. no abx}', '{i.v. to p.o.}',
+      '{i-STAT K 3.1}' a WA WARN; every malformed spelling ('{I}' included) still an ERROR; every brace-like character
+      (Unicode names with CURLY BRACKET or BRACE) a WA WARN; '{i100}' is read as a tag (out of range), not malformed
   Y1  (second review) an end date is read against its own segment start: ends 32, 60 and 120 days ahead run; year wrap
       28/12-02/01 struck on 05/01, plain on 02/01; an end today plain, yesterday struck
   M1  'Micro:' only on whole culture words (not blood, urine, stool), never doubled (a line holding 'Micro:' anywhere is
@@ -537,6 +540,23 @@ ok("k5_header_and_flag_lines_checked", "WA ERROR B2: malformed tag text printed 
 _vm3 = types.SimpleNamespace(SYNTH={"B2": S3["B2"]}, WA={"B2": ["60M", "1. Septic shock {i99999999999999999999}", "2. CLABSI {i2}"]})
 _vw3 = validate_synth.wa_issue_order_warnings(_vm3)
 ok("k6_validate_synth_huge_tag_no_crash", any("malformed tag" in x for x in _vw3) and any("line 1 has a malformed tag" in x for x in _vw3), _vw3)
+# sixth review: an i then a non-letter then words is free text (WARN); every malformed spelling still an ERROR
+for line in ("Plan: {I think resolved}", "Plan: {I/O balance}", "Plan: {I:E 1:2}", "Plan: {i.e. no abx}", "Plan: {i.v. to p.o.}",
+             "Plan: {i-STAT K 3.1}"):
+    o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}", line])
+    ok("k7_free_text_after_i_warn_not_error: " + line, "WA ERROR" not in o
+       and "WA WARN B2: brace text printed (check for a malformed tag): " + line in o, (c, o))
+for bad in ("{i1", "{i-1}", "{i1.0}", "{\uff491}", "{i{i1}}", "{ I2", "{i\u00b9}", "{i 1 2}", "{i}", "{I}", "{i1234}", "{i" + "9" * 20 + "}"):
+    o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI " + bad])
+    ok("k7_every_malformed_spelling_still_an_error: %r" % bad, "WA ERROR B2: malformed tag text printed in: 2. CLABSI" in o
+       and b2w(o, "line 2 has a malformed tag"), (c, o))
+for ch in ("\u2983", "\u2984", "\ufe37", "\ufe38", "\u23a7", "\u23de", "\U0001d114"):
+    o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}", "Plan: x " + ch])
+    ok("k8_brace_like_character_warned: U+%04X" % ord(ch), "WA WARN B2: brace text printed (check for a malformed tag): Plan: x " + ch in o
+       and "WA ERROR" not in o, (c, o))
+o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i100}"])
+ok("k9_three_digit_tag_read_out_of_range_not_malformed", b2w(o, "line 2: tag i100 out of range (2 synth issues)")
+   and "malformed" not in o and c[2] == "2. CLABSI", (c, o))
 open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
 
 

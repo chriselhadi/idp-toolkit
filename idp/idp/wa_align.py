@@ -16,10 +16,15 @@ import re
 ISSUE = re.compile(r"^\d+(?:\)|\.(?!\d)|-(?!\d))")         # "1. x", "1.x", "1) x", "1- x"; not "2.5 L", "2-3 d"
 TAG = re.compile(r"[ \t]*\{\s*i\s*(\d{1,3})\s*\}", re.I)   # "{i2}", "{ i2 }", "{i 2}"; the blanks before it go with it;
 # at most 3 digits (fifth review): a longer number is no tag but a malformed one (never a huge int)
-# tag-like text a valid tag did not take: '{i1', '{i-1}', '{i1.0}', '{\uff491}', '{i}', '{ I2', '{i 1 2}' (an ERROR when
-# printed); an i followed by a letter is free text ('{IgG pending}', '{IV to PO}', '{isolate sent}': a brace WARN only)
-LEFTOVER = re.compile(r"[{\uff5b]\s*[iI\uff49\uff29](?![A-Za-z])")
-BRACE = re.compile("[{}\uff5b\uff5d\ufe5b\ufe5c\u2774\u2775]")   # any brace left on a printed line: a WA WARN
+# tag-like text a valid tag did not take (sixth review, the reviewer's rule): an opening brace (ASCII or fullwidth),
+# blanks, an i (ASCII or fullwidth, any case) not followed by a letter, and then, before any letter, a digit, a closing
+# brace or the end of the line: '{i1', '{i-1}', '{i1.0}', '{\uff491}', '{i{i1}}', '{ I2', '{i\u00b9}', '{i 1 2}', '{i}',
+# '{I}', a tag of more than 3 digits. An ERROR when printed. Free text in braces is not: '{IgG pending}', '{I think
+# resolved}', '{I/O balance}', '{I:E 1:2}', '{i.e. no abx}', '{i.v. to p.o.}', '{i-STAT K 3.1}' are a brace WARN only.
+LEFTOVER = re.compile(r"[{\uff5b]\s*[iI\uff49\uff29](?![A-Za-z])(?=[^A-Za-z]*?(?:\d|[}\uff5d]|$))")
+# any brace left on a printed line, a WA WARN: every character whose Unicode name holds CURLY BRACKET or BRACE
+BRACE = re.compile("[{}\u23a7-\u23ad\u23b0\u23b1\u23de\u23df\u2774\u2775\u2983\u2984\ufe37\ufe38\ufe5b\ufe5c\uff5b\uff5d"
+                   "\U0001d114\U000e007b\U000e007d]")
 STOP = {"and", "the", "with", "for", "of", "on", "in", "to", "no", "not", "new", "from", "at", "by", "or", "vs", "due",
         "per", "day", "days", "issue", "w", "s", "p", "r", "o", "x"}
 
@@ -35,7 +40,8 @@ def strip_tags(text):
 
 
 def malformed(text):
-    """True when the line, its valid tags taken out, still holds tag-like text ('{' or a fullwidth brace, blanks, i)."""
+    """True when the line, its valid tags taken out, still holds tag-like text (LEFTOVER: an opening brace, blanks, an
+    i not followed by a letter, then a digit, a closing brace or the line end before any letter)."""
     return bool(LEFTOVER.search(strip_tags(text)))
 
 
