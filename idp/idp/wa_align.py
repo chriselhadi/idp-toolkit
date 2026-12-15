@@ -15,6 +15,7 @@ import re
 
 ISSUE = re.compile(r"^\d+(?:\)|\.(?!\d)|-(?!\d))")         # "1. x", "1.x", "1) x", "1- x"; not "2.5 L", "2-3 d"
 TAG = re.compile(r"[ \t]*\{\s*i\s*(\d+)\s*\}", re.I)       # "{i2}", "{ i2 }", "{i 2}"; the blanks before it go with it
+LEFTOVER = re.compile(r"[{\uff5b]\s*[iI\uff49\uff29]")   # tag-like text a valid tag did not take: '{i1', '{i-1}', '{\uff491}'
 STOP = {"and", "the", "with", "for", "of", "on", "in", "to", "no", "not", "new", "from", "at", "by", "or", "vs", "due",
         "per", "day", "days", "issue", "w", "s", "p", "r", "o", "x"}
 
@@ -29,6 +30,11 @@ def strip_tags(text):
     return TAG.sub("", text or "").rstrip()
 
 
+def malformed(text):
+    """True when the line, its valid tags taken out, still holds tag-like text ('{' or a fullwidth brace, blanks, i)."""
+    return bool(LEFTOVER.search(strip_tags(text)))
+
+
 def numbered_texts(lines):
     """The numbered lines of a WA entry, as written (tags kept), in order."""
     return [x for x in lines if isinstance(x, str) and ISSUE.match(strip_tags(x))]
@@ -37,14 +43,18 @@ def numbered_texts(lines):
 def plan(issues, has_other, texts):
     """(mapping, label, reason) for a card with numbered lines `texts` (as written, tags kept). mapping: for each
     numbered line the 0-based synth issue it describes, when the card is mapped (label "On: ", reason None); else None,
-    label "On: " (quiet: one numbered line, one synth issue, no abx_other) or "All abx: ", and reason the first fault
-    ('line 2 untagged', 'line 1 has 2 tags', 'line 2: tag i3 out of range (2 synth issues)', 'duplicate tag i1',
-    'issue 2 has courses but no line tags it'); reason is None on the quiet card."""
+    label "On: " (one numbered line, one synth issue, no abx_other) or "All abx: ", and reason the first fault
+    ('line 2 untagged', 'line 2 has a malformed tag', 'line 1 has 2 tags', 'line 2: tag i3 out of range (2 synth
+    issues)', 'duplicate tag i1', 'issue 2 has courses but no line tags it'). The one-line, one-issue card is quiet
+    (reason None) only when its line is plainly untagged; a bad tag there is still named (never silent)."""
     issues = [i for i in issues or [] if isinstance(i, dict)]
     mapping, reason = [], None
     for j, t in enumerate(texts):
         ts = tags(t)
-        if not ts:
+        if malformed(t):
+            reason = reason or "line %d has a malformed tag" % (j + 1)
+            mapping.append(None)
+        elif not ts:
             reason = reason or "line %d untagged" % (j + 1)
             mapping.append(None)
         elif len(ts) > 1:
@@ -67,7 +77,7 @@ def plan(issues, has_other, texts):
     if not reason:
         return mapping, "On: ", None
     if len(texts) == 1 and len(issues) == 1 and not has_other:
-        return None, "On: ", None
+        return None, "On: ", (None if reason == "line 1 untagged" else reason)
     return None, "All abx: ", reason
 
 

@@ -231,7 +231,9 @@ def wa_issue_order_warnings(mod):
             continue
         issues = [i for i in e.get("issues") or [] if isinstance(i, dict)]
         for x in lines:
-            if isinstance(x, str) and wa_align.tags(x) and not wa_align.ISSUE.match(wa_align.strip_tags(x)):
+            if isinstance(x, str) and wa_align.malformed(x):
+                out.append("[note] WA issue tags: %s: malformed tag (the WhatsApp Handout stops on it): %s" % (pid, x))
+            elif isinstance(x, str) and wa_align.tags(x) and not wa_align.ISSUE.match(wa_align.strip_tags(x)):
                 out.append("[note] WA issue tags: %s: tag on a line that is not a numbered issue line: %s" % (pid, x))
         texts = wa_align.numbered_texts(lines)
         courses = any(i.get("abx") for i in issues) or bool(e.get("abx_other"))
@@ -239,8 +241,8 @@ def wa_issue_order_warnings(mod):
             continue
         mapping, label, why = wa_align.plan(issues, bool(e.get("abx_other")), texts)
         if why:
-            out.append("[note] WA issue tags: %s: %s; the WhatsApp Handout prints the single 'All abx:' line (end each "
-                       "numbered issue line with {iK}, K its synth issue)" % (pid, why))
+            out.append("[note] WA issue tags: %s: %s; the WhatsApp Handout prints the single '%s' line (end each "
+                       "numbered issue line with {iK}, K its synth issue)" % (pid, why, label.strip()))
         for j, k in enumerate(mapping or []):
             if not wa_align.shares_word(issues[k], texts[j]):
                 out.append("[note] WA issue tags: %s: line %d is tagged i%d but shares no word with that issue's dx or "

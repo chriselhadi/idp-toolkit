@@ -20,6 +20,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "WA FORMAT TEST
       unnumbered; a course under two issues, "Also on:" not repeated, struck courses, the collision WARN, the Support
       relabel and a hand-written "All abx:" line; the markup rule; under 24 hours; a fuzz test of 2000 random cards
       (every course under the line whose tag names its issue, and only there); validate_synth's advisory WARNs
+  J1  to J4 (fourth review): the rules run on the printed lines (a dose, 'per ID' and ' to ' joined by taking a tag out
+      are ERRORs; dash and markup on On:, Also on: and All abx: lines); malformed tags ('{i1', '{i-1}', '{i1.0}',
+      fullwidth, nested) are a WA ERROR and the fault 'line N has a malformed tag'; other braces a WA WARN; a bad tag
+      on the one-line, one-issue card is named (WA WARN and validate_synth), never silent; a tag at the line start
   Y1  (second review) an end date is read against its own segment start: ends 32, 60 and 120 days ahead run; year wrap
       28/12-02/01 struck on 05/01, plain on 02/01; an end today plain, yesterday struck
   M1  'Micro:' only on whole culture words (not blood, urine, stool), never doubled (a line holding 'Micro:' anywhere is
@@ -458,6 +462,46 @@ ok("i12_validate_synth_advisory_warnings", _vw == [
     "with {iK}, K its synth issue)",
     "[note] WA issue tags: C3: line 2 is tagged i2 but shares no word with that issue's dx or drugs (check the tag): 2. Line sepsis {i2}",
     "[note] WA issue tags: D4: tag on a line that is not a numbered issue line: Plan: 5 d {i1}"], _vw)
+
+# fourth review of PR 68: the rules run on every printed line (after the tags are taken out), a tag that is not read is
+# never printed silently, a tag at the start of a line is read
+o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI, Vanco 2 {i2}g"])
+ok("j1_dose_joined_by_tag_stripping_is_an_error", "WA ERROR B2: dose in: 2. CLABSI, Vanco 2g" in o, o)
+o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}", "Plan: per {i1} ID", "Plan: Mero 14/10{i1} to 19/10"])
+ok("j1_per_id_and_to_between_dates_after_stripping", "WA ERROR B2: 'per ID'" in o and "WA ERROR B2: ' to ' between dates" in o, o)
+o, c = b2_issues(TWO, ["Mero IV q8h 04/12–"], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}"])
+ok("j4_rules_on_an_also_on_line", "WA ERROR B2: dash in: Also on: Mero IV q8h 04/12–" in o, o)
+o, c = b2_issues([("Septic shock", ["Mero IV q8h 04/12–"]), ("CLABSI", DAPTO_I)], [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}"])
+ok("j4_rules_on_an_issue_on_line", "WA ERROR B2: dash in: On: Mero IV q8h 04/12–" in o, o)
+o, c = b2_issues(TWO, ["odd_course 01/12-"], ["60M", "1. Septic shock", "2. CLABSI"])
+ok("j4_rules_on_an_all_abx_line", "WA ERROR B2: WhatsApp markup in: All abx: " in o, o)
+o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {i2}", "Plan: 7 d"])
+ok("j4_paired_strike_tildes_still_allowed", "WA OK" in o, o)
+for bad in ("{i1", "{i-1}", "{i1.0}", "{ｉ1}", "{i{i1}}", "{ I2", "｛i1｝"):
+    o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI " + bad])
+    ok("j2_malformed_tag_is_an_error: %r" % bad, "WA ERROR B2: malformed tag text printed in: 2. CLABSI" in o
+       and b2w(o, "line 2 has a malformed tag"), (c, o))
+o, c = b2_issues(TWO, [], ["60M", "1. Septic shock {i1}", "2. CLABSI {see note}"])
+ok("j2_other_brace_text_warned", "WA WARN B2: brace text printed (check for a malformed tag): 2. CLABSI {see note}" in o
+   and "WA ERROR" not in o and b2w(o, "line 2 untagged"), (c, o))
+o, c = b2_issues([("Septic shock", MERO_I)], [], ["60M", "1. Septic shock {i5}"])
+ok("j2_quiet_card_with_an_out_of_range_tag_warned", c == ["60M", "1. Septic shock", "On: Mero q8h 04/12-"]
+   and b2w(o, "line 1: tag i5 out of range (1 synth issue)"), (c, o))
+o, c = b2_issues([("Septic shock", MERO_I)], [], ["60M", "1. Septic shock {i1"])
+ok("j2_quiet_card_with_a_malformed_tag_error_and_warned", "WA ERROR B2: malformed tag text printed in: 1. Septic shock {i1" in o
+   and b2w(o, "line 1 has a malformed tag"), (c, o))
+o, c = b2_issues([("Septic shock", MERO_I)], [], ["60M", "1. Septic shock"])
+ok("j2_quiet_card_untagged_stays_quiet", c[2] == "On: Mero q8h 04/12-" and nob2(o) and "WA WARN B2" not in o, (c, o))
+o, c = b2_issues([("X", MERO_I), ("Y", ["Vanco IV q12h 04/12-"]), ("Z", DAPTO_I)], [], ["60M", "{i3}1. x", "2. y {i2}", "3. z {i1}"])
+ok("j3_tag_at_the_start_of_a_line", c == ["60M", "1. x", "On: Dapto OD 05/12-", "2. y", "On: Vanco q12h 04/12-", "3. z", "On: Mero q8h 04/12-"], (c, o))
+_vm2 = types.SimpleNamespace(SYNTH={"B2": {"issues": [{"dx": "Septic shock (01/12) | x", "abx": MERO_I}], "abx_other": []}},
+                             WA={"B2": ["60M", "1. Septic shock {i5}", "Plan: watch {i1"]})
+_vw2 = validate_synth.wa_issue_order_warnings(_vm2)
+ok("j2_validate_synth_notes_bad_tags_on_a_quiet_card", _vw2 == [
+    "[note] WA issue tags: B2: malformed tag (the WhatsApp Handout stops on it): Plan: watch {i1",
+    "[note] WA issue tags: B2: line 1: tag i5 out of range (1 synth issue); the WhatsApp Handout prints the single 'On:' line "
+    "(end each numbered issue line with {iK}, K its synth issue)"], _vw2)
+open(P("synth.py"), "w").write("SYNTH = %r\nWA = %r\n" % (SYNTH, WA))
 
 # ======================================================================= Z1 per-card zero loss (property test, round 5 review)
 import random  # noqa: E402

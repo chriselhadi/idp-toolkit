@@ -31,7 +31,11 @@ unchanged):
     numbered card keeps the single line of every course right after the last numbered line, labelled "On: " only on a
     card of one numbered line, one synth issue and no abx_other (so "On:" under a numbered line always means that
     issue's own courses), else "All abx: ", with one aggregated WA WARN "single On: line on N card(s) (<pid>: line 2
-    untagged; <pid>: duplicate tag i1; ...)". "On: none" when the card has no course at all.
+    untagged; <pid>: line 2 has a malformed tag; <pid>: duplicate tag i1; ...)"; a one-line, one-issue card is quiet only
+    when its line is plainly untagged. Tag-like text a valid tag did not take ('{i1', '{i-1}') printed on any line is a
+    WA ERROR, any other brace a WA WARN. The dash, dose and markup rules run on every printed line (after the tags are
+    taken out). "On: none" when the card has no course at all. When the last numbered line's issue has no course, the
+    "Also on:" line sits directly under that line (accepted: its label says it is not that issue's).
     Without a numbered line, see the infection line above;
   - a hand-written line starting "On:", "On abx" (with or without a colon), "Also on:", "All abx:", "Abx:",
     "Antibiotics:" or "Support:"
@@ -271,7 +275,7 @@ def card_body(body, e, today_iso):
     {iK} tags: wa_align.plan), for one aggregated warning each. Every {iK} tag is taken out of the printed lines."""
     out, warn, flags = [], [], set()
     drugs = drug_words(e)
-    texts = [b for b in body if ISSUE.match(wa_align.strip_tags(b))]   # the numbered lines as written, tags kept
+    raw = list(body)                                      # as written, tags kept (texts below: the same indices as nums)
     for b in body:                                        # a tag is never printed; one off a numbered line is warned
         if wa_align.tags(b) and not ISSUE.match(wa_align.strip_tags(b)):
             warn.append("issue tag on a line that is not a numbered issue line, taken out (tag the numbered line): " + b)
@@ -307,11 +311,16 @@ def card_body(body, e, today_iso):
     if sum(1 for b in out if SUPPORT_LINE.match(b)) > 1:
         warn.append("two Support: lines on the card (merge them in the synthesis)")
     nums = [j for j, b in enumerate(out) if ISSUE.match(b)]
+    texts = [raw[j] for j in nums]                        # the numbered lines as written, one per printed numbered line
     split, why, label = issue_on_lines(e, today_iso, texts) if nums else (None, None, "On: ")   # unnumbered: as before
     if nums and on != "On: none":
         on = label + on[4:]                               # "All abx: " on a numbered card that is not mapped
     if why:
         flags.add(("single", why))                        # one aggregated WARN for the run
+    if split is not None and len(split[0]) != len(nums):   # never reached (texts follow nums): fail closed, never crash
+        split, why, label = None, "numbered lines not read alike (toolkit fault)", "All abx: "
+        on = label + on_line(e, today_iso)[4:]
+        flags.add(("single", why))
     if split is not None:                                 # Chris 14.12.2026: each numbered issue carries its own On:
         per, other = split
         res, at = [], []
@@ -382,9 +391,6 @@ for i, s in enumerate(LINES):
     if not pid: err.append("no census pid for: " + s); continue
     seen.add(pid); body = WA.get(pid)
     if not body: err.append(pid + ": no WA entry"); body = []
-    for b in body:
-        for rx, what in BAD:
-            if re.search(rx, b, re.I): err.append("%s: %s in: %s" % (pid, what, b))
     fl = FLAGS.get(pid, [])
     for b in fl:   # "!!" lines name both sources by design: dash, dose and markup rules only
         for rx, what in BAD[:4]:
@@ -398,10 +404,17 @@ for i, s in enumerate(LINES):
             agg.setdefault(f, []).append(pid)
     # the lines the synth wrote, one each (card_body's count: a hand-written On: line that leaves nothing does not count)
     if n > 6: err.append(pid + ": %d lines, max 6 under the header" % n)
-    for on in (body[j] for j in at):   # every rendered On: line (one per issue with courses, and the last)
-        bare = re.sub(r"~([^~\s][^~]*[^~\s]|[^~\s])~", r"\1", on)   # only the paired strike tildes come out
-        for rx, what in BAD:   # the full rule on the rendered On: line (an unpaired ~, _, `, * still an error)
-            if re.search(rx, bare, re.I): err.append("%s: %s in: %s" % (pid, what, on))
+    # fourth review of PR 68: the rules run on every line as printed (tags taken out, which can join text: "2 {i1}mg"
+    # prints "2mg"): the card's lines in full, the rendered On:, Also on: and All abx: lines with only their paired
+    # strike tildes taken out (an unpaired ~, _, `, * still an error)
+    for j, x in enumerate(body):
+        bare = re.sub(r"~([^~\s][^~]*[^~\s]|[^~\s])~", r"\1", x) if j in at else x
+        for rx, what in BAD:
+            if re.search(rx, bare, re.I): err.append("%s: %s in: %s" % (pid, what, x))
+        if wa_align.LEFTOVER.search(x):                   # a tag that was not read is never printed silently
+            err.append("%s: malformed tag text printed in: %s" % (pid, x))
+        elif re.search("[{}\uff5b\uff5d]", x):
+            warns.append("%s: brace text printed (check for a malformed tag): %s" % (pid, x))
     out += [s] + body + fl + [""]
 for p in P:
     if p["pid"] not in seen: err.append(p["pid"] + " on census but not in the ID list")
