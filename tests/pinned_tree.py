@@ -333,6 +333,20 @@ def without_membership_rules(outputs):
                 v = _jd([x for x in json.loads(v.decode("utf-8")) if x.get("kind") != "gone"])
             elif b in ("state_matched.json", "state_new.json") and any(('"%s"' % f).encode() in v for f in MEMBERSHIP_RULE_KEYS):
                 o = json.loads(v.decode("utf-8"))
+                so = {p for p, r in (o.get("patients") or {}).items() if isinstance(r, dict) and r.get("signed_off")}
+                sl = o.get("absent_slots") if isinstance(o.get("absent_slots"), dict) else {}
+                for m in (sl, (sl.get("_was") or {}).get("sl") if isinstance(sl.get("_was"), dict) else None):
+                    if isinstance(m, dict) and isinstance(m.get("_docs"), dict):   # a signed-off record's doc memory
+                        for p in so:
+                            m["_docs"].pop(p, None)
+                        if not m["_docs"]:
+                            m.pop("_docs")
+                for ar in (o.get("absent_runs"), ((sl.get("_was") or {}).get("runs") if isinstance(sl.get("_was"), dict) else None)):
+                    if isinstance(ar, dict):   # and its absence count
+                        for p in so:
+                            ar.pop(p, None)
+                if isinstance(o.get("absent_runs"), dict) and not o["absent_runs"]:
+                    o.pop("absent_runs")
                 for r in (o.get("patients") or {}).values():
                     for f in MEMBERSHIP_RULE_KEYS:
                         r.pop(f, None)
