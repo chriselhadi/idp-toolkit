@@ -775,7 +775,11 @@ FINAL_NOTE = re.compile(r"\s*final\s+note\s*[-:\u2013]?\s*(?:on\s+)?leaving\s+(?
 # question (plan_dc), never a removal.
 PLAN_SIGNOFF = re.compile(r"\bsigned[\s-]*off\b", re.I)
 PLAN_SIGNOFF_NOT = re.compile(r"\b(?:not|never|no|nobody|none|if|once|when|until|unless|before|be|plan(?:ning)?\s+to)\b", re.I)
-PLAN_SIGNOFF_AFTER = re.compile(r"\b(?:when|after|pending|once|if|until|unless|awaiting|await)\b", re.I)
+PLAN_SIGNOFF_AFTER = re.compile(r"\b(?:after|pending|until|unless|awaiting|await)\b", re.I)   # in the whole sentence after it
+PLAN_SIGNOFF_AFTER_CLAUSE = re.compile(r"\b(?:when|once|if)\b", re.I)   # only up to the next comma ("signed off, call back if fever")
+# a re-involvement later in the same plan note cancels it ("Signed off 10/12, re-consulted 15/12, following daily")
+PLAN_REINVOLVED = re.compile(r"\b(?:re-?\s*consult(?:ed|s)?|re-?\s*engaged|now\s+following|resumed|back\s+on)\b", re.I)
+PLAN_SIGNOFF_NO = re.compile(r"^\s*[:,=-]?\s*no\b", re.I)   # "signed off: no"
 PLAN_SIGNOFF_SUBJ = re.compile(r"^(?:(?:the\s+)?(?:ID|infectious\s+diseases?|AMS|we)(?:\s+(?:team|service|fellow|consult))?\s*)?"
                                r"(?:\s*\b(?:has|have|is|was|now|been|already)\b)*\s*$", re.I)
 PLAN_SIGNOFF_BY = re.compile(r"^\s*by\s+(?!(?:the\s+)?(?:ID|infectious\s+diseases?|AMS|us)\b)", re.I)
@@ -785,7 +789,9 @@ PLAN_DATE = re.compile(r"^\s*\(?\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\)?\s*[:,-]?\s
 def plan_signed_off(plan):
     """True when an app plan text says ID signed the patient off (Chris 16.12.2026, see PLAN_SIGNOFF above). Each
     'signed off' is read in its sentence (split at '.', ';', '!', '?' and line breaks): no negation or condition word
-    before it in the sentence, no condition word after it in the sentence, no '?' ending the sentence, no 'by <service>'
+    before it in the sentence, no condition word after it (pending, awaiting, until, after, unless: in the sentence;
+    if, when, once: up to the next comma), no '?' ending the sentence, no 'no' right after it, no re-involvement later
+    in the note (re-consulted, re-engaged, now following, resumed, back on), no 'by <service>'
     other than ID right after it, and nothing before it in its clause (after the last ',' or ':') but an ID subject
     ('ID', 'ID team', 'we', 'has', 'now') or a date."""
     t = plan or ""
@@ -795,7 +801,9 @@ def plan_signed_off(plan):
         tail = t[m.end():m.end() + tail_m.start()] if tail_m else t[m.end():]
         if tail_m and t[m.end() + tail_m.start()] == "?":
             continue
-        if PLAN_SIGNOFF_NOT.search(head) or PLAN_SIGNOFF_AFTER.search(tail) or PLAN_SIGNOFF_BY.search(tail):
+        if PLAN_SIGNOFF_NOT.search(head) or PLAN_SIGNOFF_AFTER.search(tail) or PLAN_SIGNOFF_BY.search(tail) \
+                or PLAN_SIGNOFF_AFTER_CLAUSE.search(tail.split(",")[0]) or PLAN_SIGNOFF_NO.search(tail) \
+                or PLAN_REINVOLVED.search(t[m.end():]):
             continue
         subj = PLAN_DATE.sub("", re.split(r"[,:]", head)[-1]).strip()
         if PLAN_SIGNOFF_SUBJ.match(subj):

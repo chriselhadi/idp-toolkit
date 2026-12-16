@@ -234,7 +234,13 @@ for k, txt in (("not", "Not signed off yet, continue Mero"), ("cond", "To be sig
     ok("plan_negated_%s_stays" % k, "P0003" in o["census"] and not match.app_removed(o["state"]["patients"]["P0003"]), o["flags"])
 PHRASES = [("Signed off.", True), ("ID signed-off today", True), ("Abx stopped; signed off", True), ("16/12: signed off by ID", True),
            ("ID team has signed off", True), ("After review, signed off", True), ("Signed off, complete 7 days Cefe", True),
-           ("Not for surgery. Signed off", True), ("We have now signed off", True),
+           ("Not for surgery. Signed off", True), ("We have now signed off", True), ("16/12 signed off", True),
+           ("signed off, ID to re-engage if fever", True), ("ID signed off, will re-engage if fever", True),
+           ("Signed off, call back if fever", True),
+           ("Signed off 10/12, re-consulted 15/12 for new fever, following daily", False),
+           ("Signed off 10/12. Re-consulted 15/12, following", False), ("ID signed off on 10/12 - now re-engaged", False),
+           ("Was signed off but re-consulted", False), ("signed off: no", False), ("Signed off, back on Mero 15/12", False),
+           ("Signed off, pending echo", False),
            ("signed out", False), ("Abx stopped; signed out", False), ("Signed off?", False), ("Signed off? check with team", False),
            ("signed off when afebrile", False), ("signed off after cultures", False), ("signed off pending echo", False),
            ("signed off once afebrile", False), ("signed off if stable", False), ("signed off until review", False),
@@ -418,7 +424,8 @@ def finalize(tag, day, synth_pids, mutate=None):
     ok("finalize_runs_" + tag, r.returncode == 0, r.stdout + r.stderr)
     return J(os.path.join(d, "o", "state_new.json")), open(os.path.join(d, "o", "archive_notes.txt")).read()
 
-f1 = run_match("fin_d1", P0(), 1, roster=RO, asl=[AK, SO_AS], yday={"list_date": iso(0), "patients": [AK, SO_AS]},
+ONCE_P = as_pt("Romeo Once", "910020", "720", [order("Cefazolin", 1, once=True, no="L1")])
+f1 = run_match("fin_d1", P0(), 1, roster=RO, asl=[AK, SO_AS, ONCE_P], yday={"list_date": iso(0), "patients": [AK, SO_AS]},
                today_svc=svc(0, removed=[REM0]), extra_state=S_HIST)
 def old_and_listed(st):
     st["patients"]["P0003"]["last_seen"] = iso(-40)     # older than the purge window
@@ -429,8 +436,9 @@ ok("finalize_holds_archive_note_while_signed_off", "P0003" in sn["patients"] and
 ok("finalize_never_purges_signed_off", "P0003" in sn["patients"], sorted(sn["patients"]))
 ok("finalize_keeps_final_id_plan", r3.get("synth", {}).get("id_plan") == ["Stop Cefe after 7 days"], r3.get("synth"))
 ok("finalize_clears_signed_off_on_census", "signed_off" not in sn["patients"]["P0001"], sn["patients"]["P0001"])
-ok("finalize_snapshot_keeps_orders", any(q.get("orders") and set(q["orders"][0]) == {"drug", "once", "valid_from", "order_no"}
-                                         for q in (sn.get("as_snapshot") or {}).get("patients") or []), sn.get("as_snapshot"))
+SN = {q["mrn"]: q for q in (sn.get("as_snapshot") or {}).get("patients") or []}
+ok("finalize_snapshot_keeps_once_only_orders", SN.get("910020", {}).get("orders") == [{"drug": "Cefazolin", "once": True, "valid_from": iso(1), "order_no": "L1"}]
+   and SN.get("900001", {}).get("orders") == [], SN)
 f2 = run_match("fin_d2", dict(sn, date=iso(1)), 2, roster=RO, asl=[AK, SO_AS], yday={"list_date": iso(1), "patients": [AK, SO_AS]})
 ok("finalize_chain_day2_final_plan", "P0003" in f2["off"] and "--- final ID plan (last entry): Stop Cefe after 7 days" in f2["packets"], f2["packets"][-600:])
 # the real Feed build: a signed-off record keeps its Feed Patients row, Off service, never removed and re-added
@@ -459,6 +467,37 @@ QUIET = dict(P0(), P0003=dict(rec(SO_NAME, "900003", "703", active=False), archi
 o = run_match("quiet_old_removal", QUIET, 1, roster=RO, extra_state=dict(S_HIST))
 ok("old_removal_without_source_stays_frozen", "P0003" not in o["off"] and not o["state"]["patients"]["P0003"].get("signed_off")
    and "P0003" not in (o["state"].get("absent_runs") or {}), (o["off"], o["flags"]))
+
+# two plan edits with the same time: the later one in the file decides
+SAME = lambda first, second: {"edits": [{"pid": "P0003", "kind": "plan", "at": at(1, 9), "fields": {"Plan": first}},
+                                        {"pid": "P0003", "kind": "plan", "at": at(1, 9), "fields": {"Plan": second}}]}
+o = run_match("plan_same_time_a", P0(), 2, edits=SAME("Signed off.", "Not signed off, continue Mero"), extra_state=dict(S_HIST))
+o2 = run_match("plan_same_time_b", P0(), 2, edits=SAME("Not signed off, continue Mero", "Signed off."), extra_state=dict(S_HIST))
+ok("plan_same_time_later_in_file_decides", "P0003" in o["census"] and "P0003" not in o2["census"] and match.app_removed(o2["state"]["patients"]["P0003"]),
+   (o["census"], o2["census"]))
+# a plan edit dated in the future is read as no edit: it neither removes nor hides an earlier sign-off
+o = run_match("plan_future_only", P0(), 2, edits={"edits": [{"pid": "P0003", "kind": "plan", "at": at(6, 9), "fields": {"Plan": "Signed off."}}]},
+              extra_state=dict(S_HIST))
+ok("plan_future_dated_no_removal", "P0003" in o["census"] and not match.app_removed(o["state"]["patients"]["P0003"]), o["flags"])
+o = run_match("plan_future_after", P0(), 2, edits={"edits": [{"pid": "P0003", "kind": "plan", "at": at(1, 9), "fields": {"Plan": "Signed off."}},
+                                                         {"pid": "P0003", "kind": "plan", "at": at(6, 9), "fields": {"Plan": "Not signed off"}}]},
+              extra_state=dict(S_HIST))
+ok("plan_future_dated_does_not_win", "P0003" not in o["census"] and match.app_removed(o["state"]["patients"]["P0003"]), o["flags"])
+NEWPID = r1["state"]["patients"]["P0003"]["superseded_by"]
+# an undated final note under the closed pid after a readmission is the new record's (a [note], nobody removed)
+o = run_match("undated_old_pid", "readd", 3, roster=RO + "703 Sierra Oscar CH\n", today_svc=svc(2, patients=[READD]),
+              edits={"edits": [{"pid": "P0003", "kind": "plan", "fields": {"Plan": "Final note on leaving the ID list: cured"}}]})
+nt = " ".join(q.get("text") or "" for q in o["q"] if q.get("kind") == "note")
+ok("undated_final_note_follows_chain", NEWPID in o["census"] and "an app final note with no usable time (%s)" % NEWPID in nt, (o["q"], o["census"]))
+# the gone day: after finalize the record is gone (archive note sent today), not signed off any more, and its Feed row
+# stays Off service through the archive note branch
+gsn, gnotes = finalize("gone_d10", 10, [p for p in J(os.path.join(W, "gone_d10", "o", "census.json"))["patients"] and
+                                        [x["pid"] for x in J(os.path.join(W, "gone_d10", "o", "census.json"))["patients"]]])
+g3r = gsn["patients"]["P0003"]
+grows = {r[0]: r for r in idp11.build(gsn, J(os.path.join(W, "gone_d10", "o", "census.json")), None, None, iso(10))["Feed Patients"]}
+ok("feed_row_gone_day_off_service", g3r.get("so_gone") == iso(10) and not state_io.signed_off_open(g3r) and g3r.get("archive_note_sent") == iso(10)
+   and "ARCHIVE" in gnotes and "P0003" in grows and str(grows["P0003"][hdr.index("Status")]).startswith("Off service"),
+   (g3r.get("archive_note_sent"), {k: v[hdr.index("Status")] for k, v in grows.items()}))
 
 # a record already in the Register is frozen, never signed off again
 REG = dict(P0(), P0003=dict(rec(SO_NAME, "900003", "703", active=False), archived=iso(-10), removed_at=at(-10),

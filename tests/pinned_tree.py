@@ -59,7 +59,7 @@ def without_email_removals(src):
 # state this code writes (the same bytes, the same state parts) and each older differential still compares its own change.
 OLD_SNAPSHOT = '{k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")} for p in as_today["patients"]]}'
 NEW_SNAPSHOT = ('dict({k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")}, '
-                'orders=[{k: o.get(k) for k in ("drug", "once", "valid_from", "order_no")} for o in (p.get("orders") or []) if isinstance(o, dict)]) '
+                'orders=[{k: o.get(k) for k in ("drug", "once", "valid_from", "order_no")} for o in (p.get("orders") or []) if isinstance(o, dict) and o.get("once")]) '
                 'for p in as_today["patients"]]}')
 
 

@@ -187,8 +187,9 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
     if as_today:
         snap = {"list_date": as_today.get("list_date"), "patients": [
             dict({k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")},
-                 # Chris 16.12.2026: yesterday's orders for the repeat test (match.as_repeated) when in/as_yday.json is absent
-                 orders=[{k: o.get(k) for k in ("drug", "once", "valid_from", "order_no")} for o in (p.get("orders") or []) if isinstance(o, dict)])
+                 # Chris 16.12.2026: yesterday's once-only orders for the repeat test (match.as_repeated reads only those
+                 # from yesterday) when in/as_yday.json is absent; standing orders are left out to keep the state small
+                 orders=[{k: o.get(k) for k in ("drug", "once", "valid_from", "order_no")} for o in (p.get("orders") or []) if isinstance(o, dict) and o.get("once")])
             for p in as_today["patients"]]}
         state["as_snapshot"] = snap
         # as_history (14.09.2026): the last AS_HISTORY_DAYS lists, so that a delta can be
