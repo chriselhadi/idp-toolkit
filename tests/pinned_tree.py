@@ -105,7 +105,7 @@ _READS_HDR = re.compile(r"^READS \((\d+) get_values for (\d+) op\(s\)\): ")
 def without_short_points(outputs):
     """{relpath: bytes} with the Short Points op (Chris 16.12.2026) taken out, for a differential against a commit before
     it: out/feed/short_points_ops.json and out/post_ops/NN_short_points.json left out, its INDEX.txt lines (its row, its
-    READS rows, the SHORT POINTS line) dropped, the READS counts lowered by them, and every later op file renumbered back
+    READS rows, the SHORT POINTS GUARD and SHORT POINTS lines) dropped, the READS counts lowered by them, and every later op file renumbered back
     (NN_state_parts.json and the INDEX lines that name it). Outputs without the op come back unchanged."""
     res = {k: v for k, v in outputs.items() if os.path.basename(k) != "short_points_ops.json"}
     for k in [k for k in res if "post_ops" in k and _SP_OPS.match(os.path.basename(k))]:
@@ -127,7 +127,7 @@ def without_short_points(outputs):
         L, out, dropped_reads = res[ik].decode("utf-8").split("\n"), [], 0
         for l in L:
             if "%02d_short_points.json" % nn in l:
-                if l.startswith("SHORT POINTS ("):
+                if l.startswith("SHORT POINTS"):   # the GUARD line and the steps line (when the tab was not read)
                     if out and out[-1] == "":
                         out.pop()
                 elif re.match(r"^\d{2} \| \S+ \| ops ", l):

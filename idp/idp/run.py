@@ -782,10 +782,16 @@ def short_points_args(S):
             S.p("out", "short_points.json")]
 
 
+def short_points_opts(S, D):
+    """--date, and the census and state that say who is Active (an update original needs an Active patient: the Feed
+    prints 'Updates today' only for them) and who is under our care (no not_applied line on their card)."""
+    return ["--date", D, "--census", S.opt("out", "census.json"), "--state", S.opt("out", "state_new.json")]
+
+
 def short_points_gate(S, D):
     """build (Chris 16.12.2026): gate SHORT POINTS on out/short_points.json (short_points.py check). A missing file is a
     WARN (the tab gets its header only); an error stops build; WARN lines go to the run note, never a stop."""
-    o = S.run("short points", [T("short_points.py"), "check"] + short_points_args(S) + ["--date", D],
+    o = S.run("short points", [T("short_points.py"), "check"] + short_points_args(S) + short_points_opts(S, D),
               ok_any=("SHORT POINTS OK", "SHORT POINTS WARN"))
     for l in (o or "").splitlines():
         if l.startswith("WARN ") or l.startswith("SHORT POINTS WARN"):
@@ -797,7 +803,7 @@ def short_points_ops(S, D):
     the same check first (an error stops post: the file changed after build). Returns the SHORT POINTS TAB line (what
     the writer does before op 1 when the tab was not read) or ''."""
     o = S.run("short points", [T("short_points.py"), "ops"] + short_points_args(S) +
-              [S.opt("in", "feed_now", "short_points.json"), S.p("out", "feed", "short_points_ops.json"), "--date", D],
+              [S.opt("in", "feed_now", "short_points.json"), S.p("out", "feed", "short_points_ops.json")] + short_points_opts(S, D),
               ok="SHORT POINTS OPS")
     tab = ""
     for l in (o or "").splitlines():
@@ -1172,8 +1178,14 @@ def write_post_ops(a, S):
     if ovl:
         L += ["", "OVERLAPS (%d): NN | file | ops" % len(ovl)] + ovl
     sp = [e for e in entries if e[1].endswith("_short_points.json")]
-    if sp and getattr(a, "short_points_tab", ""):   # Chris 16.12.2026: the tab may not exist yet, or was not read
-        L += ["", "SHORT POINTS (%s): %s" % (sp[0][1], a.short_points_tab[len("SHORT POINTS TAB: "):])]
+    if sp:   # Chris 16.12.2026: a post write guard on the row count; the steps first when the tab was not read
+        rows = sum(1 for op in sp[0][3] for r in op.get("values") or [] if any(c not in ("", None) for c in r))
+        L += ["", "SHORT POINTS GUARD (%s): after its READS check, one get_values of %s must return exactly %d row(s) "
+              "(the header and %d entr%s); more rows: rows of an earlier run survived (blank them as the SHORT POINTS line "
+              "says, then read again); fewer: write the file's ops again" % (sp[0][1], "'Short Points'!A1:E5000", rows,
+                                                                            rows - 1, "y" if rows == 2 else "ies")]
+        if getattr(a, "short_points_tab", ""):   # the tab may not exist yet, or was not read
+            L += ["SHORT POINTS (%s): %s" % (sp[0][1], a.short_points_tab[len("SHORT POINTS TAB: "):])]
     L += ["", "A failed write: retry once; a second failure is a FAIL for the closing note. Never write a cell no op names."]
     open(os.path.join(d, "INDEX.txt"), "w", encoding="utf-8").write("\n".join(L) + "\n")
     return len(entries), calls

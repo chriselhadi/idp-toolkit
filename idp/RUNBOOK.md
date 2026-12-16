@@ -480,6 +480,24 @@ never matched), so Original must be byte exact. When the tab is missing the app 
   SHORT POINTS below`: before op 1, `get_spreadsheet` on the feed; no tab `Short Points`: `update_spreadsheet` addSheet
   with that exact title; the tab there but not read: `batch_clear_values` `'Short Points'!A2:E5000` (the one named
   exception to "never write a cell no op names").
+- **Originals, as the gate reads them** (review of PR 69): each source is taken in its printed form (newlines read as
+  ` ; `, `idp10.clean`, as a Feed cell is written) and split on ` ; `; an original must sit inside one item. It may not
+  hold ` ; ` or a newline, start with an apostrophe (USER_ENTERED drops it), carry a dose (checks_R text) or be under 10
+  characters with every blank left out. Duplicates are compared with case, spacing and a leading `!!` folded, and an
+  original inside another original of the same pid is an ERROR (the app maps both to one card line). An `updates`
+  original needs an Active patient (on the census, or `active` in `out/state_new.json`, as idp11 feed: the Feed prints
+  "Updates today" only for them); a `not_applied` line of a patient under our care (UC tag) is no source (its card never
+  prints it). A card in `out/cards_rendered.json` that is not an object is an ERROR line. The file is read as UTF-8 with
+  or without a BOM.
+- **The read** counts only as a list, or a dict with a `values` list or a `range` key and no `error` or `isError` key;
+  anything else (an MCP error as text or JSON) is "not read" or "absent" and gets the steps line. addSheet takes the
+  request `{"addSheet":{"properties":{"title":"Short Points","gridProperties":{"rowCount":5000,"columnCount":5}}}}`
+  (the default grid of 1000 rows is smaller than the read range).
+- **Guard.** INDEX always has `SHORT POINTS GUARD (NN_short_points.json): ...`: after the READS check, one get_values of
+  `'Short Points'!A1:E5000` must return exactly the header plus the entries; more rows mean an earlier run's rows
+  survived.
+- **Op file names.** NN_short_points.json shifts NN_state_parts.json by one: writer briefs name op files by their suffix
+  (`*_short_points.json`, `*_state_parts.json`), never by a fixed number.
 - The feed schema version, the Schema and Meta rows and FEED MATCH are unchanged (the six Feed tabs only).
 - Tests: `tests/test_short_points.py` (in run_e2e.sh): every source kind, mutants (wrong original, another pid's
   original, a dose, a dash, a suggested on an update, a duplicate and more), the ops and their read-back, build and

@@ -5,24 +5,34 @@ rewritten whole each run from the synthesis's judgment file out/short_points.jso
 Usage: test_short_points.py <toolkit idp/idp dir> <workdir> <stage dir of test_stages.py>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SHORT POINTS TESTS OK" at the end.
 
-  U1  short_points.py check on a fictional day: every source kind accepted byte exact (a conflicts item, a not_applied
-      line in the Feed form, a Recap "!!" line with and without its "!!", a Gemini Review Statement, an updates item)
-  U2  mutants, each an ERROR that stops: a wrong original, another pid's original (named), an original under 10
-      characters, a dose in short, an en dash in short, an em dash in suggested, a suggested on an update, a two line
-      suggested, a duplicate (pid, original), a bad kind, short and suggested both empty, short over 30 words, a bad
-      pid, a pid with no entry, an unknown key, a non-ASCII original, a blank at the end of an original, a file that
-      is not a list
+  U1  short_points.py check on a fictional day: every source kind accepted byte exact in its printed form (a conflicts
+      item, a not_applied line in the Feed form, a Recap "!!" line with and without its "!!", a Gemini Review Statement
+      whose pid cell has blanks, an updates item, one printed item of a two line update); exactly 10 characters with
+      blanks not counted; 12 words; 30 words (a WARN, not an error); one original for two pids; an update of a patient
+      active in the state only; a warning of a patient who is not Active
+  U2  mutants, each an ERROR that stops: a wrong original, another pid's original (named), 9 characters with blanks not
+      counted, a dose in short, an en dash in short, an em dash in suggested, a suggested on an update, a two line
+      suggested, a duplicate (also with "!!" and case folded), an original inside another of the same pid, a bad kind,
+      short and suggested both empty, a short of blanks only, short over 30 words, a bad pid, a pid with no entry, an
+      unknown key, a non-ASCII original, a blank at the end, a leading apostrophe, a dose in the original, the raw text
+      of an update the Feed prints without its dose, " ; " or a newline in an original, an update of a patient who is
+      not Active, the not_applied line of a patient under our care, a file that is not a list or does not parse, a
+      card that is not an object (an ERROR line, no traceback); a UTF-8 BOM is read
   U3  advisory WARNs, never a stop: short over 12 words, kind not matching its source, a suggested naming a drug or an
-      action the original does not name (none for a plain source choice); a missing file is a WARN, exit 0
+      action the original does not name (none for a plain source choice), no census (update status unchecked); a
+      missing file is a WARN, exit 0
+  U4  the helpers: norm_match and compact, the action suffix and drug heuristics (a positive and a negative case each),
+      text_cell on a formula or sign, review_rows stripping the pid
   O1  ops: header row, then one row per entry, "" (never null) for an empty Suggested answer, "" rows over every row the
-      read shows beyond them; no read: the SHORT POINTS TAB line (get_spreadsheet, addSheet, batch_clear_values); an
-      error text read: "absent"; a missing file: the header only
+      read shows beyond them; no read: the SHORT POINTS TAB line (get_spreadsheet, addSheet with a 5000 row grid,
+      batch_clear_values); an error read, as text or as JSON ({"error": ...} or {"isError": true, ...}): "absent"; a
+      values field that is not a list: "unreadable"; 41 entries: two ops of 40 and 2 rows; a missing file: the header only
   O2  chkw-range on the op: MATCH on a read-back where get_values dropped the blanked rows and the empty last cell of an
       update row, MISMATCH when a stale row survived
   S1  run.py build on the stage: STAGE OK with the file, its WARN in the run note; STAGE FAIL short points on a mutant;
       STAGE OK with a WARN when the file is missing
   S2  run.py post: NN_short_points.json just before NN_state_parts.json, its INDEX row and READS line, the SHORT POINTS
-      line only without a usable read, the tab body blanked to the read's length; a file broken after build stops post
+      GUARD line (the row count after the write) always, the SHORT POINTS line only without a usable read, the tab body blanked to the read's length; a file broken after build stops post
   S3  the first live run: prep, build and post with the tab read saved as an error text (the tab does not exist yet:
       the SHORT POINTS line says absent) and with a valid read (no line); feedcheck runs with the extra file there
   D1  against the code before this change (pinned_tree.BEFORE_SHORT_POINTS), file absent and present: run.py build gives
@@ -63,21 +73,33 @@ def J(p, o):
 # ======================================================================= a fictional day
 U = P("u")
 SYNTH = {
-    "P0101": {"conflicts": ["Cefe start: ward doc 03/12, AMS sheet 02/12"],
+    "P0101": {"conflicts": ["Cefe start: ward doc 03/12, AMS sheet 02/12", "Shared: ward doc vs email date"],
               "not_applied": {"Vanco": "ID asked to stop 05/12, still on the drug list 07/12"},
-              "updates": ["07/12: afebrile since 05/12", "07/12: BCx 04/12 no growth so far"]},
-    "P0102": {"conflicts": ["Fluco end: email 06/12, ward doc running"], "not_applied": {}, "updates": ["no change since 06/12 handout"]},
+              "updates": ["07/12: afebrile since 05/12", "07/12: BCx 04/12 no growth so far", "07/12: Vanco then 1500 per level",
+                          "07/12: Mero 2 g q8h since 05/12", "07/12: first line here\nsecond line here"]},
+    "P0102": {"conflicts": ["Fluco end: email 06/12, ward doc running", "Shared: ward doc vs email date"], "not_applied": {},
+              "updates": ["no change since 06/12 handout"]},
+    "P0103": {"conflicts": [], "not_applied": {}, "updates": ["07/12: point %02d noted ok" % i for i in range(1, 46)]},
+    "P0104": {"conflicts": ["Off list: email vs ward doc"], "not_applied": {}, "updates": ["07/12: seen on the floor today"]},
+    "P0105": {"conflicts": [], "not_applied": {"Piptazo": "ID asked to stop 05/12, still running"}, "updates": ["no change since 06/12 handout"]},
+    "P0106": {"conflicts": [], "not_applied": {}, "updates": ["07/12: active in the state only"]},
 }
 os.makedirs(U)
 open(os.path.join(U, "synth.py"), "w").write("SYNTH = %r\n" % SYNTH)
-J(os.path.join(U, "cards.json"), {"cards": {"P0101": {"room": "401", "name": "Alpha Example", "flags": [
+J(os.path.join(U, "census.json"), {"patients": [{"pid": "P0101", "tags": []}, {"pid": "P0102"}, {"pid": "P0103"},
+                                                {"pid": "P0105", "tags": ["uc"]}]})
+J(os.path.join(U, "state.json"), {"patients": {"P0104": {"active": False}, "P0106": {"active": True}}})
+CARDS = {"cards": {"P0101": {"room": "401", "name": "Alpha Example", "flags": [
     "!! ID rec not applied, Vanco: ID asked to stop 05/12, still on the drug list 07/12",
     "!! Conflict: Cefe start: ward doc 03/12, AMS sheet 02/12"]},
-    "P0102": {"room": "402", "name": "Bravo Example", "flags": ["!! Conflict: Fluco end: email 06/12, ward doc running"]}}})
+    "P0102": {"room": "402", "name": "Bravo Example", "flags": ["!! Conflict: Fluco end: email 06/12, ward doc running"]},
+    "P0105": {"room": "405", "name": "Echo Example", "flags": []}}}
+J(os.path.join(U, "cards.json"), CARDS)
+J(os.path.join(U, "cards_bad.json"), {"cards": dict(CARDS["cards"], P0102=["!! Conflict: Fluco end: email 06/12, ward doc running"])})
 J(os.path.join(U, "review.json"), {"values": [
     ["Date", "pid", "Patient", "Field", "View", "Statement", "Evidence", "Claude reply", "Claude reason", "Resolved", "Escalated"],
     ["06/12/26", "P0101", "Alpha Example", "abx", "disagree", "Cefe start date is 02/12 in the AMS sheet", "AMS row 12"],
-    ["06/12/26", "P0102", "Bravo Example", "micro", "missing", "BCx 01/12 result not in the notes", "Cultures"]]})
+    ["06/12/26", " P0102 ", "Bravo Example", "micro", "missing", "Spaced pid review statement here", "Cultures"]]})
 SP = os.path.join(U, "short_points.json")
 
 GOOD = [
@@ -96,16 +118,16 @@ GOOD = [
 ]
 
 
-def check(entries, raw=None, cards="cards.json", review="review.json"):
+def check(entries, raw=None, cards="cards.json", review="review.json", census="census.json", state="state.json"):
     if os.path.exists(SP):
         os.remove(SP)
     if raw is not None:
         open(SP, "w").write(raw)
     elif entries is not None:
         J(SP, entries)
-    r = subprocess.run([PY, os.path.join(I, "short_points.py"), "check", os.path.join(U, "synth.py"),
-                        os.path.join(U, cards) if cards != "MISSING" else cards, os.path.join(U, review) if review != "MISSING" else review,
-                        SP, "--date", "2026-12-07"], capture_output=True, text=True)
+    f = lambda x: os.path.join(U, x) if x != "MISSING" else x
+    r = subprocess.run([PY, os.path.join(I, "short_points.py"), "check", os.path.join(U, "synth.py"), f(cards), f(review),
+                        SP, "--date", "2026-12-07", "--census", f(census), "--state", f(state)], capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr
 
 
@@ -118,24 +140,59 @@ def one(**kw):
     return x
 
 
+def upd(pid, original, **kw):
+    x = {"pid": pid, "kind": "update", "original": original, "short": "a short form", "suggested": ""}; x.update(kw)
+    return x
+
+
+ACC = [   # each accepted alone, no ERROR
+    ("exactly_10_characters_blanks_not_counted", [one(original="afebrile si", kind="update", suggested="")]),
+    ("short_12_words_no_warn", [one(short=" ".join(["word"] * 12))]),
+    ("short_30_words_not_an_error", [one(short=" ".join(["word"] * 30))]),
+    ("same_original_two_pids_not_collapsed", [one(original="Shared: ward doc vs email date"),
+                                              dict(one(original="Shared: ward doc vs email date"), pid="P0102")]),
+    ("review_pid_blanks_stripped", [dict(one(original="Spaced pid review statement here"), pid="P0102")]),
+    ("one_printed_item_of_a_two_line_update", [upd("P0101", "second line here")]),
+    ("update_of_a_patient_active_in_the_state", [upd("P0106", "active in the state only")]),
+    ("warning_of_a_patient_not_active", [{"pid": "P0104", "kind": "warning", "original": "Off list: email vs ward doc", "short": "x y"}]),
+]
+for name, entries in ACC:
+    rc, o = check(entries)
+    ok("u1_accepted_%s" % name, rc == 0 and "ERROR" not in o, o)
+rc, o = check([one(short=" ".join(["word"] * 30))])
+ok("u1_short_30_words_warns", "WARN row 1 (P0101): short has 30 words" in o, o)
+
 MUTANTS = [
     ("wrong_original", [one(original="Cefe start: ward doc 04/12, AMS sheet 02/12")], "not found byte exact"),
     ("other_pids_original", [one(original="Fluco end: email 06/12, ward doc running")], "it is P0102's text"),
     ("under_10_characters", [one(original="!! Cefe st")], "under 10 characters"),
+    ("exactly_9_characters_blanks_not_counted", [one(original="afebrile s", kind="update", suggested="")], "under 10 characters"),
     ("dose_in_short", [one(short="Cefe 2 g q8h start differs")], "possible dose '2 g'"),
     ("en_dash_in_short", [one(short="Cefe start – differs")], "em/en dash"),
     ("em_dash_in_suggested", [one(suggested="Keep the ward doc — 03/12")], "em/en dash"),
     ("suggested_on_update", [dict(GOOD[5], suggested="Keep it")], "suggested on an update"),
     ("two_line_suggested", [one(suggested="Keep the ward doc\ndate 03/12")], "suggested is more than one line"),
     ("duplicate", [GOOD[0], one(short="other")], "duplicate row"),
+    ("duplicate_bang_and_case_folded", [one(original="Conflict: Cefe start: ward doc 03/12, AMS sheet 02/12"),
+                                        one(original="!! Conflict: Cefe start: ward doc 03/12, AMS sheet 02/12")], "duplicate row"),
+    ("nested_original_same_pid", [GOOD[0], one(original="ward doc 03/12, AMS sheet 02/12", short="x")], "is a part of, or holds, row 1"),
     ("bad_kind", [one(kind="alert")], "kind must be warning or update"),
     ("both_empty", [one(short="", suggested="")], "short and suggested both empty"),
+    ("whitespace_only_short", [one(short="   ")], "short has only blanks"),
     ("short_over_30_words", [one(short=" ".join(["word"] * 31))], "short has 31 words"),
     ("bad_pid", [one(pid="P101")], "pid must be P####"),
     ("pid_without_entry", [one(pid="P0999")], "no synthesis entry"),
     ("unknown_key", [dict(GOOD[0], suggestion="x")], "unknown key(s) suggestion"),
     ("non_ascii_original", [one(original="Cefe start: ward doc 03/12, AMS sheet 02/12".replace("AMS", "ÄMS"))], "changes when written"),
     ("blank_at_end", [one(original="Cefe start: ward doc 03/12 ")], "blank at its start or end"),
+    ("leading_apostrophe", [one(original="'Cefe start: ward doc 03/12")], "starts with an apostrophe"),
+    ("dose_in_original", [upd("P0101", "Vanco then 1500 per level")], "row 1 (P0101) original: possible dose 'then 1500'"),
+    ("raw_text_the_feed_prints_without_the_dose", [upd("P0101", "Mero 2 g q8h since 05/12")], "not found byte exact"),
+    ("semicolon_item_join", [upd("P0101", "first line here ; second line here")], "original holds ' ; '"),
+    ("newline_in_original", [upd("P0101", "first line here\nsecond line here")], "original is more than one line"),
+    ("update_of_a_patient_not_active", [upd("P0104", "seen on the floor today")], "not Active"),
+    ("not_applied_of_a_patient_under_our_care", [{"pid": "P0105", "kind": "warning", "original": "ID asked to stop 05/12, still running",
+                                                  "short": "x y"}], "not found byte exact"),
 ]
 for name, entries, want in MUTANTS:
     rc, o = check(entries)
@@ -144,6 +201,14 @@ rc, o = check(None, raw='{"pid": "P0101"}')
 ok("u2_mutant_not_a_list", rc == 1 and "is not a JSON list" in o, o)
 rc, o = check(None, raw="[{")
 ok("u2_mutant_does_not_parse", rc == 1 and "does not parse" in o, o)
+rc, o = check(GOOD[:1], cards="cards_bad.json")
+ok("u2_non_dict_card_is_an_error_not_a_traceback", rc == 1 and "the card of P0102 is not {room, name, flags}" in o and "Traceback" not in o, o)
+open(SP + ".bom", "wb").write(b"\xef\xbb\xbf" + json.dumps(GOOD[:1]).encode())
+os.replace(SP + ".bom", SP)
+r = subprocess.run([PY, os.path.join(I, "short_points.py"), "check", os.path.join(U, "synth.py"), os.path.join(U, "cards.json"),
+                    os.path.join(U, "review.json"), SP, "--date", "2026-12-07", "--census", os.path.join(U, "census.json")],
+                   capture_output=True, text=True)
+ok("u2_utf8_bom_read", r.returncode == 0 and "SHORT POINTS OK: 1 row(s)" in r.stdout, r.stdout + r.stderr)
 
 rc, o = check([one(short=" ".join(["word"] * 13))])
 ok("u3_short_over_12_words_warn", rc == 0 and "WARN row 1 (P0101): short has 13 words" in o, o)
@@ -158,6 +223,23 @@ ok("u3_missing_file_warn_exit_0", rc == 0 and "SHORT POINTS WARN: %s missing" % 
 rc, o = check(GOOD[:4], cards="MISSING")
 ok("u3_no_cards_file_warns_and_bang_lines_are_no_source", rc == 1 and "cards_rendered.json missing or unreadable" in o
    and "not found byte exact" in o and o.count("ERROR") == 2, o)   # rows 3 and 4 came from "!!" lines only
+rc, o = check([upd("P0104", "seen on the floor today")], census="MISSING")
+ok("u3_no_census_warns_update_status_unchecked", rc == 0 and "WARN no census read" in o, o)
+
+# the helpers, one positive and one negative case each
+sys.path.insert(0, I)
+import short_points as SPM  # noqa: E402
+from common import DRUG_SHORT  # noqa: E402
+from datamodel import drug_canon  # noqa: E402
+_dm, _st = {"short": DRUG_SHORT, "canon": drug_canon}, tuple(s for s in SPM._load("coverage_gate").DRUGS if len(s) >= 4)
+ok("u4_norm_match_folds", SPM.norm_match("!!  Conflict:   A \t b ") == "conflict: a b" and SPM.compact("!! a b c") == "abc")
+ok("u4_action_suffix_positive", SPM.action_roots("it was stopped and restarted") == {"stop", "restart"})
+ok("u4_action_suffix_negative", SPM.action_roots("a stopwatch on the startup screen") == set())
+ok("u4_drug_short_positive", SPM.drug_keys("keep Mero, not meropenem", _dm, _st) == {"mero"})
+ok("u4_drug_short_negative", SPM.drug_keys("Line drawn, keep the email", _dm, _st) == set())
+ok("u4_text_cell_formula_and_sign", SPM.text_cell("=SUM(A1)") == "'=SUM(A1)" and SPM.text_cell("+x y") == "'+x y"
+   and SPM.text_cell("-x y") == "'-x y" and SPM.text_cell("plain text") == "plain text")
+ok("u4_review_rows_strip_pid", ("P0102", "Spaced pid review statement here") in SPM.review_rows(os.path.join(U, "review.json")))
 
 
 # ======================================================================= O: the ops
@@ -175,7 +257,8 @@ def ops(entries, tab=None, tab_raw=None):
         open(tp, "w").write(tab_raw)
     out = os.path.join(U, "ops.json")
     r = subprocess.run([PY, os.path.join(I, "short_points.py"), "ops", os.path.join(U, "synth.py"), os.path.join(U, "cards.json"),
-                        os.path.join(U, "review.json"), SP, tp if os.path.exists(tp) else "MISSING", out, "--date", "2026-12-07"],
+                        os.path.join(U, "review.json"), SP, tp if os.path.exists(tp) else "MISSING", out, "--date", "2026-12-07",
+                        "--census", os.path.join(U, "census.json"), "--state", os.path.join(U, "state.json")],
                        capture_output=True, text=True)
     return r.returncode, r.stdout + r.stderr, (json.load(open(out)) if os.path.exists(out) and r.returncode == 0 else None)
 
@@ -198,6 +281,17 @@ ok("o1_error_read_is_absent", rc == 0 and "SHORT POINTS TAB: absent (the read sa
 rc, o, op = ops(None, tab={"range": "'Short Points'!A1:E5000"})
 ok("o1_missing_file_header_only", rc == 0 and "SHORT POINTS WARN" in o and op == [{"range": "'Short Points'!A1:E1", "values": [HDR]}]
    and "SHORT POINTS TAB" not in o, (o, op))
+for shape, body in (("error_object", {"error": {"code": 400, "message": "Unable to parse range: 'Short Points'!A1:E5000"}}),
+                    ("is_error", {"isError": True, "content": [{"type": "text", "text": "Unable to parse range: 'Short Points'!A1:E5000"}]})):
+    rc, o, op = ops(GOOD[:1], tab=body)
+    ok("o1_json_%s_read_is_absent" % shape, rc == 0 and "SHORT POINTS TAB: absent (the read says:" in o and op[0]["range"] == "'Short Points'!A1:E2", o)
+rc, o, op = ops(GOOD[:1], tab={"values": "not a list"})
+ok("o1_values_not_a_list_unreadable", rc == 0 and "SHORT POINTS TAB: unreadable" in o, o)
+ok("o1_tab_line_names_the_grid", '"gridProperties":{"rowCount":5000,"columnCount":5}' in ops(GOOD[:1])[1])
+many = [upd("P0103", "07/12: point %02d noted ok" % i) for i in range(1, 42)]
+rc, o, op = ops(many, tab={"values": [HDR]})
+ok("o1_more_than_40_rows_chunked", rc == 0 and [x["range"] for x in op] == ["'Short Points'!A1:E40", "'Short Points'!A41:E42"]
+   and op[1]["values"][-1][2] == "07/12: point 41 noted ok" and op[0]["values"][39][2] == "07/12: point 39 noted ok", [x["range"] for x in op or []])
 rc, o, op = ops([one(short="Cefe 2 g")], tab={"values": [HDR]})
 ok("o1_errors_stop_the_ops", rc == 1 and op is None and "SHORT POINTS FAILED" in o, o)
 
@@ -264,6 +358,7 @@ names = sorted(k for k in b["post"][1] if k.startswith("out/post_ops/") and k.en
 ok("s2_op_file_before_state_parts", b["post"][0] == 0 and names[-2:] == ["out/post_ops/08_short_points.json", "out/post_ops/09_state_parts.json"], names)
 ok("s2_index_row_reads_and_tab_line", "\n08 | 08_short_points.json | IDP Feed <id: spec section 2> | 1 call(s) | FIRST see SHORT POINTS below (its clear is the one named exception to 'never write a cell no op names'); then chkw" in idx
    and "08 | 08_short_points.json | ops 1..1 | get_values 'Short Points'!A1:E4 | chkw-range out/post_ops/08_short_points.json 1 1 in/readback/08_1-1.json" in idx
+   and "\nSHORT POINTS GUARD (08_short_points.json): after its READS check" in idx
    and "\nSHORT POINTS (08_short_points.json): not read (no in/feed_now/short_points.json): before op 1" in idx, idx)
 sp_op = json.loads(b["post"][1]["out/post_ops/08_short_points.json"])
 ok("s2_op_content", sp_op == [{"range": "'Short Points'!A1:E4", "values": [HDR] + [[x[k] for k in ("pid", "kind", "original", "short", "suggested")] for x in STAGE_SP]}], sp_op)
@@ -271,7 +366,9 @@ ok("s2_op_content", sp_op == [{"range": "'Short Points'!A1:E4", "values": [HDR] 
 b2 = stage(I, SX, STAGE_SP, tab={"values": [HDR] + [["P0009", "update", "an old original of yesterday", "old", ""]] * 5})
 idx2 = b2["post"][1]["out/post_ops/INDEX.txt"].decode()
 op2 = json.loads(b2["post"][1]["out/post_ops/08_short_points.json"])
-ok("s2_read_tab_blanked_to_its_length_no_tab_line", b2["post"][0] == 0 and "SHORT POINTS" not in idx2 and "FIRST see" not in idx2
+ok("s2_read_tab_blanked_to_its_length_no_tab_line", b2["post"][0] == 0 and "SHORT POINTS (" not in idx2 and "FIRST see" not in idx2
+   and "\nSHORT POINTS GUARD (08_short_points.json): after its READS check, one get_values of 'Short Points'!A1:E5000 must return "
+       "exactly 4 row(s) (the header and 3 entries)" in idx2
    and op2[0]["range"] == "'Short Points'!A1:E6" and op2[0]["values"][4:] == [[""] * 5] * 2, (idx2, op2))
 
 bad = [dict(STAGE_SP[0], short="Mero 1 g – differs")]
@@ -284,7 +381,8 @@ b5 = stage(I, SX)
 ok("s1_missing_file_build_ok_warn", b5["build"][0] == 0 and "  short points: SHORT POINTS WARN: " in b5["build"][2]
    and "out/short_points.json missing" in b5["build"][2], b5["build"][2][-800:])
 op5 = json.loads(b5["post"][1]["out/post_ops/08_short_points.json"])
-ok("s2_missing_file_header_only", b5["post"][0] == 0 and op5 == [{"range": "'Short Points'!A1:E1", "values": [HDR]}], op5)
+ok("s2_missing_file_header_only", b5["post"][0] == 0 and op5 == [{"range": "'Short Points'!A1:E1", "values": [HDR]}]
+   and "exactly 1 row(s) (the header and 0 entries)" in b5["post"][1]["out/post_ops/INDEX.txt"].decode(), op5)
 
 # S3: the first live run reads the tab before it exists (an error text, saved as it came back) or reads it: prep, build
 # and post pass; the SHORT POINTS line only in the first case; feedcheck is not disturbed by the extra file in in/feed_now
@@ -295,7 +393,7 @@ for who, kw in (("error_text", {"tab_raw": ERR}), ("valid_read", {"tab": {"value
     ok("s3_%s_prep_build_post_ok" % who, all(r3[s][0] == 0 and "STAGE OK: %s 2026-09-07" % s in r3[s][2] for s in ("prep", "build", "post"))
        and os.path.exists(os.path.join(SX, "in", "feed_before", "short_points.json")), {s: r3[s][2][-600:] for s in r3})
     ok("s3_%s_tab_line" % who, ("\nSHORT POINTS (08_short_points.json): absent (the read says: " + ERR) in ix if who == "error_text"
-       else "SHORT POINTS" not in ix, ix)
+       else "SHORT POINTS (" not in ix and "SHORT POINTS GUARD" in ix, ix)
     fc = subprocess.run([PY, os.path.join(I, "idp11.py"), "feedcheck", os.path.join(SX, "out", "feed", "feed_desired.json"),
                          os.path.join(SX, "in", "feed_now"), "--date", "2026-09-07"], capture_output=True, text=True)
     fc0 = subprocess.run([PY, os.path.join(I, "idp11.py"), "feedcheck", os.path.join(SX, "out", "feed", "feed_desired.json"),
