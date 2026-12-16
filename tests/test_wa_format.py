@@ -703,7 +703,8 @@ if MAIN:
             dirs[:] = [x for x in dirs if x != "stage_logs"]
             for f in fs:
                 res[os.path.relpath(os.path.join(root, f), d)] = open(os.path.join(root, f), "rb").read()
-        return res
+        # what the membership rules of 16.12.2026 add to the state (the AS snapshot's orders) is not this change's
+        return pinned_tree.without_absence_keys(res)
     # a hand-written antibiotics line with a drug part and a support part, and a drug story line with a stop
     # hand-written lines: an antibiotics line with a drug part and a support part (passed through), a support-only On:
     # line (relabelled Support:), and a drug story line with a stop
