@@ -685,7 +685,8 @@ if MAIN:
             if prep:
                 prep(d)
             rr = subprocess.run([PY, os.path.join(tk, "run.py"), "post", "--date", TODAY, "--work", d], capture_output=True, text=True)
-            res[who] = (rr.returncode, pinned_tree.without_vital_cultures(outputs(d)), rr.stdout + rr.stderr)
+            res[who] = (rr.returncode, pinned_tree.without_short_points(pinned_tree.without_vital_cultures(outputs(d))),   # and the
+                        rr.stdout + rr.stderr)   # later Short Points op (Chris 16.12.2026)
         return res
 
     def diff(res):

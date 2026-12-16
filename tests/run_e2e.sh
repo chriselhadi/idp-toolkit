@@ -409,6 +409,9 @@ python3 "$T/tests/test_historical_cultures.py" "$I" "$W/historical_cultures" "$W
 # ---------------- An update email never removes a patient (Chris 14.12.2026); vs the code before it ----------------
 python3 "$T/tests/test_no_email_removals.py" "$I" "$W/no_email_removals" "$D1" "$D2" || fail no_email_removals "tests/test_no_email_removals.py failed"
 
+# ---------------- Short Points, the IDP Feed tab the AMS app reads (Chris 16.12.2026): gate, op, vs the code before it ----------------
+python3 "$T/tests/test_short_points.py" "$I" "$W/short_points" "$W/stages/stage" || fail short_points "tests/test_short_points.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
