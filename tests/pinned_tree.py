@@ -304,13 +304,70 @@ def _drop_key(x, key):
     return x
 
 
+MEMBERSHIP_RULE_KEYS = ("signed_off", "so_gone", "superseded_by", "readmitted_from")   # record fields of 16.12.2026
+MEMBERSHIP_RULE_FLAGS = ("signed off: ", "signed off, absent: ", "gone: ", "signed off in the app plan ",
+                         "AS once-only orders repeated within 48h: ")
+
+
+def _jd(o):
+    return json.dumps(o, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def without_membership_rules(outputs):
+    """{relpath: bytes} with what Chris's membership rules of 16.12.2026 add taken out, for a differential against a
+    commit before them: the signed-off entries of census cs_id_offlist (doc 'signed off') and their OFFLIST packet
+    blocks, the flags signed off:, signed off, absent:, gone:, signed off in the app plan, AS once-only orders repeated,
+    the 'gone' membership items, the record fields signed_off, so_gone, superseded_by, readmitted_from (state files and
+    census patients) and the NEW ADMISSION packet line. A file without any of them comes back unchanged."""
+    res = {}
+    for k, v in outputs.items():
+        b = os.path.basename(k)
+        try:
+            if b == "census.json" and (b'"signed off"' in v or b'"readmitted_from"' in v):
+                o = json.loads(v.decode("utf-8"))
+                o["cs_id_offlist"] = [x for x in o.get("cs_id_offlist") or [] if x.get("doc") != "signed off"]
+                for r in o.get("patients") or []:
+                    r.pop("readmitted_from", None)
+                v = _jd(o)
+            elif b == "membership_q.json" and b'"gone"' in v:
+                v = _jd([x for x in json.loads(v.decode("utf-8")) if x.get("kind") != "gone"])
+            elif b in ("state_matched.json", "state_new.json") and any(('"%s"' % f).encode() in v for f in MEMBERSHIP_RULE_KEYS):
+                o = json.loads(v.decode("utf-8"))
+                for r in (o.get("patients") or {}).values():
+                    for f in MEMBERSHIP_RULE_KEYS:
+                        r.pop(f, None)
+                    if isinstance(r.get("run_prev"), dict):
+                        for f in MEMBERSHIP_RULE_KEYS:
+                            r["run_prev"].pop(f, None)
+                v = _jd(o)
+            elif b == "flags.txt":
+                t = v.decode("utf-8").split("\n")
+                v = "\n".join(l for l in t if not l.startswith(MEMBERSHIP_RULE_FLAGS)).encode("utf-8")
+            elif b == "packets.txt" and (b"| signed off in the app " in v or b"--- NEW ADMISSION after sign-off" in v):
+                t, keep, skip = v.decode("utf-8").split("\n"), [], False
+                for l in t:
+                    if l.startswith("=== OFFLIST ") and " | signed off in the app " in l:
+                        skip = True
+                    if skip:
+                        skip = l != ""
+                        continue
+                    if not l.startswith("--- NEW ADMISSION after sign-off"):
+                        keep.append(l)
+                v = "\n".join(keep).encode("utf-8")
+        except (ValueError, AttributeError):
+            pass
+        res[k] = v
+    return res
+
+
 def without_absence_keys(outputs):
     """{relpath: bytes} with the absence count's top-level state keys (absent_runs, absent_slots; Chris 10.12.2026)
     taken out of state_matched.json and state_new.json, which are re-dumped (sorted keys, compact) on every side, and of
     the packed state parts (their lines out, the sha256 values masked, the manifest's sizes and sha256 values left out
-    on every side), for a differential against a commit before them; every other file unchanged."""
+    on every side), for a differential against a commit before them; every other file unchanged. It also takes out
+    what the membership rules of 16.12.2026 add (without_membership_rules): every differential passes here."""
     res = {}
-    for k, v in outputs.items():
+    for k, v in without_membership_rules(outputs).items():
         if os.path.basename(k) in ("state_matched.json", "state_new.json"):
             try:
                 o = json.loads(v.decode("utf-8"))

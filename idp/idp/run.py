@@ -383,6 +383,9 @@ def _membership_item(x):
     if x.get("kind") == "dropped":   # settled, a membership fact only (its "removed:" flag line goes to out/fixed.txt)
         return "[note] Dropped from the ID list (settled): %s %s (MRN %s): absent %d runs from every patient source since %s" % (
             x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("runs") or 2, _dm(x.get("since")))
+    if x.get("kind") == "gone":   # Chris 16.12.2026: a signed-off patient gone from every source, settled (its flag goes to out/fixed.txt)
+        return "[note] Signed off, absent from every patient source (settled): %s %s (MRN %s): %d runs since %s, signed off %s" % (
+            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("runs") or 2, _dm(x.get("since")), _dm(x.get("signed_off")))
     if x.get("kind") == "plan_note":
         return "[membership] %s %s (MRN %s): %s: discharged or signed off? remove from the list?" % (
             x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("detail") or "?")

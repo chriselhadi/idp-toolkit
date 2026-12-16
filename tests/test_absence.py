@@ -575,7 +575,10 @@ a1 = run_match("app_removed_today", "c_day1", 2, today_svc=APPRM)
 ok("app_removal_wins", "P0002" not in a1["census"] and match.app_removed(a1["state"]["patients"]["P0002"])
    and ab(a1) is None and not dropped(a1) and "absent_runs" not in a1["state"], (a1["flags"], a1["q"]))
 a2 = run_match("app_removed_later", "app_removed_today", 3)
-ok("app_removed_never_counted", ab(a2) is None and not a2["q"], (a2["q"], a2["state"].get("absent_runs")))
+# Chris 16.12.2026 (signed off is not gone): an app-removed patient is never counted as a census patient (no possibly
+# gone:, no dropped item); it is followed off the list as signed off, its own count starting the run after the removal
+ok("app_removed_never_counted", ab(a2) == [1, iso(3), iso(3)] and not a2["q"] and not any(f.startswith("possibly gone: P0002") for f in a2["flags"])
+   and any(f.startswith("signed off, absent: P0002") for f in a2["flags"]), (a2["q"], a2["state"].get("absent_runs")))
 OFF = dict(P0(), P0002=dict(rec(GW, "900002", "702", active=False), archived=iso(-2),
                             archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3)))
 a3 = run_match("app_removed_old", OFF, 1, extra_state=S_HIST)

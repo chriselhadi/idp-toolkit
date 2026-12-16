@@ -65,6 +65,13 @@ def compact_log(text):
     return (EARLIER_TAG + hist + EARLIER_END + " " + " ".join(recent)).strip()
 
 
+def signed_off_open(rec):
+    """Chris 16.12.2026: a signed-off record still followed off the ID list (match.py: signed_off set, not gone and not
+    closed by a readmission). Its archive note, and so its Register leaving entry, wait until it is gone from every
+    patient source; it is never purged meanwhile."""
+    return bool(rec.get("signed_off")) and not rec.get("so_gone") and not rec.get("superseded_by")
+
+
 def finalize(state_p, synth_p, census_p, as_p, today, out_p):
     state = jload(state_p); mod = load_synth(synth_p); census = jload(census_p)
     as_today = jload(as_p) if as_p and as_p.upper() != "MISSING" and os.path.exists(as_p) else None
@@ -118,7 +125,7 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
     # the daily handout is a mid-stream snapshot and was never written to close a case.
     notes = []
     for pid, rec in state["patients"].items():
-        if pid in {c["pid"] for c in census["patients"]} or rec.get("archive_note_sent") \
+        if pid in {c["pid"] for c in census["patients"]} or rec.get("archive_note_sent") or signed_off_open(rec) \
                 or (rec.get("archived_reason") or "").startswith(("ID consult in a handoff", "AS list standing therapy")) \
                 or rec.get("dup_of"):  # OVERLAY_6 4e: a merged duplicate gets no note of its own
             continue
@@ -160,7 +167,7 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
     cutoff = (dt.date.fromisoformat(today) - dt.timedelta(days=PURGE_DAYS)).isoformat()
     purged = [pid for pid, rec in state["patients"].items()
               if pid not in on_census and (rec.get("last_seen") or "9999") < cutoff
-              and not (rec.get("archive_note_sent") and not rec.get("dup_of"))]  # OVERLAY_10 register first
+              and not (rec.get("archive_note_sent") and not rec.get("dup_of")) and not signed_off_open(rec)]  # OVERLAY_10 register first
     for pid in purged:
         print("purged %s %s (last seen %s)" % (pid, state["patients"][pid]["name"][:30],
                                                state["patients"][pid].get("last_seen")))

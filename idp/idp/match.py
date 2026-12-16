@@ -77,23 +77,24 @@ class Registry:
 
     def find(self, name, mrn=None, age=None, sex=None):
         nn = norm_name(name)
+        live = [(pid, rec) for pid, rec in self.p.items() if not rec.get("superseded_by")]   # a stay closed by a readmission
         if mrn:
-            for pid, rec in self.p.items():
+            for pid, rec in live:
                 if rec.get("mrn") and rec["mrn"] == mrn:
                     # MRN + phonetic name (02.11.2026): a shared MRN under a different name is flagged, not merged
                     if max(name_sim(name, a) for a in [rec["name"]] + rec.get("aliases", [])) >= 0.34 or len(name_tokens(name)) < 2:
                         return pid, "mrn"
                     self.flags.append("MRN %s carries '%s' but %s is %s: not merged, check the MRN" % (mrn, name, pid, rec["name"]))
                     return None, None
-        for pid, rec in self.p.items():
+        for pid, rec in live:
             if nn and nn in [norm_name(a) for a in [rec["name"]] + rec.get("aliases", [])]:
                 return pid, "name"
         toks = name_tokens(name)
         best, score = None, 0.0
-        for pid, rec in self.p.items():
+        for pid, rec in live:
                   toks = name_tokens(name)
         best, score = None, 0.0
-        for pid, rec in self.p.items():
+        for pid, rec in live:
             if mrn and rec.get("mrn") and rec["mrn"] != mrn:
                 continue  # a different stored MRN vetoes a fuzzy name match
             for a in [rec["name"]] + rec.get("aliases", []):
@@ -643,6 +644,11 @@ def svc_resolve(q, recs):
     ambiguous: a question); else the MRN (two set MRNs only; an entry with an MRN never matches by name); else the name,
     every token the same and in the same order. More than one record: ambiguous, nobody is removed."""
     qp, qm = _pid(q.get("pid")), mrn_norm(q.get("mrn"))
+    # a record closed by a readmission after sign-off (Chris 16.12.2026) names its successor; it is no record of its own
+    seen = set()
+    while qp in recs and recs[qp].get("superseded_by") and qp not in seen:
+        seen.add(qp); qp = recs[qp]["superseded_by"]
+    recs = {k: x for k, x in recs.items() if not x.get("superseded_by")}
     raw = q.get("name").strip() if isinstance(q.get("name"), str) else ""
     qn = bool(raw and _clean_name(raw).strip())
     def name_is(r):
@@ -696,6 +702,9 @@ def resolve_removals(extra, recs):
         elif kind == "amb":   # a re-add that fits more than one record re-adds nobody
             extra.setdefault("bad", []).append("a service list patient entry (%s) fits more than one record (%s): nobody re-added"
                                                % (_pid(q.get("pid")) or q.get("name") or "?", ", ".join(v)))
+    for n in extra.get("signoff") or []:
+        if n["pid"] not in recs:
+            extra.setdefault("bad", []).append("an app plan note signed off for %s, which is no record" % n["pid"])
     for n in extra.get("notes") or []:
         if n["pid"] not in recs:
             extra.setdefault("bad", []).append("an app final note for %s, which is no record" % n["pid"])
@@ -750,6 +759,24 @@ def _pid(v):
 
 
 FINAL_NOTE = re.compile(r"\s*final\s+note\s*[-:\u2013]?\s*(?:on\s+)?leaving\s+(?:the\s+)?ID\s+list\b", re.I)
+# Chris 16.12.2026: "signed off" written in the app plan is a sign-off: the patient leaves the ID list on the next run
+# (the first run whose Beirut date is after the note's). Not when a negation or a condition stands just before it
+# ("not signed off", "sign off if afebrile" is a condition after it: "sign off" alone, not "signed off", never counts).
+PLAN_SIGNOFF = re.compile(r"\bsigned[\s-]*(?:off|out)\b", re.I)
+PLAN_SIGNOFF_NOT = re.compile(r"\b(?:not|never|no|if|once|when|until|unless|before|be|plan(?:ning)?\s+to)\b", re.I)
+
+
+def plan_signed_off(plan):
+    """True when an app plan text says the patient is signed off (Chris 16.12.2026): 'signed off' or 'signed out' with
+    no negation or condition word earlier in the same clause (back to the last '.', ';', '!', '?' or line break):
+    'not signed off', 'if cultures negative, signed off', 'to be signed off' do not count."""
+    for m in PLAN_SIGNOFF.finditer(plan or ""):
+        clause = re.split(r"[.;!?\n]", plan[:m.start()])[-1]
+        if not PLAN_SIGNOFF_NOT.search(clause):
+            return True
+    return False
+
+
 PLAN_DEPARTURE = re.compile(r"\b(?:discharg\w*|signed\s+(?:off|out)|sign\s*-?\s*off|went\s+home|off\s+(?:the\s+|our\s+)?ID\s+list|"
                             r"passed\s+away|expired)\b", re.I)
 
@@ -761,7 +788,8 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
     of the last run's day) to the end of tomorrow: an older one was read by an earlier run (reading it again would remove
     a patient who came back since), a later one is an error. A removed[] entry or note with no usable time is a question
     ('undated'), never a removal. Malformed files and entries are read as absent and named in `bad` for a [note]."""
-    out = {"removed": [], "patients": [], "notes": [], "undated": [], "undated_q": [], "bad": [], "plan_dc": []}
+    out = {"removed": [], "patients": [], "notes": [], "undated": [], "undated_q": [], "bad": [], "plan_dc": [],
+           "signoff": [], "signoff_wait": []}
     lo = _beirut_midnight(cutoff[:10]) if cutoff else None   # the start of the last run's day, Beirut time
     hi = _beirut_midnight((dt.date.fromisoformat(today) + dt.timedelta(days=2)).isoformat()) if today else None
     def in_window(at):
@@ -823,7 +851,12 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
                 continue
             at = e.get("at")
             if not FINAL_NOTE.match(plan):
-                if PLAN_DEPARTURE.search(plan) and isinstance(at, str) and in_window(at):
+                if plan_signed_off(plan) and isinstance(at, str) and in_window(at):
+                    # Chris 16.12.2026: a sign-off in the plan takes the patient off the ID list on the NEXT run: a note
+                    # dated today (Beirut) waits; the next run still reads it (its cutoff is the start of this run's day)
+                    w = "signoff_wait" if today and _local_date(at) >= today else "signoff"
+                    out[w].append({"pid": pid, "at": at, "text": plan})
+                elif PLAN_DEPARTURE.search(plan) and isinstance(at, str) and in_window(at):
                     out["plan_dc"].append({"pid": pid, "at": at, "text": plan})
                 continue
             if not isinstance(at, str) or not _parse_ts(at):
@@ -953,7 +986,8 @@ def _ok_abs(v):
     return isinstance(v, list) and len(v) == 3 and isinstance(v[0], int) and not isinstance(v[0], bool) and v[0] >= 0 \
         and isinstance(v[1], str) and isinstance(v[2], str)
 # the membership fields a same-day re-run restores (run_prev), the once-per-removal question memos among them
-RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan", "asked_plan_on", "asked_email_seen") + tuple(
+RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan", "asked_plan_on", "asked_email_seen",
+              "signed_off", "so_gone", "superseded_by") + tuple(
     k for e in ("handoff", "as", "email", "roster") for k in ("asked_" + e, "asked_" + e + "_on", "asked_" + e + "_ev"))
 
 
@@ -1020,7 +1054,8 @@ def removal_date(rec):
 def latest_removal(pid, extra):
     """(time, 'svc' | 'note') of the latest removal of this record read this run, else None."""
     ev = [(q.get("removed_at"), "svc") for q in (extra or {}).get("removed_by", {}).get(pid, [])] + \
-         [(n["at"], "note") for n in (extra or {}).get("notes") or [] if n["pid"] == pid]
+         [(n["at"], "note") for n in (extra or {}).get("notes") or [] if n["pid"] == pid] + \
+         [(n["at"], "plan") for n in (extra or {}).get("signoff") or [] if n["pid"] == pid]
     ev = [e for e in ev if _parse_ts(e[0])]
     return max(ev, key=lambda e: _parse_ts(e[0])) if ev else None
 
@@ -1034,6 +1069,12 @@ def app_readded(rec, pid, extra):
         at = last[0]
     hits = [p for p in (extra or {}).get("listed_by", {}).get(pid, []) if _after(p.get("updated_at"), at)]
     return sorted(hits, key=lambda p: str(p.get("updated_at")))[-1] if hits else None
+
+
+def removal_text(kind, at):
+    """The archived_reason of an app removal (every form starts with an APP_REMOVAL prefix)."""
+    return {"svc": "removed by a fellow in the service list (%s)", "note": "removed by a fellow in the app (final note %s)",
+            "plan": "removed by a fellow in the app (plan note signed off %s)"}[kind] % _local_date(at)
 
 
 def removal_cause(rec, pid, svc, extra=None):
@@ -1051,8 +1092,7 @@ def removal_cause(rec, pid, svc, extra=None):
     # veto of an entry that names this record); a patients[] entry updated after it cancels it
     last = latest_removal(pid, extra)
     if last and not back(last[0]):
-        return ("removed by a fellow in the service list (%s)" if last[1] == "svc" else
-                "removed by a fellow in the app (final note %s)") % _local_date(last[0]), last[0]
+        return removal_text(last[1], last[0]), last[0]
     return None, None
 
 
@@ -1086,6 +1126,34 @@ def delta_baseline(state, last_delta_sent):
     if not cands:
         return snap
     return max(cands, key=lambda h: h.get("list_date") or "")
+
+
+AS_REPEAT_DAYS = 2   # Chris 16.12.2026: "given repeatedly within 24 to 48 hours"; the AS list gives start dates only
+
+
+def as_repeated(p, py=None):
+    """Chris 16.12.2026: a patient new on the AS list counts (is followed by ID) only for a drug given repeatedly within
+    24 to 48 hours; a single pre-op prophylaxis dose or a one-off ER dose does not. From what the AS list parser gives:
+    True when any order is standing (a regimen: repeated by definition), or when two distinct once-only orders of the
+    same drug (today's list and yesterday's row of the same MRN together) start at most AS_REPEAT_DAYS calendar days
+    apart. Distinct: another order number, else another start date or description. An order with no start date never
+    counts as a repetition."""
+    orders = [o for o in (p or {}).get("orders") or [] if isinstance(o, dict)]
+    if any(not o.get("once") for o in orders):
+        return True
+    by_drug = {}
+    for o in orders + [o for o in (py or {}).get("orders") or [] if isinstance(o, dict) and o.get("once")]:
+        try:
+            d = dt.date.fromisoformat(str(o.get("valid_from") or "")[:10])
+        except ValueError:
+            continue
+        key = ("no", str(o.get("order_no"))) if str(o.get("order_no") or "").strip() else ("sd", d.isoformat(), str(o.get("desc") or ""))
+        by_drug.setdefault(o.get("drug") or "?", {})[key] = d
+    for ds in by_drug.values():
+        ds = sorted(ds.values())
+        if any((b - a).days <= AS_REPEAT_DAYS for a, b in zip(ds, ds[1:])):
+            return True
+    return False
 
 
 def compute_delta(as_today, as_yday):
@@ -1216,12 +1284,25 @@ def main():
             last = latest_removal(pid, extra)
             if last and not any(_after(q.get("updated_at"), last[0]) for q in extra.get("listed_by", {}).get(pid, [])):
                 rec["removed_at"] = last[0]; abs_app.add(pid)
-                rec["archived_reason"] = ("removed by a fellow in the service list (%s)" if last[1] == "svc" else
-                                          "removed by a fellow in the app (final note %s)") % _local_date(last[0])
+                rec["archived_reason"] = removal_text(last[1], last[0])
                 flags.append("removed: %s (%s): %s (after the absence drop)" % (rec["name"], pid, rec["archived_reason"]))
     readded = {pid: e for pid, rec in reg.p.items() if app_removed(rec) for e in [app_readded(rec, pid, extra)] if e}
-    for pid in readded:   # the way back: off the removal before the roster and yesterday's list are read
-        reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""; reg.p[pid].pop("removed_at", None)
+    # the way back: a fellow re-adds the patient in the app. Chris 16.12.2026: a patient back after a sign-off is a NEW
+    # admission (a new consult or under our care), never a continuation: the earlier stay is closed (superseded_by, no
+    # record of its own any more: Registry.find and svc_resolve skip it) and a new record opens, before the roster and
+    # yesterday's list are read. A same-day re-run reuses the record its first run opened.
+    readmit = {}
+    for pid in sorted(readded):
+        old = reg.p[pid]
+        new = next((k for k, x in reg.p.items() if x.get("readmitted_from") == pid and x.get("first_seen") == today), None)
+        if not new:
+            new = reg.add(old["name"], old.get("mrn"), today)
+            reg.p[new]["aliases"] = list(old.get("aliases") or [])
+            reg.p[new]["readmitted_from"] = pid
+        old["signed_off"] = old.get("signed_off") or removal_date(old)
+        old["superseded_by"] = new; old["so_gone"] = old.get("so_gone") or today
+        old["archived_reason"] = "readmitted as %s: re-added in the app %s after sign-off" % (new, _local_date(readded[pid].get("updated_at")))
+        readmit[pid] = new
     evidence = {}   # app-removed pid -> what names them today (handoff row, AS order, update email, roster line)
     prior_active = [pid for pid, rec in reg.p.items() if rec.get("active")]
     # dropped for absence on an earlier run: back on any source (below), with one settled 're-entered:' line
@@ -1270,12 +1351,14 @@ def main():
     # App removals stick (Chris 10.12.2026): the way back is a fellow re-adding the patient in the app (a service list
     # patients[] entry updated after the removal); no other source brings them back, each one is a question (below)
     for pid in sorted(readded):
-        rec = reg.p[pid]; prev = rec.get("synth", {})
-        if pid not in census:   # on today's roster it came in with the roster's room and fellow above
+        rec = reg.p[pid]; prev = rec.get("synth", {}); new = readmit[pid]
+        if new not in census:   # on today's roster it came in with the roster's room and fellow above
             # re-added after its latest removal: no removal source applies (an update email never removes)
-            touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
-        census[pid]["reentered"] = "re-added in the app (service list %s)" % _local_date(readded[pid].get("updated_at"))
-        flags.append("re-entered: %s %s" % (pid, census[pid]["reentered"]))
+            touch(new, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""),
+                  [t for t in prev.get("_tags", []) if t != "new"])
+        census[new]["readmitted_from"] = pid
+        flags.append("re-entered: %s re-added in the app (service list %s): a new admission after sign-off (earlier stay %s, "
+                     "signed off %s)" % (new, _local_date(readded[pid].get("updated_at")), pid, ddmm(rec["signed_off"])))
     # dropped for absence: a service list patients[] entry read this run brings them back, as a roster line does
     for pid in sorted(abs_back):
         if pid not in census and pid in (extra.get("listed_by") or {}) and not reg.p[pid].get("active"):
@@ -1318,6 +1401,8 @@ def main():
     as_offlist = []  # OVERLAY_8 D8
     Y_MRNS = {q.get("mrn") for q in ((as_yday or {}).get("patients") or []) if not q.get("once_only")}  # 11.11.2026: once-only yesterday = new today
     reentered = {}
+    Y_ALL = {q.get("mrn"): q for q in ((as_yday or {}).get("patients") or []) if isinstance(q, dict) and q.get("mrn")}
+    as_added = set()   # MRNs added today as new on the AS list (repeated orders), for the census (new) rule below
     if a.as_missing:
         # Rule C (Chris, 28.11.2026): no AS list by 08:00 Beirut. Yesterday's list gives rooms only: no membership
         # change and no delta from it (the delta follows when today's list arrives).
@@ -1335,24 +1420,28 @@ def main():
         for p in as_today["patients"]:
             pid, how = reg.find(p["name"], p["mrn"], p.get("age"))
             newly = bool(Y_MRNS) and bool(p.get("mrn")) and p["mrn"] not in Y_MRNS
-            if newly and not p.get("once_only") and pid in removed_today:
+            rep = as_repeated(p, Y_ALL.get(p.get("mrn")))   # Chris 16.12.2026: repeated within 48h, never a single dose
+            if newly and rep and pid in removed_today:
                 flags.append("removed today (%s) and new on today's AS list: kept off, re-enters when a later source names them" % pid)
                 continue
-            if newly and not p.get("once_only"):  # OVERLAY_R
+            if newly and rep:  # OVERLAY_R
                 if not pid:
                     pid = reg.add(p["name"], p["mrn"], today)
                 elif app_removed(reg.p[pid]) and pid not in census:
                     # removed in the app: a new standing order is a question, never a way back (Chris 10.12.2026)
-                    st0 = max([str(o.get("valid_from") or "")[:10] for o in p.get("orders") or [] if not o.get("once")] or [today]) or today
+                    st0 = max([str(o.get("valid_from") or "")[:10] for o in p.get("orders") or [] if not o.get("once") or p.get("once_only")] or [today]) or today
                     evidence.setdefault(pid, []).append({"kind": "as", "room": p.get("room") or "?", "date": st0,
                                                          "detail": "new on today's AS list (%s, from %s)" % (", ".join(p.get("standing_drugs") or p.get("drugs") or []), _dmon(st0))})
                     flags.append("not re-entered: %s new on today's AS list, removed in the app %s: kept off" % (pid, ddmm(removal_date(reg.p[pid]))))
                     continue
                 elif reg.p[pid].get("archived") and pid not in census:
                     reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""
-                    reentered[pid] = "AS list standing therapy new since removal"
-                    flags.append("re-entered: %s AS list standing therapy new since removal" % pid)
+                    reentered[pid] = "AS list %s new since removal" % ("orders repeated within 48h" if p.get("once_only") else "standing therapy")
+                    flags.append("re-entered: %s %s" % (pid, reentered[pid]))
                 flags.append("new on today's AS list, added (%s)" % pid)
+                as_added.add(p["mrn"])
+                if p.get("once_only"):
+                    flags.append("AS once-only orders repeated within 48h: %s counts as new on the list (Chris 16.12.2026)" % pid)
             elif not pid and "paeds" in p.get("flags", []):
                 continue  # paeds never enter the adult census from the AS list; listed in the Delta Report instead
             if roster and not newly and not p.get("once_only") and "paeds" not in p.get("flags", []) \
@@ -1378,7 +1467,7 @@ def main():
                     continue
             elif app_removed(reg.p[pid]) and pid not in census:
                 continue   # removed in the app: the AS list never puts them back, whatever the roster holds (10.12.2026)
-            elif not reg.p[pid].get("active") and roster and (not newly or p.get("once_only")):  # OVERLAY_10 once-only never re-enters
+            elif not reg.p[pid].get("active") and roster and (not newly or not rep):  # OVERLAY_10 a single dose never re-enters
                 continue  # came off Chris's list today: the AS list does not put them back
             if mrn_differs((census.get(pid) or {}).get("mrn") or reg.p[pid].get("mrn"), p.get("mrn")):
                 # 30.11.2026: matched by name, but the row carries another MRN: another patient's facts. Membership
@@ -1548,6 +1637,10 @@ def main():
                          "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
                          "detail": mask_doses("app plan note of %s: \"%s\"" % (_dmon(_local_date(n["at"])), _quote(n["text"])))})
         flags.append(one_line("asked: %s (%s) app plan note says discharged or signed off, not the final note: remove?" % (rec["name"], pid)))
+    for n in sorted(extra.get("signoff_wait") or [], key=lambda n: (n["pid"], str(n.get("at")))):
+        if n["pid"] in census:
+            flags.append(one_line("signed off in the app plan %s: %s (%s) leaves the ID list on the next run (Chris 16.12.2026)"
+                                  % (ddmm(_local_date(n["at"])), reg.p[n["pid"]]["name"], n["pid"])))
     notes = set(extra.get("bad") or [])
     for pid in sorted(extra.get("amb_by") or {}):
         notes.add("a service list removal fits more than one record (%s): nobody removed" % pid)
@@ -1684,7 +1777,11 @@ def main():
     sv_pts = (svc or {}).get("patients") if isinstance((svc or {}).get("patients"), list) else None
     n_sv = len([q for q in sv_pts if isinstance(q, dict)]) if sv_pts is not None else 0   # missing or unreadable: 0
     sv_ok = n_sv > 0 and (not lists0.get("svc") or n_sv >= SLOT_KEEP * lists0["svc"])
-    absent = {k: list(v) for k, v in abs0.items() if k in census and _ok_abs(v)}
+    # Signed off is not gone (Chris 16.12.2026): a record removed in the app (a sign-off) is followed off the ID list, in
+    # cs_id_offlist, until it disappears from every patient source; its absence is counted like a census patient's
+    so_cands = sorted(pid for pid, r in reg.p.items() if pid not in census and app_removed(r) and not r.get("so_gone")
+                      and not r.get("superseded_by"))
+    absent = {k: list(v) for k, v in abs0.items() if (k in census or k in so_cands) and _ok_abs(v)}
     bad_abs = sorted(str(k) for k, v in abs0.items() if not _ok_abs(v))
     if bad_abs or (raw_abs is not None and not isinstance(raw_abs, dict)):
         member_q.append({"kind": "note", "text": "State absent_runs had %d malformed entr%s (%s): read as not counted"
@@ -1729,6 +1826,69 @@ def main():
             paused |= {sl for sl in need if not w_ok.get(sl)} if w_ok else {"handoff stats"}
         rec["possibly_gone"] = True
         flags.append("possibly gone: %s absent from AS list, handoffs and emails" % pid)
+    # Signed off is not gone (Chris 16.12.2026: "Keep updating signed-off patients until they disappear from your
+    # sources"; 16.12.2026: no day limit after the sign-off, only the final ID plan is written). A record removed in the
+    # app today, or removed earlier and still carried by a patient source today (the absence drop's presence test: any
+    # handoff row of any doc, dated or not, the Pediatrics Handoff by MRN included; today's AS list, any order; an update
+    # email line that is not a sign-off line; a roster line), is signed off: listed in cs_id_offlist (a SIGNED_OFF line,
+    # the Recap foot), never on the census, the ID list or the roster. It leaves only when absent from every patient
+    # source on ABSENT_K counting runs in a row (the same counting, pause and seeding rules), with one settled 'gone:'
+    # line. The Register and the Feed are the run's own records, never sources.
+    so_track = set()
+    so_sign = {n["pid"]: n for n in sorted(extra.get("signoff") or [], key=lambda n: str(n.get("at")))}
+    for pid in so_cands:
+        r0 = reg.p[pid]; rem = removal_date(r0); nm = r0.get("name") or ""; mrn0 = r0.get("mrn") or ""
+        rows = ward_lookup(wards, nm, age=patient_age(r0), mrn=mrn0)
+        asp = [q for q in ((as_today or {}).get("patients") or []) if isinstance(q, dict) and
+               ((mrn0 and q.get("mrn") == mrn0) or (name_sim(q.get("name") or "", nm) >= 0.67 and not mrn_differs(mrn0, q.get("mrn"))))]
+        mail = email_names(emails, nm, mrn0, today)
+        ros = any(e.get("kind") == "roster" for e in evidence.get(pid, []))
+        srcs = (["AS list"] if asp else []) + sorted({"%s handoff" % (w.get("doc") or "ward") for w in rows}) + \
+            (["update email"] if mail else []) + (["roster"] if ros else [])
+        if not r0.get("signed_off") and not srcs and pid not in removed_today:
+            continue   # removed earlier and carried by no source: frozen, as before
+        r0["signed_off"] = r0.get("signed_off") or rem or today
+        so_track.add(pid)
+        if pid in removed_today:
+            absent.pop(pid, None)   # a census count before the removal is not carried: counted afresh from the next run
+        seen_docs = sorted({slot_of(w.get("doc")) for w in rows} - {None})
+        docs1[pid] = seen_docs or docs0.get(pid)
+        room = next((q.get("room") for q in asp if q.get("room") not in (None, "", "?")), None) or \
+            next((parse_bed(w["room"])[0] for w in rows if w.get("room") and w["room"] != "?"), None) or \
+            (r0.get("synth") or {}).get("_room") or "?"
+        if srcs:
+            absent.pop(pid, None)
+            r0["in_hospital_seen"] = today
+            flags.append("signed off: %s removed in the app %s, still in %s" % (pid, ddmm(rem), ", ".join(srcs)))
+        elif pid not in removed_today:   # counted from the run after the removal
+            tg = (r0.get("synth") or {}).get("_tags") or []
+            paed = "paeds" in tg or str(room).upper().startswith(("NICU", "PICU"))
+            need = (set(ADULT_SLOTS) | set(docs0.get(pid) or []) | ({"peds"} if paed or docs0.get(pid) is None else set()))
+            docs_ok = bool(w_ok) and all(w_ok.get(sl) for sl in need)
+            if as_ok and ro_ok and sv_ok and docs_ok:
+                seeding = any(len(base0.get(sl) or []) < SLOT_SEED for sl in need)
+                e = absent.get(pid) or [0, "", today]
+                if e[1] != today:
+                    e = [e[0] + (0 if seeding else 1), today, e[2] or today]
+                absent[pid] = e
+                if e[0] >= ABSENT_K:
+                    r0["so_gone"] = today
+                    so_track.discard(pid); absent.pop(pid, None); docs1.pop(pid, None)
+                    cs_offlist[:] = [o for o in cs_offlist if o["pid"] != pid]
+                    flags.append("gone: %s (%s): signed off %s, absent %d runs from every patient source (since %s)"
+                                 % (nm, pid, ddmm(r0["signed_off"]), ABSENT_K, ddmm(e[2])))
+                    member_q.append({"kind": "gone", "pid": pid, "name": nm, "mrn": mrn0, "room": room, "since": e[2],
+                                     "runs": ABSENT_K, "signed_off": r0["signed_off"]})
+                    continue
+            elif pid in absent:
+                paused |= ({"AS list"} if not as_ok else set()) | ({"roster"} if not ro_ok else set()) | ({"service list"} if not sv_ok else set())
+                paused |= {sl for sl in need if not w_ok.get(sl)} if w_ok else {"handoff stats"}
+            flags.append("signed off, absent: %s absent from every patient source (%d of %d counting runs)"
+                         % (pid, (absent.get(pid) or [0])[0], ABSENT_K))
+        ent = {"pid": pid, "name": nm, "room": room, "doc": "signed off", "archived": r0.get("archived"),
+               "signed_off": r0["signed_off"], "sources": srcs, "row": rows[0] if rows else {},
+               "plan_note": mask_doses(one_line((so_sign.get(pid) or {}).get("text") or ""))}
+        cs_offlist[:] = [o for o in cs_offlist if o["pid"] != pid] + [ent]
     for pid in sorted(abs_back & set(census)):   # back after an absence drop: one settled line, a membership fact only
         reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""
         k = next((i for i, f in enumerate(flags) if f.startswith("re-entered: %s " % pid)), None)
@@ -1781,7 +1941,7 @@ def main():
         nb["_ref"] = max(tot, ref0 or 0)
     elif ref0:
         nb["_ref"] = ref0
-    dk = {k: v for k, v in docs1.items() if k in census and v}
+    dk = {k: v for k, v in docs1.items() if (k in census or k in so_track) and v}
     if dk:
         nb["_docs"] = {k: dk[k] for k in sorted(dk)}
     li = dict(lists0)
@@ -1910,7 +2070,7 @@ def main():
     # render_delta.py and the handout shading never depend on a hand-made list.
     delta_new = {p["mrn"] for p in delta.get("new", [])} if delta.get("computed") else set()
     new_mrns = sorted({r["mrn"] for r in ordered if r.get("mrn") and (
-        (r["mrn"] in delta_new and r["orphan"]) or "new" in r["tags"])})
+        (r["mrn"] in (delta_new | as_added) and r["orphan"]) or "new" in r["tags"])})
     jdump(new_mrns, os.path.join(a.out, "new_mrns.json"))
     # 11.11.2026 (Chris): NEW TO SERVICE in the Delta Report = new on today's list AND not mentioned in that day's
     # update (update emails, fellows' service list): practically unknown to the service until the email.
@@ -1929,7 +2089,7 @@ def main():
     jdump(nts, os.path.join(a.out, "new_to_service.json"))
     # census "new" follows the same rule, so the handout shades exactly the rule-E patients.
     for r in ordered:
-        r["new"] = bool(r.get("mrn") in new_mrns) if new_mrns or delta.get("computed") else r["new"]
+        r["new"] = bool(r.get("mrn") in new_mrns) if new_mrns or delta.get("computed") or as_added else r["new"]
     for r in ordered:  # OVERLAY_6 4c/4l: (new) only on the first day, unless today's email says (new); re-cs is never (new)
         if "re-cs" in r["tags"]:
             r["new"] = False
@@ -2025,6 +2185,10 @@ def main():
                 L.append("[TEXT] " + (row.get("text") or ""))
         if r["orphan"] and r.get("ams_block"):
             L.append("--- AMS archive (deep text, not current): " + (r["ams_block"].get("text") or "")[:3000])
+        if r.get("readmitted_from"):   # Chris 16.12.2026: a new admission after a sign-off; the earlier stay is history only
+            old0 = reg.p[r["readmitted_from"]]
+            L.append("--- NEW ADMISSION after sign-off: earlier stay %s, signed off %s (history only, never continued): %s"
+                     % (r["readmitted_from"], ddmm(old0.get("signed_off")), (old0.get("synth") or {}).get("one_liner") or "no one-liner"))
         if prev.get("one_liner"):
             L.append("--- yesterday: " + prev["one_liner"])
             for i in prev.get("issues", []):
@@ -2037,10 +2201,21 @@ def main():
             if prev.get("log_id"): L.append("  log_id: " + prev["log_id"])
         L.append("")
     for o in cs_offlist:
-        L.append("=== OFFLIST %s | %s | %s | off the ID list since %s | still ID consulted or UC ID in the %s doc -> SIGNED_OFF one-liner only"
-                 % (o["pid"], o["room"], o["name"], o.get("archived"), o.get("doc")))
+        if o.get("doc") == "signed off":   # Chris 16.12.2026: the final ID plan only, no internal medicine detail
+            L.append("=== OFFLIST %s | %s | %s | signed off in the app %s | %s -> SIGNED_OFF line: the final ID plan only "
+                     "(antimicrobials of that plan on or stopped, discharge), no internal medicine detail"
+                     % (o["pid"], o["room"], o["name"], ddmm(o.get("signed_off")),
+                        ("still in " + ", ".join(o["sources"])) if o.get("sources") else "absent from every patient source today"))
+            if o.get("plan_note"):
+                L.append("--- app plan note (sign-off): " + o["plan_note"])
+            fp = ((reg.p[o["pid"]].get("synth") or {}).get("id_plan")) or []
+            if fp:
+                L.append("--- final ID plan (last entry): " + mask_doses(" || ".join(str(x) for x in fp)))
+        else:
+            L.append("=== OFFLIST %s | %s | %s | off the ID list since %s | still ID consulted or UC ID in the %s doc -> SIGNED_OFF one-liner only"
+                     % (o["pid"], o["room"], o["name"], o.get("archived"), o.get("doc")))
         for cell in ("HDR", "ACTIVE", "ABX", "PENDINGS", "SYNTHESIS"):
-            if o["row"].get("cells", {}).get(cell):
+            if (o.get("row") or {}).get("cells", {}).get(cell):
                 L.append("[%s] %s" % (cell, o["row"]["cells"][cell]))
         prev0 = reg.p[o["pid"]].get("synth") or {}
         if prev0.get("one_liner"):

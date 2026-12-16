@@ -153,6 +153,14 @@ def key(o, pid="P0004"):
                        {k: r.get(k) for k in ("active", "archived", "archived_reason", "removed_at")}, MEMO_KEYS(r)], sort_keys=True)
 
 
+def live_pid(o, pid="P0004"):
+    """The record that stands for the patient now: a stay closed by a readmission after sign-off names its successor."""
+    ps, seen = o["state"]["patients"], set()
+    while (ps.get(pid) or {}).get("superseded_by") and pid not in seen:
+        seen.add(pid); pid = ps[pid]["superseded_by"]
+    return pid
+
+
 def memo_inv(o, day):
     """A memo is set on a day exactly when a question of its kind for that removal is in that day's list."""
     want = {(q["pid"], "asked_" + q["evidence"], q["removed_on"]) for q in o["q"] if q.get("kind") == "readd"}
@@ -204,11 +212,13 @@ ok("m_final_note", lr["notes"] == [{"pid": "P0005", "at": at(0, 7)}], lr)
 FN = [("plan", "Final note on leaving the ID list 10/09/26: cured", True), ("plan", "FINAL NOTE ON LEAVING THE ID LIST", True),
       ("plan", "final note - leaving ID list 10/09", True), ("plan", "Final note: leaving the ID list", True),
       ("finalise", "Final note on leaving the ID list", False), ("plan", "Continue Mero, final note pending", False),
-      ("plan", "Discharged home today", "dc"), ("plan", "ID signed off", "dc")]
+      ("plan", "Discharged home today", "dc"), ("plan", "ID signed off", "so"), ("plan", "Not signed off yet", "dc")]
 J(ed, {"edits": [{"pid": "P%04d" % (20 + i), "kind": k, "at": at(0, 7), "fields": {"Plan": t}} for i, (k, t, _) in enumerate(FN)]})
 lr = match.load_removals([], ed, iso(-1), iso(0), None)
 ok("m_final_note_shapes", sorted(n["pid"] for n in lr["notes"]) == ["P%04d" % (20 + i) for i, x in enumerate(FN) if x[2] is True]
-   and sorted(n["pid"] for n in lr["plan_dc"]) == ["P%04d" % (20 + i) for i, x in enumerate(FN) if x[2] == "dc"], lr)
+   and sorted(n["pid"] for n in lr["plan_dc"]) == ["P%04d" % (20 + i) for i, x in enumerate(FN) if x[2] == "dc"]
+   # Chris 16.12.2026: "signed off" in the plan is a sign-off, on the next run (a note of today waits)
+   and sorted(n["pid"] for n in lr["signoff_wait"]) == ["P%04d" % (20 + i) for i, x in enumerate(FN) if x[2] == "so"] and not lr["signoff"], lr)
 
 # ======================================================================= 2. removal sources
 o = run_match("rm_today", P0(), 0, today_svc=svc(0, removed=[{"pid": "P0004", "name": "Mike Member", "mrn": "800004", "removed_at": at(0, 7)}]))
@@ -234,7 +244,9 @@ for tag, ro in (("rm_readd_then_removed_off_roster", RO), ("rm_readd_then_remove
     ok(tag, "P0004" not in o["census"] and not any(f.startswith("re-entered: P0004") for f in o["flags"]), o["flags"])
 o = run_match("rm_removed_then_readded_later", RM1(), 0, svcs=[svc(-1, removed=[{"pid": "P0004", "removed_at": at(-1, 15)}]),
                                                               svc(0, patients=[{"pid": "P0004", "name": "Mike Member", "updated_at": at(0, 6)}])])
-ok("rm_readd_after_the_latest_removal_back", "P0004" in o["census"], o["flags"])
+# Chris 16.12.2026: back after a sign-off is a new admission (a new record; the earlier stay closed)
+ok("rm_readd_after_the_latest_removal_back", any(p != "P0004" and o["state"]["patients"][p].get("readmitted_from") == "P0004" for p in o["census"])
+   and o["state"]["patients"]["P0004"].get("superseded_by") in o["census"], o["flags"])
 # an entry that fits two records does not veto another entry that names a record by pid; an MRN entry falls back to
 # the name for a record with no MRN
 o = run_match("rm_amb_no_veto", dict(P0(), P0009=rec("Mike Member", "", "709")), 0, roster=RO_M + "709 Mike Member CH\n",
@@ -327,13 +339,15 @@ ok("days_questions_once_per_kind", qk(d1) == ["as"] and qk(d2) == ["roster"] and
 ok("days_rerun_day2_same", key(rerun("days_2", 2)) == key(d2), (key(d2), key(out("days_2_rerun"))))
 d4 = run_match("days_4", "days_3", 4, roster=kw["roster"], asl=kw["asl"],
                svcs=[svc(4, patients=[{"pid": "P0004", "name": "Mike Member", "updated_at": at(4, 6)}])])
-ok("days_readded_in_the_app_back", "P0004" in d4["census"] and any(f.startswith("re-entered: P0004 re-added in the app (service list %s)" % iso(4)) for f in d4["flags"])
+N4 = d4["state"]["patients"]["P0004"].get("superseded_by") or "?"   # Chris 16.12.2026: a new admission after sign-off
+ok("days_readded_in_the_app_back", N4 in d4["census"] and "P0004" not in d4["census"]
+   and any(f.startswith("re-entered: %s re-added in the app (service list %s): a new admission after sign-off (earlier stay P0004" % (N4, iso(4))) for f in d4["flags"])
    and not qk(d4), (d4["census"], d4["flags"]))
 ok("days_rerun_readd_same", key(rerun("days_4", 4)) == key(d4), (key(d4), key(out("days_4_rerun"))))
 # antimicrobials under 24 hours (10.12.2026): a re-added record was inactive, so its listing starts the day it comes back
 c4 = {p["pid"]: p for p in J(os.path.join(W, "days_4", "o", "census.json"))["patients"]}
-ok("days_readded_listing_starts_today", c4["P0004"].get("listed_since") == iso(4) and d4["state"]["patients"]["P0004"].get("listed_since") == iso(4)
-   and d4["state"]["patients"]["P0004"]["first_seen"] == iso(-30) and all(c4[p].get("listed_since") == iso(-30) for p in c4 if p != "P0004"),
+ok("days_readded_listing_starts_today", c4[N4].get("listed_since") == iso(4) and d4["state"]["patients"][N4]["first_seen"] == iso(4)
+   and d4["state"]["patients"]["P0004"]["first_seen"] == iso(-30) and all(c4[p].get("listed_since") == iso(-30) for p in c4 if p != N4),
    {p: c4[p].get("listed_since") for p in c4})
 
 # a new date asks again: the same tag every day is asked once; a readmission (the row's own DOA after the removal),
@@ -389,10 +403,12 @@ for sq in range(nseq):
                        **dict(kw, wards=list(reversed(kw["wards"])), asl=list(reversed(kw["asl"]))))
         rr = rerun(tag, day)
         last = max(events)[1] if events else "add"
-        qs = [q for q in o["q"] if q.get("pid") == "P0004"]
-        if ("P0004" in o["census"]) != (last == "add"):
+        cur = live_pid(o)   # Chris 16.12.2026: a re-add after a sign-off opens a new record; the patient is the newest one
+        qs = [q for q in o["q"] if q.get("pid") == cur]
+        if (cur in o["census"]) != (last == "add"):
             bad.append((tag, "census", events[-3:], o["flags"][-4:]))
-        if len(qs) > 1 or key(o) != key(o2) or key(o) != key(rr) or not memo_inv(o, day):
+        if len(qs) > 1 or live_pid(o2) != cur or live_pid(rr) != cur or key(o, cur) != key(o2, cur) or key(o, cur) != key(rr, cur) \
+                or not memo_inv(o, day):
             bad.append((tag, "one question / order / re-run / memo", qs))
         prev = tag
 ok("fuzz_removals_readds_evidence", not bad, bad[:4])
