@@ -1109,7 +1109,8 @@ def write_post_ops(a, S):
     add("rule_promote", "feed", jload(S.p("out", "promote_ops.json"), []) or [], chk)
     sp_tab = getattr(a, "short_points_tab", "")
     add("short_points", "feed", jload(S.p("out", "feed", "short_points_ops.json"), []) or [],
-        ("FIRST see SHORT POINTS below; then " if sp_tab else "") + chk + " (tab 'Short Points' rewritten whole: \"\" cells blank, no null)")
+        ("FIRST see SHORT POINTS below (its clear is the one named exception to 'never write a cell no op names'); then "
+         if sp_tab else "") + chk + " (tab 'Short Points' rewritten whole: \"\" cells blank, no null)")
     files = []
     if os.path.isdir(S.p("out", "patch_parts")) and glob.glob(S.p("out", "patch_parts", "patch*.txt")):
         parts = sorted(glob.glob(S.p("out", "patch_parts", "patch*.txt")), key=lambda p: int(re.search(r"(\d+)", os.path.basename(p)).group(1)))

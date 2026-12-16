@@ -478,7 +478,8 @@ never matched), so Original must be byte exact. When the tab is missing the app 
   chkw-range (get_values leaves the blanked rows out; that is a MATCH). Without a usable read the ops cannot blank rows
   they never saw: INDEX.txt then has a `SHORT POINTS (NN_short_points.json): ...` line and the row says `FIRST see
   SHORT POINTS below`: before op 1, `get_spreadsheet` on the feed; no tab `Short Points`: `update_spreadsheet` addSheet
-  with that exact title; the tab there but not read: `batch_clear_values` `'Short Points'!A2:E5000`.
+  with that exact title; the tab there but not read: `batch_clear_values` `'Short Points'!A2:E5000` (the one named
+  exception to "never write a cell no op names").
 - The feed schema version, the Schema and Meta rows and FEED MATCH are unchanged (the six Feed tabs only).
 - Tests: `tests/test_short_points.py` (in run_e2e.sh): every source kind, mutants (wrong original, another pid's
   original, a dose, a dash, a suggested on an update, a duplicate and more), the ops and their read-back, build and

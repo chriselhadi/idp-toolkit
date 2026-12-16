@@ -30,7 +30,8 @@ Commands:
         null, so nothing of yesterday's row survives), and "" rows over every further row the read shows
         (in/feed_now/short_points.json, 'Short Points'!A1:E5000, optional). Without a usable read the ops cannot
         know the rows below: it prints "SHORT POINTS TAB: ..." with what the writer does first (get_spreadsheet;
-        no tab: update_spreadsheet addSheet "Short Points"; a tab not read: batch_clear_values 'Short Points'!A2:E5000).
+        no tab: update_spreadsheet addSheet "Short Points"; a tab not read: batch_clear_values 'Short Points'!A2:E5000, the
+        one named exception to "never write a cell no op names").
         Prints "SHORT POINTS OPS: ...".
 """
 import argparse, importlib.util, json, os, re, sys
@@ -302,7 +303,8 @@ def main():
     if now is None:
         print("SHORT POINTS TAB: %s: before op 1 the writer runs get_spreadsheet on the feed; no tab '%s': "
               "update_spreadsheet addSheet with that exact title; the tab there: batch_clear_values %s (the ops cannot "
-              "blank rows they never read)" % (why, TAB, CLEAR_RANGE))
+              "blank rows they never read; this clear is the one named exception to 'never write a cell no op names')"
+              % (why, TAB, CLEAR_RANGE))
     print("SHORT POINTS OPS: %d op(s), header + %d row(s), rows %d..%d written; tab %s" % (
         len(ops), len(entries), 1, sum(len(x["values"]) for x in ops), why))
     return 0

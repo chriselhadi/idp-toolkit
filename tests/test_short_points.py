@@ -17,12 +17,14 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SHORT POINTS T
   O1  ops: header row, then one row per entry, "" (never null) for an empty Suggested answer, "" rows over every row the
       read shows beyond them; no read: the SHORT POINTS TAB line (get_spreadsheet, addSheet, batch_clear_values); an
       error text read: "absent"; a missing file: the header only
-  O2  chkw-range on the op: MATCH on a read-back where get_values dropped the blanked rows, MISMATCH when a stale row
-      survived
+  O2  chkw-range on the op: MATCH on a read-back where get_values dropped the blanked rows and the empty last cell of an
+      update row, MISMATCH when a stale row survived
   S1  run.py build on the stage: STAGE OK with the file, its WARN in the run note; STAGE FAIL short points on a mutant;
       STAGE OK with a WARN when the file is missing
   S2  run.py post: NN_short_points.json just before NN_state_parts.json, its INDEX row and READS line, the SHORT POINTS
       line only without a usable read, the tab body blanked to the read's length; a file broken after build stops post
+  S3  the first live run: prep, build and post with the tab read saved as an error text (the tab does not exist yet:
+      the SHORT POINTS line says absent) and with a valid read (no line); feedcheck runs with the extra file there
   D1  against the code before this change (pinned_tree.BEFORE_SHORT_POINTS), file absent and present: run.py build gives
       byte identical files; run.py post the same files once pinned_tree.without_short_points takes the op out
 """
@@ -189,7 +191,8 @@ ok("o1_header_rows_and_blanks", rc == 0 and len(op) == 1 and op[0]["range"] == "
 ok("o1_no_null_anywhere", "null" not in json.dumps(op) and "SHORT POINTS TAB" not in o, (o, op))
 rc, o, op = ops(GOOD[:1])
 ok("o1_no_read_tab_line", rc == 0 and "SHORT POINTS TAB: not read (no in/feed_now/short_points.json)" in o and "addSheet" in o
-   and "batch_clear_values 'Short Points'!A2:E5000" in o and op[0]["range"] == "'Short Points'!A1:E2", o)
+   and "batch_clear_values 'Short Points'!A2:E5000" in o and "the one named exception to 'never write a cell no op names'" in o
+   and op[0]["range"] == "'Short Points'!A1:E2", o)
 rc, o, op = ops(GOOD[:1], tab_raw="Error: Unable to parse range: 'Short Points'!A1:E5000")
 ok("o1_error_read_is_absent", rc == 0 and "SHORT POINTS TAB: absent (the read says: Error: Unable to parse range" in o, o)
 rc, o, op = ops(None, tab={"range": "'Short Points'!A1:E5000"})
@@ -199,12 +202,14 @@ rc, o, op = ops([one(short="Cefe 2 g")], tab={"values": [HDR]})
 ok("o1_errors_stop_the_ops", rc == 1 and op is None and "SHORT POINTS FAILED" in o, o)
 
 # O2: the read-back of the op (get_values leaves the blanked rows out)
-rc, o, op = ops(GOOD[:2], tab={"values": old})
+rc, o, op = ops(GOOD[:2] + GOOD[5:6], tab={"values": old})
 rb = os.path.join(U, "rb.json")
-J(rb, {"range": "'Short Points'!A1:E7", "values": [r for r in op[0]["values"] if any(r)]})
+back = [(r[:-1] if r and r[-1] == "" else r) for r in op[0]["values"] if any(r)]   # get_values drops trailing empty cells and rows
+ok("o2_read_back_has_a_short_row", any(len(r) == 4 for r in back), back)
+J(rb, {"range": "'Short Points'!A1:E7", "values": back})
 r = subprocess.run([PY, os.path.join(I, "run.py"), "chkw-range", os.path.join(U, "ops.json"), "1", "1", rb], capture_output=True, text=True)
 ok("o2_chkw_range_match", r.returncode == 0 and "CHKW RANGE MATCH" in r.stdout, r.stdout + r.stderr)
-J(rb, {"range": "'Short Points'!A1:E7", "values": [r for r in op[0]["values"] if any(r)] + [old[4]]})
+J(rb, {"range": "'Short Points'!A1:E7", "values": back + [old[4]]})
 r = subprocess.run([PY, os.path.join(I, "run.py"), "chkw-range", os.path.join(U, "ops.json"), "1", "1", rb], capture_output=True, text=True)
 ok("o2_chkw_range_stale_row_mismatch", r.returncode != 0 and "MISMATCH" in r.stdout, r.stdout + r.stderr)
 
@@ -229,16 +234,19 @@ def outputs(dd):
     return res
 
 
-def stage(tk, dd, sp=None, tab=None, between=None):
-    """build and post on a fresh copy of the stage; {stage: (rc, outputs, stdout)}."""
+def stage(tk, dd, sp=None, tab=None, between=None, tab_raw=None, prep=False):
+    """(prep,) build and post on a fresh copy of the stage; {stage: (rc, outputs, stdout)}."""
     shutil.rmtree(dd, ignore_errors=True)
     shutil.copytree(STAGE, dd)
     if sp is not None:
         J(os.path.join(dd, "out", "short_points.json"), sp)
     if tab is not None:
         J(os.path.join(dd, "in", "feed_now", "short_points.json"), tab)
+    if tab_raw is not None:
+        open(os.path.join(dd, "in", "feed_now", "short_points.json"), "w").write(tab_raw)
     res = {}
-    for st, args in (("build", ["build", "--date", "2026-09-07", "--long-date", "07 September 2026"]), ("post", ["post", "--date", "2026-09-07"])):
+    for st, args in ((("prep", ["prep", "--date", "2026-09-07"]),) if prep else ()) + (
+            ("build", ["build", "--date", "2026-09-07", "--long-date", "07 September 2026"]), ("post", ["post", "--date", "2026-09-07"])):
         if st == "post" and between:
             between(dd)
         r = subprocess.run([PY, os.path.join(tk, "run.py")] + args + ["--work", dd], capture_output=True, text=True)
@@ -254,7 +262,7 @@ ok("s1_build_ok_with_file", b["build"][0] == 0 and "  short points: SHORT POINTS
 idx = b["post"][1]["out/post_ops/INDEX.txt"].decode()
 names = sorted(k for k in b["post"][1] if k.startswith("out/post_ops/") and k.endswith(".json"))
 ok("s2_op_file_before_state_parts", b["post"][0] == 0 and names[-2:] == ["out/post_ops/08_short_points.json", "out/post_ops/09_state_parts.json"], names)
-ok("s2_index_row_reads_and_tab_line", "\n08 | 08_short_points.json | IDP Feed <id: spec section 2> | 1 call(s) | FIRST see SHORT POINTS below; then chkw" in idx
+ok("s2_index_row_reads_and_tab_line", "\n08 | 08_short_points.json | IDP Feed <id: spec section 2> | 1 call(s) | FIRST see SHORT POINTS below (its clear is the one named exception to 'never write a cell no op names'); then chkw" in idx
    and "08 | 08_short_points.json | ops 1..1 | get_values 'Short Points'!A1:E4 | chkw-range out/post_ops/08_short_points.json 1 1 in/readback/08_1-1.json" in idx
    and "\nSHORT POINTS (08_short_points.json): not read (no in/feed_now/short_points.json): before op 1" in idx, idx)
 sp_op = json.loads(b["post"][1]["out/post_ops/08_short_points.json"])
@@ -277,6 +285,23 @@ ok("s1_missing_file_build_ok_warn", b5["build"][0] == 0 and "  short points: SHO
    and "out/short_points.json missing" in b5["build"][2], b5["build"][2][-800:])
 op5 = json.loads(b5["post"][1]["out/post_ops/08_short_points.json"])
 ok("s2_missing_file_header_only", b5["post"][0] == 0 and op5 == [{"range": "'Short Points'!A1:E1", "values": [HDR]}], op5)
+
+# S3: the first live run reads the tab before it exists (an error text, saved as it came back) or reads it: prep, build
+# and post pass; the SHORT POINTS line only in the first case; feedcheck is not disturbed by the extra file in in/feed_now
+ERR = "Error: Unable to parse range: 'Short Points'!A1:E5000"
+for who, kw in (("error_text", {"tab_raw": ERR}), ("valid_read", {"tab": {"values": [HDR]}})):
+    r3 = stage(I, SX, STAGE_SP, prep=True, **kw)
+    ix = r3.get("post", (1, {}, ""))[1].get("out/post_ops/INDEX.txt", b"").decode()
+    ok("s3_%s_prep_build_post_ok" % who, all(r3[s][0] == 0 and "STAGE OK: %s 2026-09-07" % s in r3[s][2] for s in ("prep", "build", "post"))
+       and os.path.exists(os.path.join(SX, "in", "feed_before", "short_points.json")), {s: r3[s][2][-600:] for s in r3})
+    ok("s3_%s_tab_line" % who, ("\nSHORT POINTS (08_short_points.json): absent (the read says: " + ERR) in ix if who == "error_text"
+       else "SHORT POINTS" not in ix, ix)
+    fc = subprocess.run([PY, os.path.join(I, "idp11.py"), "feedcheck", os.path.join(SX, "out", "feed", "feed_desired.json"),
+                         os.path.join(SX, "in", "feed_now"), "--date", "2026-09-07"], capture_output=True, text=True)
+    fc0 = subprocess.run([PY, os.path.join(I, "idp11.py"), "feedcheck", os.path.join(SX, "out", "feed", "feed_desired.json"),
+                          os.path.join(SX, "in", "feed_before"), "--date", "2026-09-07"], capture_output=True, text=True)
+    ok("s3_%s_feedcheck_runs" % who, "Traceback" not in fc.stdout + fc.stderr and fc.stdout.strip() and fc.returncode in (0, 1)
+       and "Traceback" not in fc0.stdout + fc0.stderr, (fc.stdout[-400:], fc.stderr[-400:]))
 
 # the filter itself: outputs without the op come back unchanged
 ok("s2_filter_leaves_other_outputs", pinned_tree.without_short_points({"out/post_ops/INDEX.txt": b"x", "out/a.json": b"1"})
