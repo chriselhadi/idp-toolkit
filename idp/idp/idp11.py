@@ -56,6 +56,9 @@ _spec = importlib.util.spec_from_file_location("idp10", os.path.join(HERE, "idp1
 I = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(I)
 clean, ddmm, jload, sheet_safe = I.clean, I.ddmm, I.jload, I.sheet_safe
 _dm = I._dm   # datamodel (stage 2, 10.12.2026): the Segments column reads the line with parse_abx
+_sspec = importlib.util.spec_from_file_location("state_io", os.path.join(HERE, "state_io.py"))
+_SIO = importlib.util.module_from_spec(_sspec); _sspec.loader.exec_module(_SIO)
+signed_off_open = _SIO.signed_off_open   # Chris 16.12.2026: one definition (signed off, followed, not gone, not closed)
 
 AMS33 = I.REG_HEADER[2:]
 TABS = {
@@ -191,11 +194,6 @@ def departed_status(rec, today):
     if sent and sent < today and seen < today:
         return "Discharged " + ddmm(max(rec.get("last_seen") or "", seen))
     return "Off service " + ddmm(rec.get("last_seen"))
-
-
-def signed_off_open(rec):
-    """As state_io.signed_off_open (Chris 16.12.2026): signed off, followed off the ID list, not gone, not closed."""
-    return bool(rec.get("signed_off")) and not rec.get("so_gone") and not rec.get("superseded_by")
 
 
 def on_service_once(rec):
