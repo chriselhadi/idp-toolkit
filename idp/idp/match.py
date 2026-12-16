@@ -775,14 +775,14 @@ FINAL_NOTE = re.compile(r"\s*final\s+note\s*[-:\u2013]?\s*(?:on\s+)?leaving\s+(?
 # question (plan_dc), never a removal.
 PLAN_SIGNOFF = re.compile(r"\bsigned[\s-]*off\b", re.I)
 PLAN_SIGNOFF_NOT = re.compile(r"\b(?:not|never|no|nobody|none|if|once|when|until|unless|before|be|plan(?:ning)?\s+to)\b", re.I)
-PLAN_SIGNOFF_AFTER = re.compile(r"\b(?:after|pending|until|unless|awaiting|await)\b", re.I)   # in the whole sentence after it
+PLAN_SIGNOFF_AFTER = re.compile(r"\b(?:after|pending|until|unless|awaiting|await|tomorrow|previous(?:ly)?|in\s+error|on\s+hold|wrong\s+patient|reversed)\b", re.I)   # in the whole sentence after it
 PLAN_SIGNOFF_AFTER_CLAUSE = re.compile(r"\b(?:when|once|if)\b", re.I)   # only up to the next comma ("signed off, call back if fever")
 # a re-involvement later in the same plan note cancels it ("Signed off 10/12, re-consulted 15/12, following daily")
-PLAN_REINVOLVED = re.compile(r"\b(?:re-?\s*consult(?:ed|s)?|re-?\s*engaged|now\s+following|resumed|back\s+on)\b", re.I)
+PLAN_REINVOLVED = re.compile(r"\b(?:re-?\s*consult(?:ed|s)?|re-?\s*(?:engaged|involved|opened|referred|called)|new\s+consult|consulted\s+again|(?:following|seen|picked\s+up|see)\s+again|(?:still|continu\w*(?:\s+to)?|keep(?:\s+on)?)\s+(?:ID\s+)?follow\w*|now\s+following|resum\w*|restart\w*|readmitted|ID\s+back|back\s+(?:on|under|to))\b", re.I)
 PLAN_SIGNOFF_NO = re.compile(r"^\s*[:,=-]?\s*no\b", re.I)   # "signed off: no"
 PLAN_SIGNOFF_SUBJ = re.compile(r"^(?:(?:the\s+)?(?:ID|infectious\s+diseases?|AMS|we)(?:\s+(?:team|service|fellow|consult))?\s*)?"
                                r"(?:\s*\b(?:has|have|is|was|now|been|already)\b)*\s*$", re.I)
-PLAN_SIGNOFF_BY = re.compile(r"^\s*by\s+(?!(?:the\s+)?(?:ID|infectious\s+diseases?|AMS|us)\b)", re.I)
+PLAN_SIGNOFF_BY = re.compile(r"^\s*(?:by|from)\s+(?:the\s+)?(?!(?:the\s+)?(?:ID|infectious\s+diseases?|AMS|us)\b)", re.I)
 PLAN_DATE = re.compile(r"^\s*\(?\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\)?\s*[:,-]?\s*")
 
 

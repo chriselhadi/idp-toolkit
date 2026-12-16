@@ -319,10 +319,15 @@ run (and reuses the record its first run opened).
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed
   out") said by ID is an app removal on the NEXT run. It does not count under a negation or condition word in its
   sentence (not, never, no, nobody, if, once, when, until, unless, before, be, plan to; after it: pending, awaiting,
-  until, after, unless in the sentence, if, when, once only up to the next comma, so "Signed off, call back if fever"
-  counts), when the sentence ends in "?", with "no" right after it ("signed off: no"), after "by <service>" other
-  than ID, with a non-ID subject ("Surgery signed off"), or when the same note later says the patient is followed
-  again (re-consulted, re-engaged, now following, resumed, back on). A note dated today (Beirut) waits, flag `signed off in the app plan <dd/mm>:
+  until, after, unless, tomorrow, previously, in error, on hold, wrong patient, reversed in the sentence, if, when,
+  once only up to the next comma, so "Signed off, call back if fever" counts), when the sentence ends in "?", with
+  "no" right after it ("signed off: no"), after "by <service>" or "from <service>" other than ID ("Signed off from
+  ID perspective" counts), with a non-ID subject ("Surgery signed off"), or when the same note later says ID is
+  involved again (re-consulted, re-involved, re-opened, new consult, consulted or seen again, still or continue to
+  follow, resumed, restarted, readmitted, back on or under ID, and the like). Probe phrases still read against
+  intent (pinned as known gaps in tests/test_membership_rules.py): "Signed off, f/u BCx" and "Signed off, but
+  continue to monitor" count as a sign-off; "Fellow signed off", "Attending signed off", "Dr X signed off", "ID
+  signed off after discussion with team" and "Signed off pending nothing" do not (they become the question). A note dated today (Beirut) waits, flag `signed off in the app plan <dd/mm>:
   <name> (<pid>) leaves the ID list on the next run`; the next run archives it `removed by a fellow in the app (plan
   note signed off <date>)`. Text that does not count, and other departure words, stay one `[membership]` plan note
   question. A note under a pid closed by a readmission follows `superseded_by`. An update email still never removes
