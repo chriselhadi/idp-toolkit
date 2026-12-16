@@ -217,6 +217,39 @@ def short_course_warnings(mod, cens, today, list_date):
     return out
 
 
+def wa_issue_order_warnings(mod):
+    """PR 68, third review (Chris 14.12.2026): the WhatsApp Handout maps each numbered issue line to a synth issue by
+    the writer's {iK} tag only (wa_align.plan). Advisory WARN lines, never an error, never a change to the render:
+    (1) a numbered card with courses that the tags do not map (the card prints the single 'All abx:' line); (2) a tag
+    on a line that is not a numbered issue line; (3) a cheap cross-check: a tagged line that shares no word with its
+    issue's dx name or drug stems (check the tag)."""
+    import wa_align
+    out = []
+    for pid, lines in (getattr(mod, "WA", {}) or {}).items():
+        e = (getattr(mod, "SYNTH", {}) or {}).get(pid)
+        if not isinstance(e, dict) or not isinstance(lines, list):
+            continue
+        issues = [i for i in e.get("issues") or [] if isinstance(i, dict)]
+        for x in lines:
+            if isinstance(x, str) and wa_align.malformed(x):
+                out.append("[note] WA issue tags: %s: malformed tag (the WhatsApp Handout stops on it): %s" % (pid, x))
+            elif isinstance(x, str) and wa_align.tags(x) and not wa_align.ISSUE.match(wa_align.strip_tags(x)):
+                out.append("[note] WA issue tags: %s: tag on a line that is not a numbered issue line: %s" % (pid, x))
+        texts = wa_align.numbered_texts(lines)
+        courses = any(i.get("abx") for i in issues) or bool(e.get("abx_other"))
+        if not texts or not courses:
+            continue
+        mapping, label, why = wa_align.plan(issues, bool(e.get("abx_other")), texts)
+        if why:
+            out.append("[note] WA issue tags: %s: %s; the WhatsApp Handout prints the single '%s' line (end each "
+                       "numbered issue line with {iK}, K its synth issue)" % (pid, why, label.strip()))
+        for j, k in enumerate(mapping or []):
+            if not wa_align.shares_word(issues[k], texts[j]):
+                out.append("[note] WA issue tags: %s: line %d is tagged i%d but shares no word with that issue's dx or "
+                           "drugs (check the tag): %s" % (pid, j + 1, k + 1, texts[j]))
+    return out
+
+
 def validate(mod, census, today):
     errors, warns = [], []
     S = getattr(mod, "SYNTH", None)
@@ -407,6 +440,7 @@ def validate(mod, census, today):
     for o in getattr(mod, "OBSERVATIONS", []):
         if not isinstance(o, dict) or set(o) < {"date", "text", "mine"}: errors.append("OBSERVATIONS entries need date, text, mine")
     warns += short_course_warnings(mod, cens, today, __import__("datamodel").as_list_date(census))   # 10.12.2026: advisory, never an error
+    warns += wa_issue_order_warnings(mod)   # PR 68 review (14.12.2026): advisory, never an error
     return errors, warns
 
 

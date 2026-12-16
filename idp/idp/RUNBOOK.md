@@ -872,27 +872,66 @@ unchanged. Zero loss (Chris): no synth line is ever dropped and a hand-written l
 antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
 - the active issues are numbered, `1. ...`, `2. ...` (`1.x`, `1) x` and `1- x` count too; `2.5 L` and `2-3 d` do not),
   as the synth writes them. With no numbered line the second WA line is taken as the infection line (no `Micro:` on
-  it, `On:` right after it, before a `Plan:` line) and one `WA WARN no numbered issue line on N card(s) (...)` names
+  it, the single `On:` line right after it, before a `Plan:` line) and one `WA WARN no numbered issue line on N card(s) (...)` names
   every such card (never an error; build copies WA WARN lines into its run note);
-- `On: ` is the antibiotics line: every antimicrobial course of the synth (the issues' abx lines and abx_other), in
-  start order (the earliest segment start; an unknown start last), `<Drug>[ route unless IV] <freq> <date segments>`,
-  `; `-joined, no note, no dose, the same course twice shown once. A course is struck through with WhatsApp tildes,
+- `On: ` is the antibiotics line: antimicrobial courses of the synth in start order (the earliest segment start; an
+  unknown start last), `<Drug>[ route unless IV] <freq> <date segments>`, `; `-joined, no note, no dose, the same
+  course twice on one line shown once. A course is struck through with WhatsApp tildes,
   `~Ceftriax OD 01/12-04/12~`, when every segment is closed (in any order) and the latest end is before today. Starts
   are read with `segdates.seg_start`, ends with `segdates.seg_end`; a segment may carry a `[route ]freq ` change
   prefix (PR 56, `Cipro IV q12h 01/12-04/12, PO BID 04/12-06/12`); a start or end that cannot be read or a course
   outside the abx grammar (until PR 56, a change segment is one) gets a `WA WARN` and is never struck. `On: none` when
-  there is none. A course under 24 hours that PR 57 leaves out of a new patient's Recap is still listed on `On:`
-  (an open point for Chris). It goes right after the last numbered issue. `~` is only the strikethrough marker (a `~` in a WA line
-  the synth writes is a `WA ERROR`);
-- a hand-written line starting `On:`, `On abx` (with or without a colon), `Abx:`, `Antibiotics:` or `Support:` passes
+  the card has no course at all. A course under 24 hours that PR 57 leaves out of a new patient's Recap is still listed
+  on `On:` (an open point for Chris). `~` is only the strikethrough marker (a `~` in a WA line the synth writes is a
+  `WA ERROR`);
+- placement (Chris 14.12.2026: each numbered issue carries its own antibiotics; third review of PR 68: the writer
+  declares the mapping, no word logic decides where a drug goes): each numbered WA issue line ends with a tag `{iK}` (1 to 3 digits),
+  K the 1-based index of the synth issue it describes (`2. Line infection {i2}`). Every tag is taken out of the printed
+  card (blanks inside the braces are read; a tag on a line that is not a numbered issue line is taken out with a
+  `WA WARN`). A card is mapped (`idp/idp/wa_align.plan`) only when every numbered line carries exactly one tag, the
+  tags are unique, each K is within the synth issue count, and every issue with a course is tagged. On a mapped card,
+  in the writer's line order, each numbered line whose tagged issue has courses gets that issue's own `On:` line right
+  under it (a course listed under two issues is shown under each; validate_synth already refuses a drug in two
+  issues); a line whose issue has no course gets none; the courses of no issue (abx_other, less any already shown
+  under an issue) get one `Also on: ` line after the last numbered line and its own `On:` line. Every other numbered
+  card keeps the single line of every course right after the last numbered line: `On: ` only on a card of one numbered
+  line, one synth issue and no abx_other (so `On:` under a numbered line always means that issue's own courses), else
+  `All abx: `, with one aggregated `WA WARN single On: line on N card(s) (<pid>: line 2 untagged; <pid>: duplicate tag
+  i1; <pid>: line 2: tag i3 out of range (2 synth issues); <pid>: line 1 has 2 tags; <pid>: issue 2 has courses but no
+  line tags it)` for the run. `On: none` when the card has no course; an unnumbered card keeps the single `On:` line as
+  before. Malformed tags (fourth review): a numbered line whose text, its valid tags taken out, still holds tag-like
+  text (an opening brace, ASCII or fullwidth, blanks, an i of any case, ASCII or fullwidth, not followed by a letter,
+  and then, before any letter, a digit, a closing brace or the line end: `{i1`, `{i-1}`, `{i1.0}`, `{ｉ1}`, `{i{i1}}`,
+  `{ I2`, `{i¹}`, `{i 1 2}`, `{i}`, `{I}`, a tag of more than 3 digits) is a fault, `line N has a malformed tag`
+  (never `untagged`; `{i100}` is a tag, out of range), and every printed line holding such text (header, card lines,
+  `!!` lines) is a `WA ERROR malformed tag text printed in: ...`. Free text in braces (`CMV {IgG pending}`, `{I think
+  resolved}`, `{I/O balance}`, `{I:E 1:2}`, `{i.e. no abx}`, `{i.v. to p.o.}`, `{i-STAT K 3.1}`, `{ii2}`) and any
+  other brace-like character left on a printed line (every character whose Unicode name holds CURLY BRACKET or BRACE:
+  ASCII, fullwidth, small, white, vertical, ornate, math pieces) is a `WA WARN brace text printed` (an untagged
+  numbered line is still the fault `line N untagged`). A one-line, one-issue
+  card is quiet only when its line is plainly untagged: a bad tag there (`{i5}`, `{i1`) is named in the aggregated
+  WARN and by validate_synth. The dash, dose, markup, `per ID` and ` to ` rules run on every line as printed (tags
+  taken out, which can join text: `2 {i1}mg` prints `2mg`, a dose ERROR), the rendered `On:`, `Also on:` and
+  `All abx:` lines with only their paired strike tildes taken out. Known and accepted: when the last numbered line's
+  issue has no course, the `Also on:` line sits directly under that line (its label says it is not that issue's).
+  `validate_synth.py` prints the same verdict as an advisory `WARN [note] WA issue tags: ...`, a malformed tag, a tag off a
+  numbered line, and a cheap word cross-check (a tagged line that shares no word with its issue's dx name or drug
+  stems: check the tag); advisory only, never an error, never a change to the render. Example (synthetic): `1. UTI
+  {i1}` / `2. Line infection {i2}` print as `1. UTI` / `On: ~Ceftriax OD 01/12-04/12~; Mero q8h 04/12-` / `2. Line
+  infection` / `On: ~Vanco x1 02/12~` / `Also on: Bactrim PO TIW 20/11-`;
+- a hand-written line starting `On:`, `On abx` (with or without a colon), `Also on:`, `All abx:`, `Abx:`, `Antibiotics:` or
+  `Support:` passes
   through exactly as written, in place: no splitting, no stripping, no duplicate removal, no moving. The one change:
   an `On:` line whose whole text is support words (NE, levophed, norepinephrine, vaso, vasopressin, epinephrine, HFNC,
   NC, NIV, BiPAP, CPAP, vent, intubated, O2 ..., with numbers, litres, percent, `since` and dates; never a bare
   `levo`) gets the label `Support:`, every other character the same. A `WA WARN` names the card when a hand-written
-  antibiotics line stands next to the rendered `On:` line, when a hand-written line mixes antibiotic and support words,
+  antibiotics line stands next to a rendered `On:` line, when an issue's own `On:` line goes right above a hand-written
+  antibiotics line written under that issue (`issue N: its own On: line goes right under it, above the hand-written
+  antibiotics line kept as written there`; both kept), when a hand-written line mixes antibiotic and support words,
   when two `Support:` lines result, and when an `On:` line is relabelled: the synthesis is fixed, never the card;
 - line count toward the 6 line limit: every synth line once, hand-written lines included as the lines they are; the
-  rendered `On:` line does not count, so a card shows at most 7 lines under its header;
+  rendered `On:`, `Also on:` and `All abx:` lines do not count, so a card shows at most 6 lines plus its rendered lines under its
+  header;
 - a WA line that names a culture as a whole word (culture(s), cx, BCx, UCx, Spx, CSF, PCR, MRSA, MRSA screen, MRSA
   nares, a rectal, nasal or MDRO screen or swab; not the bare words blood, urine or stool, and not "cx team") and is
   not the first, an issue, On, Support or Plan line gets `Micro: ` in front; a line that already holds `Micro:`
@@ -901,10 +940,14 @@ antibiotic may appear twice, on `On:` and in a drug story line the synth wrote.
   `Micro- organism`, `Micro organism grew`, `Microbiology team to call back` and a bare `Micro` stay as written.
 Doses and dashes stay forbidden (spec 1.3); checks_R text accepts the tilde.
 Differentials against a commit before this format (`tests/pinned_tree.without_wa_format_res`, `wa_without_card_format`)
-take out only what it adds, card by card: on the branch side only the rendered `On:` line at the place the renderer puts
-it (every other branch line compared as it stands); on the side before the format the `Support:` relabel and `Micro:`
+take out only what it adds, card by card: on the branch side only the rendered `On:` lines at the places the renderer
+puts them (one right under each numbered issue, then one, `On:`, `Also on:` or `All abx:`, at the place of the single line; a hand-written line in the
+exact rendered form right there would be taken out too; every other branch line compared as it stands); on the side before the format the `Support:` relabel and `Micro:`
 prefixes the renderer would apply; so a hand-written line or label the branch loses is still a difference. A
-`wa_handout.txt` the same on both sides is left alone.
+`wa_handout.txt` the same on both sides is left alone. The differential of the per-issue lines
+(`pinned_tree.BEFORE_WA_ON_PER_ISSUE`, test_wa_format D2) builds the stage with numbered cards on both sides (one
+tagged; the pinned main prints the tags as text, so its side is compared without them): only
+`out/wa_handout.txt` differs, only in rendered `On:`, `Also on:` and `All abx:` lines, with every course of each card still shown.
 
 ## Phonetic name matching (Chris 08.12.2026): candidates, flag only
 
