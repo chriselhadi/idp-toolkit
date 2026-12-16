@@ -193,6 +193,11 @@ def departed_status(rec, today):
     return "Off service " + ddmm(rec.get("last_seen"))
 
 
+def signed_off_open(rec):
+    """As state_io.signed_off_open (Chris 16.12.2026): signed off, followed off the ID list, not gone, not closed."""
+    return bool(rec.get("signed_off")) and not rec.get("so_gone") and not rec.get("superseded_by")
+
+
 def on_service_once(rec):
     return not (rec.get("archived_reason") or "").startswith(("ID consult in a handoff", "AS list standing therapy"))
 
@@ -497,6 +502,10 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10):
         if pid in cen or rec.get("active"):
             pts.append((pid, rec, "Active"))
         elif rec.get("archive_note_sent") and on_service_once(rec):
+            pts.append((pid, rec, departed_status(rec, today)))
+        elif signed_off_open(rec):
+            # Chris 16.12.2026: signed off is not gone. The record is followed off the ID list and its archive note waits
+            # (state_io), so it keeps its Feed row, departed: Off service (no archive note yet), never removed and re-added
             pts.append((pid, rec, departed_status(rec, today)))
     # departed records enter the feed when they leave (last 3 days) or, older ones, at most `backlog` a day (oldest first)
     recent = (dt.date.fromisoformat(today) - dt.timedelta(days=3)).isoformat()

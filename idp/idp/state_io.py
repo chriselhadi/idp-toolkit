@@ -81,6 +81,7 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
         rec.pop("archive_note_sent", None)  # OVERLAY_7: on the census again, the next departure gets a note
         rec["archived"] = None; rec["archived_reason"] = ""
         rec.pop("removed_at", None)   # 10.12.2026: back on the list: the next removal gets its own questions
+        rec.pop("signed_off", None); rec.pop("so_gone", None)   # 16.12.2026: on the list again, no longer signed off
         for _e in ("handoff", "as", "email", "roster"):
             rec.pop("asked_" + _e, None); rec.pop("asked_" + _e + "_on", None); rec.pop("asked_" + _e + "_ev", None)
         rec.pop("asked_email_seen", None); rec.pop("asked_email_part", None)
@@ -178,13 +179,17 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
     SLIM = {"_room", "_group", "_fellow", "_tags", "_date", "name", "one_liner", "micro", "micro_recap", "pendings", "updates"}
     for pid, rec in state["patients"].items():
         if pid not in on_census and isinstance(rec.get("synth"), dict):
-            sy = {k: v for k, v in rec["synth"].items() if k in SLIM}
+            # a signed-off record keeps its final ID plan (Chris 16.12.2026: its SIGNED_OFF line is the final ID plan)
+            sy = {k: v for k, v in rec["synth"].items() if k in SLIM or (k == "id_plan" and signed_off_open(rec))}
             sy["updates"] = (sy.get("updates") or [])[-3:]
             rec["synth"] = sy
 
     if as_today:
         snap = {"list_date": as_today.get("list_date"), "patients": [
-            {k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")} for p in as_today["patients"]]}
+            dict({k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")},
+                 # Chris 16.12.2026: yesterday's orders for the repeat test (match.as_repeated) when in/as_yday.json is absent
+                 orders=[{k: o.get(k) for k in ("drug", "once", "valid_from", "order_no")} for o in (p.get("orders") or []) if isinstance(o, dict)])
+            for p in as_today["patients"]]}
         state["as_snapshot"] = snap
         # as_history (14.09.2026): the last AS_HISTORY_DAYS lists, so that a delta can be
         # taken against the last list whose delta report was actually SENT, not merely the

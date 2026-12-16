@@ -702,6 +702,15 @@ def resolve_removals(extra, recs):
         elif kind == "amb":   # a re-add that fits more than one record re-adds nobody
             extra.setdefault("bad", []).append("a service list patient entry (%s) fits more than one record (%s): nobody re-added"
                                                % (_pid(q.get("pid")) or q.get("name") or "?", ", ".join(v)))
+    def live(pid):   # a stay closed by a readmission after sign-off (Chris 16.12.2026): its notes belong to the new record
+        seen = set()
+        while pid in recs and recs[pid].get("superseded_by") and pid not in seen:
+            seen.add(pid); pid = recs[pid]["superseded_by"]
+        return pid
+    for key in ("notes", "signoff", "signoff_wait", "plan_dc"):
+        for n in extra.get(key) or []:
+            n["pid"] = live(n["pid"])
+    extra["undated"] = [live(p) for p in extra.get("undated") or []]
     for n in extra.get("signoff") or []:
         if n["pid"] not in recs:
             extra.setdefault("bad", []).append("an app plan note signed off for %s, which is no record" % n["pid"])
@@ -760,19 +769,36 @@ def _pid(v):
 
 FINAL_NOTE = re.compile(r"\s*final\s+note\s*[-:\u2013]?\s*(?:on\s+)?leaving\s+(?:the\s+)?ID\s+list\b", re.I)
 # Chris 16.12.2026: "signed off" written in the app plan is a sign-off: the patient leaves the ID list on the next run
-# (the first run whose Beirut date is after the note's). Not when a negation or a condition stands just before it
-# ("not signed off", "sign off if afebrile" is a condition after it: "sign off" alone, not "signed off", never counts).
-PLAN_SIGNOFF = re.compile(r"\bsigned[\s-]*(?:off|out)\b", re.I)
-PLAN_SIGNOFF_NOT = re.compile(r"\b(?:not|never|no|if|once|when|until|unless|before|be|plan(?:ning)?\s+to)\b", re.I)
+# (the first run whose Beirut date is after the note's). Only the words "signed off" count, said by ID: not "signed out",
+# not a question, not under a negation or a condition (before or after it in the same sentence), not another service
+# ("Surgery signed off", "signed off by pharmacy"), not "Nobody signed off". Text that does not count is the plan note
+# question (plan_dc), never a removal.
+PLAN_SIGNOFF = re.compile(r"\bsigned[\s-]*off\b", re.I)
+PLAN_SIGNOFF_NOT = re.compile(r"\b(?:not|never|no|nobody|none|if|once|when|until|unless|before|be|plan(?:ning)?\s+to)\b", re.I)
+PLAN_SIGNOFF_AFTER = re.compile(r"\b(?:when|after|pending|once|if|until|unless|awaiting|await)\b", re.I)
+PLAN_SIGNOFF_SUBJ = re.compile(r"^(?:(?:the\s+)?(?:ID|infectious\s+diseases?|AMS|we)(?:\s+(?:team|service|fellow|consult))?\s*)?"
+                               r"(?:\s*\b(?:has|have|is|was|now|been|already)\b)*\s*$", re.I)
+PLAN_SIGNOFF_BY = re.compile(r"^\s*by\s+(?!(?:the\s+)?(?:ID|infectious\s+diseases?|AMS|us)\b)", re.I)
+PLAN_DATE = re.compile(r"^\s*\(?\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\)?\s*[:,-]?\s*")
 
 
 def plan_signed_off(plan):
-    """True when an app plan text says the patient is signed off (Chris 16.12.2026): 'signed off' or 'signed out' with
-    no negation or condition word earlier in the same clause (back to the last '.', ';', '!', '?' or line break):
-    'not signed off', 'if cultures negative, signed off', 'to be signed off' do not count."""
-    for m in PLAN_SIGNOFF.finditer(plan or ""):
-        clause = re.split(r"[.;!?\n]", plan[:m.start()])[-1]
-        if not PLAN_SIGNOFF_NOT.search(clause):
+    """True when an app plan text says ID signed the patient off (Chris 16.12.2026, see PLAN_SIGNOFF above). Each
+    'signed off' is read in its sentence (split at '.', ';', '!', '?' and line breaks): no negation or condition word
+    before it in the sentence, no condition word after it in the sentence, no '?' ending the sentence, no 'by <service>'
+    other than ID right after it, and nothing before it in its clause (after the last ',' or ':') but an ID subject
+    ('ID', 'ID team', 'we', 'has', 'now') or a date."""
+    t = plan or ""
+    for m in PLAN_SIGNOFF.finditer(t):
+        head = re.split(r"[.;!?\n]", t[:m.start()])[-1]
+        tail_m = re.search(r"[.;!?\n]", t[m.end():])
+        tail = t[m.end():m.end() + tail_m.start()] if tail_m else t[m.end():]
+        if tail_m and t[m.end() + tail_m.start()] == "?":
+            continue
+        if PLAN_SIGNOFF_NOT.search(head) or PLAN_SIGNOFF_AFTER.search(tail) or PLAN_SIGNOFF_BY.search(tail):
+            continue
+        subj = PLAN_DATE.sub("", re.split(r"[,:]", head)[-1]).strip()
+        if PLAN_SIGNOFF_SUBJ.match(subj):
             return True
     return False
 
@@ -838,7 +864,16 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
         if not isinstance(eds, list):
             eds = []
             out["bad"].append("%s (not an edits file)" % os.path.basename(edits_path))
-        for e in eds:   # a malformed entry is left out (and named in a [note]), never a crash
+        # Chris 16.12.2026 review: only each record's LATEST plan edit in the window is read for a sign-off or a
+        # departure question (a later "Not signed off, continue" wins over an earlier "Signed off"); final notes as before
+        latest = {}
+        for n_, e in enumerate(eds):
+            if isinstance(e, dict) and e.get("kind") == "plan" and isinstance(e.get("fields") or {}, dict) and _pid(e.get("pid")) \
+                    and isinstance(e.get("at"), str) and in_window(e.get("at")):
+                k_ = _pid(e.get("pid"))
+                if k_ not in latest or _parse_ts(e["at"]) >= _parse_ts(eds[latest[k_]]["at"]):
+                    latest[k_] = n_
+        for n_, e in enumerate(eds):   # a malformed entry is left out (and named in a [note]), never a crash
             if not isinstance(e, dict) or ("fields" in e and not isinstance(e["fields"], dict)):
                 out["bad"].append("%s (%s: malformed edit)" % (os.path.basename(edits_path), _pid((e or {}).get("pid")) if isinstance(e, dict) else "?"))
                 continue
@@ -851,6 +886,8 @@ def load_removals(svc_paths, edits_path, cutoff, today=None, svc_today=None):
                 continue
             at = e.get("at")
             if not FINAL_NOTE.match(plan):
+                if latest.get(pid) != n_:
+                    continue   # a later plan edit of this record decides
                 if plan_signed_off(plan) and isinstance(at, str) and in_window(at):
                     # Chris 16.12.2026: a sign-off in the plan takes the patient off the ID list on the NEXT run: a note
                     # dated today (Beirut) waits; the next run still reads it (its cutoff is the start of this run's day)
@@ -1135,23 +1172,26 @@ def as_repeated(p, py=None):
     """Chris 16.12.2026: a patient new on the AS list counts (is followed by ID) only for a drug given repeatedly within
     24 to 48 hours; a single pre-op prophylaxis dose or a one-off ER dose does not. From what the AS list parser gives:
     True when any order is standing (a regimen: repeated by definition), or when two distinct once-only orders of the
-    same drug (today's list and yesterday's row of the same MRN together) start at most AS_REPEAT_DAYS calendar days
-    apart. Distinct: another order number, else another start date or description. An order with no start date never
+    same drug (today's list and yesterday's row of the same MRN together) start on DIFFERENT calendar dates at most
+    AS_REPEAT_DAYS days apart (the same day is one dose event: a pre-op dose and an intra-op redose do not count). Distinct: another order number, else another start date or description. An order with no start date never
     counts as a repetition."""
     orders = [o for o in (p or {}).get("orders") or [] if isinstance(o, dict)]
     if any(not o.get("once") for o in orders):
         return True
     by_drug = {}
     for o in orders + [o for o in (py or {}).get("orders") or [] if isinstance(o, dict) and o.get("once")]:
+        v = str(o.get("valid_from") or "").strip()
+        if not re.match(r"^\d{4}-\d{2}-\d{2}(?:$|[T ])", v):
+            continue   # no date, or a malformed one: never a date
         try:
-            d = dt.date.fromisoformat(str(o.get("valid_from") or "")[:10])
+            d = dt.date.fromisoformat(v[:10])
         except ValueError:
             continue
         key = ("no", str(o.get("order_no"))) if str(o.get("order_no") or "").strip() else ("sd", d.isoformat(), str(o.get("desc") or ""))
         by_drug.setdefault(o.get("drug") or "?", {})[key] = d
     for ds in by_drug.values():
-        ds = sorted(ds.values())
-        if any((b - a).days <= AS_REPEAT_DAYS for a, b in zip(ds, ds[1:])):
+        ds = sorted(set(ds.values()))   # calendar dates: two orders on the same day (a pre-op dose and an intra-op redose) are one
+        if any(0 < (b - a).days <= AS_REPEAT_DAYS for a, b in zip(ds, ds[1:])):
             return True
     return False
 
