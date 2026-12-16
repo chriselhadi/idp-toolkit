@@ -9,17 +9,22 @@ DOSE = re.compile(r"\b\d+(?:[.,]\d+)?\s?(?:mg|g|gr|mcg|µg|ug|IU|MU|units?|mL/kg
 DASH = re.compile("[–—]")
 fails = []
 warns = []
+def text_fails(t, where, html=False):
+    """The text check of one printed text (a file's content, or one line such as a Short Points cell, 16.12.2026):
+    one message per possible dose (lab values exempt by their context) and per em or en dash."""
+    out = []
+    t2 = re.sub(r"<[^>]+>", " ", t) if html else t
+    for m in DOSE.finditer(t2):
+        ctx = t2[max(0, m.start()-40):m.end()+20].replace("\n", " ")
+        if re.search(r"\b(Hb|Hgb|CRP|PCT|Cr|WBC|Plt|lactate|glucose|protein|bili|Na|K|EF|HGT|ANC|col/ml|CrCl)\b", ctx[:45], re.I):
+            continue
+        out.append("%s: possible dose '%s' in ...%s..." % (where, m.group(0), ctx))
+    for m in DASH.finditer(t):
+        out.append("%s: em/en dash at %d" % (where, m.start()))
+    return out
 def text(paths):
     for p in paths:
-        t = open(p, encoding="utf-8").read()
-        t2 = re.sub(r"<[^>]+>", " ", t) if p.endswith(".html") else t
-        for m in DOSE.finditer(t2):
-            ctx = t2[max(0, m.start()-40):m.end()+20].replace("\n", " ")
-            if re.search(r"\b(Hb|Hgb|CRP|PCT|Cr|WBC|Plt|lactate|glucose|protein|bili|Na|K|EF|HGT|ANC|col/ml|CrCl)\b", ctx[:45], re.I):
-                continue
-            fails.append("%s: possible dose '%s' in ...%s..." % (p, m.group(0), ctx))
-        for m in DASH.finditer(t):
-            fails.append("%s: em/en dash at %d" % (p, m.start()))
+        fails.extend(text_fails(open(p, encoding="utf-8").read(), p, p.endswith(".html")))
 LINE = re.compile(r"^(\*[A-Z0-9]+\* [A-Z][a-z'\-]+(?: [A-Z][A-Za-z'\-]+)+ \(new\)|\*[A-Z0-9]+ .+ \(UC\)\*|[A-Z0-9]+ [A-Z][A-Za-z0-9'\-]+(?: [A-Z][A-Za-z'\-()]+)+(?: \(new\))?) (?:[A-Z]{2,3}|\?)$")
 def idlist(p):
     for ln in open(p, encoding="utf-8").read().splitlines():
@@ -83,11 +88,12 @@ def ams_sheet(ws):
                 fails.append("AMS U%d: indication is a diagnosis sentence, no trailing (dd/mm): %r" % (r, v))
             if L == "C" and (re.search(r"\b(Mero|Vanco|Fluco|Cefaz|Fosfo|Erta|Piptazo|Pip|desat|w/|o/n)\b", v) or len(v) < 25):
                 fails.append("AMS C%d: plan must be a full-word ID plan like the existing rows: %r" % (r, v[:70]))
-mode = sys.argv[1]
-if mode == "text": text(sys.argv[2:])
-elif mode == "idlist": idlist(sys.argv[2])
-elif mode == "ams": ams(sys.argv[2])
-for w in warns: print("WARN", w)
-for f in fails: print("FAIL", f)
-print("CHECKS R OK" if not fails else "CHECKS R FAILED (%d)" % len(fails))
-sys.exit(1 if fails else 0)
+if __name__ == "__main__":   # 16.12.2026: importable (short_points.py uses text_fails); the command line is unchanged
+    mode = sys.argv[1]
+    if mode == "text": text(sys.argv[2:])
+    elif mode == "idlist": idlist(sys.argv[2])
+    elif mode == "ams": ams(sys.argv[2])
+    for w in warns: print("WARN", w)
+    for f in fails: print("FAIL", f)
+    print("CHECKS R OK" if not fails else "CHECKS R FAILED (%d)" % len(fails))
+    sys.exit(1 if fails else 0)

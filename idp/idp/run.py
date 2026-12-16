@@ -80,12 +80,15 @@ build (after synth_delta.py and out/roster_out.txt are written):
   id_list.py + checks_R idlist/text, build.py (PREFLIGHT OK and BUILD OK on its stdout; render_wa writes the cards and
   out/culture_alerts.txt, every culture alert, none on the cards since 07.12.2026), recap_html.py,
   wa_handout.py (out/census_wa.json when present), checks_R text on every output that is sent. No HTML handout.
+  short points (Chris 16.12.2026): short_points.py check on out/short_points.json, the synthesis's judgment file for the
+  IDP Feed tab 'Short Points' (SHORT POINTS OK; FAILED stops build; a missing file is SHORT POINTS WARN, header only).
 post (after the sends, out/feed/replies.json, out/review_replies.json and out/answered_rows.json "Applied as"):
   ams_blocks, idp11 final, idp10 watch, backfill key, idp11 feed (pre-write state in/feed_before), schema, checkreg,
   vwrite, reviewreply, recon.py (every input; --items out/run_items_all.txt when present; --run-log out/run_log.txt
   --keep-state: routes items out of the email, hold counters into out/state_new.json; --archive in/cx_archive.json
   for the VITAL CULTURES section, Chris 13.12.2026), checks_R text out/recon.txt,
-  drive_state patch or full base; then
+  drive_state patch or full base; short_points.py ops (the same check; in/feed_now/short_points.json, the optional
+  read of 'Short Points'!A1:E5000) -> out/feed/short_points_ops.json, the tab rewritten whole; then
   out/post_ops/NN_<what>.json and out/post_ops/INDEX.txt: the Drive/Sheets writes in order, their target and how to
   verify each; the last Drive file is the state (base or patch parts). No IDP Culture Alerts Drive file since
   13.12.2026 (Chris): post still rebuilds the local run log file out/culture_alerts.txt with build's function
@@ -768,7 +771,47 @@ def build(a, S):
     sent = ["recap_email.txt", "recap_email.html", "wa_handout.txt", "delta2.html", "delta2.txt", "id_list_email.txt"]
     check_culture_alerts(S, S.p("out", "culture_alerts.txt"), keep_copy=True)   # local run log file: dashes folded, never a gate
     S.run("checks_R text", [T("checks_R.py"), "text"] + [S.p("out", f) for f in sent], ok="CHECKS R OK")
+    short_points_gate(S, D)
     return "%s%s" % ("delta: AS list missing (one-line report) " if delta.get("as_missing") else "", "outputs to send: " + ", ".join("out/" + f for f in sent))
+
+
+def short_points_args(S):
+    """The inputs of short_points.py check and ops: synth.py, the cards build printed, today's Gemini Review read, the
+    synthesis's judgment file."""
+    return [S.p("synth.py"), S.opt("out", "cards_rendered.json"), S.opt("in", "feed_now", "review.json"),
+            S.p("out", "short_points.json")]
+
+
+def short_points_opts(S, D):
+    """--date, and the census and state that say who is Active (an update original needs an Active patient: the Feed
+    prints 'Updates today' only for them) and who is under our care (no not_applied line on their card)."""
+    return ["--date", D, "--census", S.opt("out", "census.json"), "--state", S.opt("out", "state_new.json")]
+
+
+def short_points_gate(S, D):
+    """build (Chris 16.12.2026): gate SHORT POINTS on out/short_points.json (short_points.py check). A missing file is a
+    WARN (the tab gets its header only); an error stops build; WARN lines go to the run note, never a stop."""
+    o = S.run("short points", [T("short_points.py"), "check"] + short_points_args(S) + short_points_opts(S, D),
+              ok_any=("SHORT POINTS OK", "SHORT POINTS WARN"))
+    for l in (o or "").splitlines():
+        if l.startswith("WARN ") or l.startswith("SHORT POINTS WARN"):
+            S.note("short points", l)
+
+
+def short_points_ops(S, D):
+    """post (Chris 16.12.2026): the ops that rewrite the IDP Feed tab 'Short Points' whole -> out/feed/short_points_ops.json;
+    the same check first (an error stops post: the file changed after build). Returns the SHORT POINTS TAB line (what
+    the writer does before op 1 when the tab was not read) or ''."""
+    o = S.run("short points", [T("short_points.py"), "ops"] + short_points_args(S) +
+              [S.opt("in", "feed_now", "short_points.json"), S.p("out", "feed", "short_points_ops.json")] + short_points_opts(S, D),
+              ok="SHORT POINTS OPS")
+    tab = ""
+    for l in (o or "").splitlines():
+        if l.startswith("WARN ") or l.startswith("SHORT POINTS WARN"):
+            S.note("short points", l)
+        elif l.startswith("SHORT POINTS TAB: "):
+            tab = l
+    return tab
 
 
 # ------------------------------------------------------------------ post
@@ -811,7 +854,7 @@ def merged_rules(S):
 
 
 STALE_OPS = ("ops.json", "vrows_ops.json", "vreply_ops.json", "review_ops.json", "vreq_ops.json", "schema_feed_ops.json",
-             "schema_reg_ops.json")
+             "schema_reg_ops.json", "short_points_ops.json")
 
 
 def post(a, S):
@@ -941,6 +984,7 @@ def post(a, S):
         shutil.rmtree(S.p("out", "state_parts"), ignore_errors=True)
         S.run("state base", [T("state_io.py"), "pack", S.p("out", "state_new.json"), S.p("out", "state_parts"), "12000"])
         S.note("state base", "FULL BASE: " + "; ".join(a.full_reasons))
+    a.short_points_tab = short_points_ops(S, D)
     n, calls = write_post_ops(a, S)
     S.note("post ops", "out/post_ops/INDEX.txt: %d op files, %d write call(s) for the agent" % (n, calls))
     return "post ops %d files, %d calls" % (n, calls)
@@ -1069,6 +1113,10 @@ def write_post_ops(a, S):
                                         jload(S.p("out", "rule_rows.json"), []) or [], RULES_HDR), chk)
     add("undo_ops", "feed", jload(S.p("out", "undo_ops.json"), []) or [], chk)
     add("rule_promote", "feed", jload(S.p("out", "promote_ops.json"), []) or [], chk)
+    sp_tab = getattr(a, "short_points_tab", "")
+    add("short_points", "feed", jload(S.p("out", "feed", "short_points_ops.json"), []) or [],
+        ("FIRST see SHORT POINTS below (its clear is the one named exception to 'never write a cell no op names'); then "
+         if sp_tab else "") + chk + " (tab 'Short Points' rewritten whole: \"\" cells blank, no null)")
     files = []
     if os.path.isdir(S.p("out", "patch_parts")) and glob.glob(S.p("out", "patch_parts", "patch*.txt")):
         parts = sorted(glob.glob(S.p("out", "patch_parts", "patch*.txt")), key=lambda p: int(re.search(r"(\d+)", os.path.basename(p)).group(1)))
@@ -1129,6 +1177,15 @@ def write_post_ops(a, S):
             len(reads), sum(len(e[3]) for e in entries if e[5] == "sheet"))] + reads
     if ovl:
         L += ["", "OVERLAPS (%d): NN | file | ops" % len(ovl)] + ovl
+    sp = [e for e in entries if e[1].endswith("_short_points.json")]
+    if sp:   # Chris 16.12.2026: a post write guard on the row count; the steps first when the tab was not read
+        rows = sum(1 for op in sp[0][3] for r in op.get("values") or [] if any(c not in ("", None) for c in r))
+        L += ["", "SHORT POINTS GUARD (%s): after its READS check, one get_values of %s must return exactly %d row(s) "
+              "(the header and %d entr%s); more rows: rows of an earlier run survived (blank them as the SHORT POINTS line "
+              "says, then read again); fewer: write the file's ops again" % (sp[0][1], "'Short Points'!A1:E5000", rows,
+                                                                            rows - 1, "y" if rows == 2 else "ies")]
+        if getattr(a, "short_points_tab", ""):   # the tab may not exist yet, or was not read
+            L += ["SHORT POINTS (%s): %s" % (sp[0][1], a.short_points_tab[len("SHORT POINTS TAB: "):])]
     L += ["", "A failed write: retry once; a second failure is a FAIL for the closing note. Never write a cell no op names."]
     open(os.path.join(d, "INDEX.txt"), "w", encoding="utf-8").write("\n".join(L) + "\n")
     return len(entries), calls

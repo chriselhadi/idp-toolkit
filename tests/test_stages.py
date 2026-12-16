@@ -190,8 +190,9 @@ ok("recon_answered_not_repeated", "k1234abcd]" not in recon.split("SETTLED")[0],
 idx = open(os.path.join(S, "out", "post_ops", "INDEX.txt")).read()
 names = sorted(os.listdir(os.path.join(S, "out", "post_ops")))
 ok("post_ops_files", names[0].startswith("01_feed_ops") and "INDEX.txt" in names
-   and [n.split("_", 1)[1] for n in names if n != "INDEX.txt"][-5:] == ["answered_rows.json", "rule_rows.json", "undo_ops.json",
-                                                                       "rule_promote.json", "state_parts.json"], names)
+   and [n.split("_", 1)[1] for n in names if n != "INDEX.txt"][-6:] == ["answered_rows.json", "rule_rows.json", "undo_ops.json",
+                                                                       "rule_promote.json", "short_points.json",   # Chris 16.12.2026
+                                                                       "state_parts.json"], names)
 # 13.12.2026 (Chris): no IDP Culture Alerts Drive file: no op file, no INDEX line, no verify step for it; the local
 # out/culture_alerts.txt is still written (run log artifact)
 ok("post_no_culture_alerts_drive_file", not any("culture_alerts" in n for n in names) and "Culture Alerts" not in idx

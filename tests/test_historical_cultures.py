@@ -382,7 +382,8 @@ ok("s8_tagged_micro_stops_build", rm["build"][0] == 1 and "STAGE FAIL: validate_
 ref = pinned_tree.BEFORE_HISTORICAL_CULTURES
 MAIN = pinned_tree.extract(_REPO, ref, os.path.join(W, "main_tree"), paths=())
 if MAIN:
-    m1, m2, b = run_stages(MAIN, SX), run_stages(MAIN, SX), runs["absent1"]
+    nsp = lambda res: {s: (rc, pinned_tree.without_short_points(o), t) for s, (rc, o, t) in res.items()}   # minus the later
+    m1, m2, b = nsp(run_stages(MAIN, SX)), nsp(run_stages(MAIN, SX)), nsp(runs["absent1"])   # Short Points op (16.12.2026), every side
     for s, _ in STAGES:
         noisy = {k for k in set(m1[s][1]) | set(m2[s][1]) if m1[s][1].get(k) != m2[s][1].get(k)}
         diffb = sorted(k for k in set(m1[s][1]) | set(b[s][1]) if k not in noisy and m1[s][1].get(k) != b[s][1].get(k))

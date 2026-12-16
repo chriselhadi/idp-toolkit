@@ -253,7 +253,7 @@ after SETTLED BY THE RUN.
   byte-identical once the culture alerts file and the section are taken out.
 
 Order: feed_ops, feed_schema, register_schema, verification_rows, verification_requests, verification_replies, review_replies,
-answered_rows, rule_rows, undo_ops, rule_promote, state_parts (files with no op are left out; no culture_alerts
+answered_rows, rule_rows, undo_ops, rule_promote, short_points, state_parts (files with no op are left out; no culture_alerts
 since 13.12.2026). The ids
 come from `in/targets.json` (`{"feed": ..., "register": ..., "state_folder": ...}`, written by the agent,
 never committed). `run.py op <file> <k>` prints op k. The per-op files (`out/feed/ops.json`,
@@ -443,6 +443,70 @@ it into a warning (use it only when a miss is a toolkit fault, and say so in the
 
 The sections below are the older procedure and history; where they disagree with this section, this
 section wins.
+
+## Short Points, the IDP Feed tab the AMS app reads (Chris 16.12.2026)
+
+The IDP Feed has a tab named exactly `Short Points` (the layout is fixed by the AMS app), rewritten whole each run.
+Row 1 is the header `pid | Kind | Original | Short | Suggested answer` (A to E). The app matches a row by the same pid
+and the card line that contains Original (spacing, case and a leading `!!` ignored; an Original under 10 characters is
+never matched), so Original must be byte exact. When the tab is missing the app shows its own view.
+
+- **Judgment file** (synthesis, step 20): `out/short_points.json`, a JSON list of `{pid, kind, original, short,
+  suggested}`. `kind` is `warning` or `update`. `original` is the run's text exactly as written, part of one of that
+  pid's sources: a `conflicts` item, a `not_applied` line in the Feed form (`<drug>: <reason>`), a `!!` line of the
+  Recap (`out/cards_rendered.json`), a Gemini Review Statement (column F of `in/feed_now/review.json`, its pid in
+  column B), or one `updates` item (the Feed "Updates today" cell split on ` ; `). `short` is one fact in a few words,
+  points separated by `; `. `suggested` is for warnings only, one line, a source choice (keep one source's text,
+  confirm one wording), never new clinical advice. A row needs short or suggested.
+- **Gate** (`run.py build`, after checks_R text; `short_points.py check`): `SHORT POINTS OK` or `SHORT POINTS FAILED`
+  (the build stops). ERROR: an original not found byte exact in that pid's sources (another pid's text is named), under
+  10 characters once a leading `!!` and blanks are left out, more than one line, a blank at either end, or changed by
+  the Feed's cell cleaning (non-ASCII, a dose, a run of 3 blanks); short or suggested with a dose or an em or en dash
+  (the checks_R text check), more than one line or changed by the cell cleaning; a suggested on an update; short and
+  suggested both empty; short over 30 words; a kind other than warning or update; a pid not `P####` or with no
+  synthesis entry; an unknown key; a duplicate (pid, original). WARN (the run note, never a stop): short over 12
+  words; a kind that does not match where the original comes from; a suggested that names a drug or an action word
+  the original does not name (the toolkit cannot judge meaning: check it is only a source choice). A missing
+  `out/short_points.json` is a WARN (`SHORT POINTS WARN`) and the tab gets its header only, so a run before the spec
+  change passes.
+- **Read** (optional, step 14): `'Short Points'!A1:E5000` to `in/feed_now/short_points.json`, the result as it came back
+  (an error text when the tab is missing). It is not one of the gated feed reads: prep and post never stop on it.
+- **post** (`short_points.py ops`, the same check first: an error stops post, the file changed after build) writes
+  `out/feed/short_points_ops.json`, then `out/post_ops/NN_short_points.json` after rule_promote and before
+  state_parts: the header in row 1, one row per entry from row 2, every empty cell `""` (never null, so nothing of
+  yesterday's row survives), and `""` rows over every further row the read shows. Its READS line checks it with
+  chkw-range (get_values leaves the blanked rows out; that is a MATCH). Without a usable read the ops cannot blank rows
+  they never saw: INDEX.txt then has a `SHORT POINTS (NN_short_points.json): ...` line and the row says `FIRST see
+  SHORT POINTS below`: before op 1, `get_spreadsheet` on the feed; no tab `Short Points`: `update_spreadsheet` addSheet
+  with that exact title; the tab there but not read: `batch_clear_values` `'Short Points'!A2:E5000` (the one named
+  exception to "never write a cell no op names").
+- **Originals, as the gate reads them** (review of PR 69): each source is taken in its printed form (newlines read as
+  ` ; `, `idp10.clean`, as a Feed cell is written) and split on ` ; `; an original must sit inside one item. It may not
+  hold ` ; ` or a newline, start with an apostrophe (USER_ENTERED drops it), carry a dose (checks_R text) or be under 10
+  characters with every blank left out. Duplicates are compared with case, spacing and a leading `!!` folded, and an
+  original inside another original of the same pid is an ERROR (the app maps both to one card line). An `updates`
+  original needs an Active patient, exactly as idp11.build: a record of `out/state_new.json` with no `dup_of`, not
+  registered, on the census or `active` (the Feed prints "Updates today" only for them); a census or state missing or
+  not of that shape skips this check with a WARN (`update check skipped`); `"patients": []` is an empty census. A
+  `not_applied` line of a patient under our care (UC tag) is no source (its card never prints it). A card in
+  `out/cards_rendered.json` that is not an object, or whose flags are not a list, is a WARN (its "!!" lines are no source
+  today): an ERROR there could not be cleared by removing entries. Text the Feed cleaning would change gets its cause
+  named (non-ASCII, a dose, a number before a route or frequency word, three blanks); a number right after a lab name
+  (`CRP 2 IV`) is let through, as the cleaning does. The file is read as UTF-8 with or without a BOM.
+- **The read** counts only as a list, or a dict with a `values` list or a `range` key and no `error` or `isError` key;
+  anything else (an MCP error as text or JSON) is "not read" or "absent" and gets the steps line. addSheet takes the
+  request `{"addSheet":{"properties":{"title":"Short Points","gridProperties":{"rowCount":5000,"columnCount":5}}}}`
+  (the default grid of 1000 rows is smaller than the read range).
+- **Guard.** INDEX always has `SHORT POINTS GUARD (NN_short_points.json): ...`: after the READS check, one get_values of
+  `'Short Points'!A1:E5000` must return exactly the header plus the entries; more rows mean an earlier run's rows
+  survived.
+- **Op file names.** NN_short_points.json shifts NN_state_parts.json by one: writer briefs name op files by their suffix
+  (`*_short_points.json`, `*_state_parts.json`), never by a fixed number.
+- The feed schema version, the Schema and Meta rows and FEED MATCH are unchanged (the six Feed tabs only).
+- Tests: `tests/test_short_points.py` (in run_e2e.sh): every source kind, mutants (wrong original, another pid's
+  original, a dose, a dash, a suggested on an update, a duplicate and more), the ops and their read-back, build and
+  post on the stage, and the differential against `pinned_tree.BEFORE_SHORT_POINTS` (build byte identical; post
+  identical once `pinned_tree.without_short_points` takes the op out, which the older post differentials also use).
 
 ## Historical, unverified cultures (Chris 13.12.2026)
 

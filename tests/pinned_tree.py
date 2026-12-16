@@ -28,6 +28,7 @@ BEFORE_AS_GATE_QUOTED = "704b5a0"                               # before the AS 
 BEFORE_HISTORICAL_CULTURES = "5b7c8cc"                          # before historical, unverified cultures (Chris 13.12.2026)
 BEFORE_NO_EMAIL_REMOVALS = "4e3d353"                            # before 'an update email never removes' (Chris 14.12.2026)
 BEFORE_WA_ON_PER_ISSUE = "6cbd276"                              # before each numbered issue's own On: line (Chris 14.12.2026)
+BEFORE_SHORT_POINTS = "839e02a"                                 # before the IDP Feed tab Short Points (Chris 16.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
 # block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN
@@ -94,6 +95,61 @@ def extract(repo, commit, dest, paths=("idp/idp",), synthetic="user@example.inva
 
 def skip_note(commit, what):
     return "SKIP %s: pinned commit %s is not in this checkout (shallow clone?); comparison not made" % (what, commit[:12])
+
+
+_SP_OPS = re.compile(r"^(\d{2})_short_points\.json$")
+_NN_FILE = re.compile(r"\b(\d{2})(?=_[a-z_]+\.json\b)")
+_READS_HDR = re.compile(r"^READS \((\d+) get_values for (\d+) op\(s\)\): ")
+
+
+def without_short_points(outputs):
+    """{relpath: bytes} with the Short Points op (Chris 16.12.2026) taken out, for a differential against a commit before
+    it: out/feed/short_points_ops.json and out/post_ops/NN_short_points.json left out, its INDEX.txt lines (its row, its
+    READS rows, the SHORT POINTS GUARD and SHORT POINTS lines) dropped, the READS counts lowered by them, and every later op file renumbered back
+    (NN_state_parts.json and the INDEX lines that name it). Outputs without the op come back unchanged."""
+    res = {k: v for k, v in outputs.items() if os.path.basename(k) != "short_points_ops.json"}
+    for k in [k for k in res if "post_ops" in k and _SP_OPS.match(os.path.basename(k))]:
+        d, nn = os.path.dirname(k), int(_SP_OPS.match(os.path.basename(k)).group(1))
+        try:
+            nops = len(json.loads(res[k].decode("utf-8")))
+        except ValueError:
+            nops = 0
+        del res[k]
+        back = lambda m: "%02d" % (int(m.group(1)) - 1) if int(m.group(1)) > nn else m.group(1)
+        for k2 in [k2 for k2 in res if os.path.dirname(k2) == d]:
+            b = os.path.basename(k2)
+            m = re.match(r"^(\d{2})_(.+)$", b)
+            if m and int(m.group(1)) > nn:
+                res[os.path.join(d, "%02d_%s" % (int(m.group(1)) - 1, m.group(2)))] = res.pop(k2)
+        ik = os.path.join(d, "INDEX.txt")
+        if ik not in res:
+            continue
+        L, out, dropped_reads = res[ik].decode("utf-8").split("\n"), [], 0
+        for l in L:
+            if "%02d_short_points.json" % nn in l:
+                if l.startswith("SHORT POINTS"):   # the GUARD line and the steps line (when the tab was not read)
+                    if out and out[-1] == "":
+                        out.pop()
+                elif re.match(r"^\d{2} \| \S+ \| ops ", l):
+                    dropped_reads += 1
+                continue
+            l = re.sub(r"^(\d{2})(?= \| )", back, l)
+            l = re.sub(r"(?<=in/readback/)(\d{2})(?=_)", back, l)
+            out.append(_NN_FILE.sub(back, l))
+        for i, l in enumerate(out):
+            m = _READS_HDR.match(l)
+            if m:
+                g, o = int(m.group(1)) - dropped_reads, int(m.group(2)) - nops
+                if g <= 0:
+                    del out[i - 1:i + 1]   # the READS section had only the Short Points rows: gone, with its blank line
+                else:
+                    out[i] = "READS (%d get_values for %d op(s)): " % (g, o) + l[m.end():]
+                break
+        if out and "NN | file | target | calls | verify" in out and not any(re.match(r"^\d{2} \| \d{2}_", l) for l in out):
+            j = out.index("NN | file | target | calls | verify")
+            out.insert(j + 1, "(nothing to write)")
+        res[ik] = "\n".join(out).encode("utf-8")
+    return res
 
 
 CULTURE_CARD_LINE = re.compile(rb'^(?:<div style="color:#c00000">)?!! (?:Culture|Test) not')
