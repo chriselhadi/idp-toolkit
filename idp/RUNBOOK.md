@@ -485,10 +485,14 @@ never matched), so Original must be byte exact. When the tab is missing the app 
   hold ` ; ` or a newline, start with an apostrophe (USER_ENTERED drops it), carry a dose (checks_R text) or be under 10
   characters with every blank left out. Duplicates are compared with case, spacing and a leading `!!` folded, and an
   original inside another original of the same pid is an ERROR (the app maps both to one card line). An `updates`
-  original needs an Active patient (on the census, or `active` in `out/state_new.json`, as idp11 feed: the Feed prints
-  "Updates today" only for them); a `not_applied` line of a patient under our care (UC tag) is no source (its card never
-  prints it). A card in `out/cards_rendered.json` that is not an object is an ERROR line. The file is read as UTF-8 with
-  or without a BOM.
+  original needs an Active patient, exactly as idp11.build: a record of `out/state_new.json` with no `dup_of`, not
+  registered, on the census or `active` (the Feed prints "Updates today" only for them); a census or state missing or
+  not of that shape skips this check with a WARN (`update check skipped`); `"patients": []` is an empty census. A
+  `not_applied` line of a patient under our care (UC tag) is no source (its card never prints it). A card in
+  `out/cards_rendered.json` that is not an object, or whose flags are not a list, is a WARN (its "!!" lines are no source
+  today): an ERROR there could not be cleared by removing entries. Text the Feed cleaning would change gets its cause
+  named (non-ASCII, a dose, a number before a route or frequency word, three blanks); a number right after a lab name
+  (`CRP 2 IV`) is let through, as the cleaning does. The file is read as UTF-8 with or without a BOM.
 - **The read** counts only as a list, or a dict with a `values` list or a `range` key and no `error` or `isError` key;
   anything else (an MCP error as text or JSON) is "not read" or "absent" and gets the steps line. addSheet takes the
   request `{"addSheet":{"properties":{"title":"Short Points","gridProperties":{"rowCount":5000,"columnCount":5}}}}`

@@ -114,8 +114,9 @@ def review_rows(p):
 
 
 def sources(S, cards, review, uc=()):
-    """({pid: [(kind, label, printed item)]}, [errors]): every printed item an original may be part of, per pid."""
-    src, errors = {}, []
+    """({pid: [(kind, label, printed item)]}, [warnings]): every printed item an original may be part of, per pid. A
+    malformed card is a WARN (its "!!" lines are no source today), never an ERROR: no entry edit could clear it."""
+    src, warns = {}, []
 
     def put(pid, kind, label, text):
         src.setdefault(pid, []).extend((kind, label, x) for x in printed_items(text))
@@ -133,14 +134,14 @@ def sources(S, cards, review, uc=()):
             put(pid, "update", "updates", x)
     for pid, c in ((cards or {}).get("cards") or {}).items():
         if not isinstance(c, dict) or not isinstance(c.get("flags", []), list):
-            errors.append("out/cards_rendered.json: the card of %s is not {room, name, flags}: its '!!' lines are no source" % pid)
+            warns.append("out/cards_rendered.json: the card of %s is not {room, name, flags: [...]}: its '!!' lines are no source today" % pid)
             continue
         for x in c.get("flags") or []:
             if isinstance(x, str):
                 put(pid, "warning", "Recap !! line", x)
     for pid, st in review:
         put(pid, "warning", "Gemini Review", st)
-    return src, errors
+    return src, warns
 
 
 def drug_keys(text, dm, stems):
@@ -164,23 +165,30 @@ def action_roots(text):
 
 
 def status_sets(census_p, state_p):
-    """(Active pids or None when unknowable, pids under our care): Active as idp11 feed (on the census or `active`
-    in the state); under our care as cards.under_our_care (a UC tag on the census row)."""
-    try:
-        cen = jload(census_p) or {}
-    except Exception:
-        cen = {}
-    pats = [p for p in cen.get("patients") or [] if isinstance(p, dict)]
-    if not pats:
-        return None, set()
-    active = {p.get("pid") for p in pats}
-    try:
-        st = jload(state_p) or {}
-    except Exception:
-        st = {}
-    active |= {pid for pid, r in (st.get("patients") or {}).items() if isinstance(r, dict) and r.get("active")}
-    uc = {p.get("pid") for p in pats if any(str(t).lower().startswith("uc") for t in p.get("tags") or [])}
-    return active, uc
+    """(Active pids or None when unknowable, pids under our care, warnings). Active exactly as idp11.build: a record of
+    the state that is no duplicate (dup_of) and not registered, whose pid is on the census or `active`; a pid missing
+    from the state never reaches the Feed. Under our care as cards.under_our_care (a UC tag on the census row). A census
+    or state that is missing or not of that shape: the update check is skipped with a WARN, never an ERROR. A census
+    with "patients": [] is an empty census, not a missing one."""
+    def read(p, what):
+        try:
+            o = jload(p)
+        except Exception:
+            o = None
+        if not isinstance(o, dict) or not isinstance(o.get("patients"), (list if what == "census" else dict)):
+            return None
+        return o["patients"]
+    cen, st = read(census_p, "census"), read(state_p, "state")
+    uc = set()
+    if cen is not None:
+        uc = {p.get("pid") for p in cen if isinstance(p, dict) and any(str(t).lower().startswith("uc") for t in p.get("tags") or [])}
+    if cen is None or st is None:
+        return None, uc, ["%s not read as {\"patients\": ...}: update check skipped (an update original of a patient who "
+                          "is not Active is not caught today)" % ("census" if cen is None else "state")]
+    on = {p.get("pid") for p in cen if isinstance(p, dict)}
+    active = {pid for pid, r in st.items() if isinstance(r, dict) and not r.get("dup_of") and not r.get("registered")
+              and (pid in on or r.get("active"))}
+    return active, uc, []
 
 
 def check(synth_p, cards_p, review_p, sp_p, census_p="MISSING", state_p="MISSING"):
@@ -203,10 +211,10 @@ def check(synth_p, cards_p, review_p, sp_p, census_p="MISSING", state_p="MISSING
     if not isinstance(cards, dict) or not isinstance(cards.get("cards"), dict):
         warns.append("out/cards_rendered.json missing or unreadable: the Recap '!!' lines are not a source today")
         cards = None
-    active, uc = status_sets(census_p, state_p)
-    if active is None:
-        warns.append("no census read: an update original of a patient who is not Active (no Feed 'Updates today' cell) is not checked")
-    src, errors = sources(S, cards, review_rows(review_p), uc)
+    active, uc, w = status_sets(census_p, state_p)
+    warns += w
+    src, w = sources(S, cards, review_rows(review_p), uc)
+    warns += w
     i10 = _load("idp10")
     chk = _load("checks_R")
     cg = _load("coverage_gate")
@@ -258,8 +266,8 @@ def check(synth_p, cards_p, review_p, sp_p, census_p="MISSING", state_p="MISSING
             if len(compact(orig)) < MIN_MATCH:
                 errors.append("%s: original under %d characters, blanks not counted (the app never matches it): %r" % (at, MIN_MATCH, orig))
             if i10.clean(orig) != orig:
-                errors.append("%s: original changes when written to the sheet (non-ASCII, a dose or 3 blanks): the app "
-                              "could not match it: %r" % (at, orig))
+                errors.append("%s: original changes when written to the sheet (%s): the app could not match it: %r"
+                              % (at, ", ".join(clean_reasons(orig)), orig))
             for f in chk.text_fails(orig, "%s original" % at):
                 errors.append(f)
             mine = [(k, lab) for k, lab, t in src.get(pid, []) if orig in t]
@@ -292,7 +300,7 @@ def check(synth_p, cards_p, review_p, sp_p, census_p="MISSING", state_p="MISSING
             for f in chk.text_fails(t, "%s %s" % (at, k)):
                 errors.append(f)
             if i10.clean(t) != t:
-                errors.append("%s: %s changes when written to the sheet (non-ASCII, a dose or 3 blanks): %r" % (at, k, t))
+                errors.append("%s: %s changes when written to the sheet (%s): %r" % (at, k, ", ".join(clean_reasons(t)), t))
         nw = len(short.split())
         if nw > SHORT_MAX:
             errors.append("%s: short has %d words (at most %d; aim for a few)" % (at, nw, SHORT_MAX))
@@ -307,6 +315,21 @@ def check(synth_p, cards_p, review_p, sp_p, census_p="MISSING", state_p="MISSING
                 warns.append("%s: suggested names %s not in the original (a source choice only, never new advice): %r"
                              % (at, ", ".join(["drug " + d for d in new_d] + ["action " + a for a in new_a]), sugg))
     return errors, warns, entries
+
+
+def clean_reasons(t):
+    """Why idp10.clean (the Feed's cell cleaning) changes t: its own message per cause."""
+    i10, out = _load("idp10"), []
+    if any(ord(ch) > 127 for ch in t):
+        out.append("non-ASCII")
+    if i10.DOSE.search(t):
+        out.append("a dose")
+    for m in i10.BARE.finditer(t):
+        if not re.search(i10.LAB + r"\s*[:=]?\s*$", t[max(0, m.start() - 12):m.start()]):
+            out.append("a number before a route or frequency word (%r)" % m.group(0).strip()); break
+    if re.search(r" {3,}", t):
+        out.append("three blanks in a row")
+    return out or ["a character the cleaning folds"]
 
 
 def text_cell(v):

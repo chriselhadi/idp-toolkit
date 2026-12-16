@@ -23,6 +23,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "SHORT POINTS T
       missing file is a WARN, exit 0
   U4  the helpers: norm_match and compact, the action suffix and drug heuristics (a positive and a negative case each),
       text_cell on a formula or sign, review_rows stripping the pid
+  (third review) Active exactly as idp11.build (a duplicate record, a pid missing from the state, an empty census);
+      a census or state of the wrong shape or missing: "update check skipped", a WARN; a malformed card or flags as a
+      string: a WARN (no entry edit could clear an ERROR); a number before a route or frequency word: its own ERROR,
+      after a lab name let through; reads {"isError": true, "range": ...} and {"error": ..., "values": []}: not read
   O1  ops: header row, then one row per entry, "" (never null) for an empty Suggested answer, "" rows over every row the
       read shows beyond them; no read: the SHORT POINTS TAB line (get_spreadsheet, addSheet with a 5000 row grid,
       batch_clear_values); an error read, as text or as JSON ({"error": ...} or {"isError": true, ...}): "absent"; a
@@ -83,12 +87,19 @@ SYNTH = {
     "P0104": {"conflicts": ["Off list: email vs ward doc"], "not_applied": {}, "updates": ["07/12: seen on the floor today"]},
     "P0105": {"conflicts": [], "not_applied": {"Piptazo": "ID asked to stop 05/12, still running"}, "updates": ["no change since 06/12 handout"]},
     "P0106": {"conflicts": [], "not_applied": {}, "updates": ["07/12: active in the state only"]},
+    "P0107": {"conflicts": [], "not_applied": {}, "updates": ["07/12: a duplicate record here"]},
+    "P0108": {"conflicts": [], "not_applied": {}, "updates": ["07/12: on the census, not in the state"]},
 }
 os.makedirs(U)
 open(os.path.join(U, "synth.py"), "w").write("SYNTH = %r\n" % SYNTH)
 J(os.path.join(U, "census.json"), {"patients": [{"pid": "P0101", "tags": []}, {"pid": "P0102"}, {"pid": "P0103"},
-                                                {"pid": "P0105", "tags": ["uc"]}]})
-J(os.path.join(U, "state.json"), {"patients": {"P0104": {"active": False}, "P0106": {"active": True}}})
+                                                {"pid": "P0105", "tags": ["uc"]}, {"pid": "P0107"}, {"pid": "P0108"}]})
+# Active as idp11.build: in the state, no dup_of, not registered, and on the census or active
+J(os.path.join(U, "state.json"), {"patients": dict({p: {"active": False} for p in ("P0101", "P0102", "P0103", "P0104", "P0105")},
+                                                   P0106={"active": True}, P0107={"active": True, "dup_of": "P0101"})})
+J(os.path.join(U, "census_empty.json"), {"patients": []})
+J(os.path.join(U, "census_list.json"), [{"pid": "P0101"}])
+J(os.path.join(U, "state_list.json"), {"patients": [{"pid": "P0101"}]})
 CARDS = {"cards": {"P0101": {"room": "401", "name": "Alpha Example", "flags": [
     "!! ID rec not applied, Vanco: ID asked to stop 05/12, still on the drug list 07/12",
     "!! Conflict: Cefe start: ward doc 03/12, AMS sheet 02/12"]},
@@ -96,6 +107,7 @@ CARDS = {"cards": {"P0101": {"room": "401", "name": "Alpha Example", "flags": [
     "P0105": {"room": "405", "name": "Echo Example", "flags": []}}}
 J(os.path.join(U, "cards.json"), CARDS)
 J(os.path.join(U, "cards_bad.json"), {"cards": dict(CARDS["cards"], P0102=["!! Conflict: Fluco end: email 06/12, ward doc running"])})
+J(os.path.join(U, "cards_str.json"), {"cards": dict(CARDS["cards"], P0102={"room": "402", "name": "B", "flags": "!! Conflict: Fluco end: email 06/12"})})
 J(os.path.join(U, "review.json"), {"values": [
     ["Date", "pid", "Patient", "Field", "View", "Statement", "Evidence", "Claude reply", "Claude reason", "Resolved", "Escalated"],
     ["06/12/26", "P0101", "Alpha Example", "abx", "disagree", "Cefe start date is 02/12 in the AMS sheet", "AMS row 12"],
@@ -158,7 +170,9 @@ ACC = [   # each accepted alone, no ERROR
 ]
 for name, entries in ACC:
     rc, o = check(entries)
-    ok("u1_accepted_%s" % name, rc == 0 and "ERROR" not in o, o)
+    ok("u1_accepted_%s" % name, rc == 0 and "ERROR" not in o and ("short has" not in o or "30_words" in name), o)   # 12 words: no WARN
+rc, o = check([one(short="CRP 2 IV per the email")])
+ok("u1_number_after_a_lab_name_let_through", rc == 0 and "ERROR" not in o, o)
 rc, o = check([one(short=" ".join(["word"] * 30))])
 ok("u1_short_30_words_warns", "WARN row 1 (P0101): short has 30 words" in o, o)
 
@@ -191,9 +205,13 @@ MUTANTS = [
     ("semicolon_item_join", [upd("P0101", "first line here ; second line here")], "original holds ' ; '"),
     ("newline_in_original", [upd("P0101", "first line here\nsecond line here")], "original is more than one line"),
     ("update_of_a_patient_not_active", [upd("P0104", "seen on the floor today")], "not Active"),
+    ("update_of_a_duplicate_record", [upd("P0107", "a duplicate record here")], "not Active"),
+    ("update_of_a_pid_missing_from_the_state", [upd("P0108", "on the census, not in the state")], "not Active"),
     ("not_applied_of_a_patient_under_our_care", [{"pid": "P0105", "kind": "warning", "original": "ID asked to stop 05/12, still running",
                                                   "short": "x y"}], "not found byte exact"),
 ]
+for i, bad in enumerate(("give 2 IV", "vanco 1 QID", "x 3 SC", "cef 2 IM", "2 PO daily")):
+    MUTANTS.append(("number_before_route_or_frequency_%d" % i, [one(short=bad)], "a number before a route or frequency word"))
 for name, entries, want in MUTANTS:
     rc, o = check(entries)
     ok("u2_mutant_%s" % name, rc == 1 and want in o and "SHORT POINTS FAILED" in o, o)
@@ -202,7 +220,17 @@ ok("u2_mutant_not_a_list", rc == 1 and "is not a JSON list" in o, o)
 rc, o = check(None, raw="[{")
 ok("u2_mutant_does_not_parse", rc == 1 and "does not parse" in o, o)
 rc, o = check(GOOD[:1], cards="cards_bad.json")
-ok("u2_non_dict_card_is_an_error_not_a_traceback", rc == 1 and "the card of P0102 is not {room, name, flags}" in o and "Traceback" not in o, o)
+ok("u3_non_dict_card_is_a_warn_not_a_traceback", rc == 0 and "WARN out/cards_rendered.json: the card of P0102 is not" in o
+   and "Traceback" not in o, o)
+rc, o = check(GOOD[:1] + [GOOD[2]], cards="cards_str.json")
+ok("u3_flags_as_a_string_is_a_warn_never_characters", rc == 1 and "WARN out/cards_rendered.json: the card of P0102 is not" in o
+   and "row 2 (P0102): original not found" in o and o.count("ERROR") == 1, o)
+rc, o = check([upd("P0101", "afebrile since 05/12")], census="census_empty.json")
+ok("u2_empty_census_is_a_census", rc == 1 and "not Active" in o and "update check skipped" not in o, o)
+for cn, sn in (("census_list.json", "state.json"), ("census.json", "state_list.json"), ("census.json", "MISSING")):
+    rc, o = check([upd("P0104", "seen on the floor today")], census=cn, state=sn)
+    ok("u3_bad_shape_%s_%s_update_check_skipped" % (cn[:-5], sn.replace(".json", "")), rc == 0 and "update check skipped" in o
+       and "Traceback" not in o, o)
 open(SP + ".bom", "wb").write(b"\xef\xbb\xbf" + json.dumps(GOOD[:1]).encode())
 os.replace(SP + ".bom", SP)
 r = subprocess.run([PY, os.path.join(I, "short_points.py"), "check", os.path.join(U, "synth.py"), os.path.join(U, "cards.json"),
@@ -224,7 +252,7 @@ rc, o = check(GOOD[:4], cards="MISSING")
 ok("u3_no_cards_file_warns_and_bang_lines_are_no_source", rc == 1 and "cards_rendered.json missing or unreadable" in o
    and "not found byte exact" in o and o.count("ERROR") == 2, o)   # rows 3 and 4 came from "!!" lines only
 rc, o = check([upd("P0104", "seen on the floor today")], census="MISSING")
-ok("u3_no_census_warns_update_status_unchecked", rc == 0 and "WARN no census read" in o, o)
+ok("u3_no_census_warns_update_status_unchecked", rc == 0 and "WARN census not read" in o and "update check skipped" in o, o)
 
 # the helpers, one positive and one negative case each
 sys.path.insert(0, I)
@@ -285,6 +313,9 @@ for shape, body in (("error_object", {"error": {"code": 400, "message": "Unable 
                     ("is_error", {"isError": True, "content": [{"type": "text", "text": "Unable to parse range: 'Short Points'!A1:E5000"}]})):
     rc, o, op = ops(GOOD[:1], tab=body)
     ok("o1_json_%s_read_is_absent" % shape, rc == 0 and "SHORT POINTS TAB: absent (the read says:" in o and op[0]["range"] == "'Short Points'!A1:E2", o)
+for shape, body in (("is_error_with_range", {"isError": True, "range": "x"}), ("error_with_values", {"error": {"code": 400}, "values": []})):
+    rc, o, op = ops(GOOD[:1], tab=body)
+    ok("o1_%s_is_not_read" % shape, rc == 0 and "SHORT POINTS TAB: " in o and op[0]["range"] == "'Short Points'!A1:E2", o)
 rc, o, op = ops(GOOD[:1], tab={"values": "not a list"})
 ok("o1_values_not_a_list_unreadable", rc == 0 and "SHORT POINTS TAB: unreadable" in o, o)
 ok("o1_tab_line_names_the_grid", '"gridProperties":{"rowCount":5000,"columnCount":5}' in ops(GOOD[:1])[1])
@@ -377,6 +408,14 @@ ok("s1_build_fails_on_a_mutant", b3["build"][0] == 1 and "STAGE FAIL: short poin
    and "post" not in b3, b3["build"][2][-800:])
 b4 = stage(I, SX, STAGE_SP, between=lambda dd: J(os.path.join(dd, "out", "short_points.json"), bad))
 ok("s2_file_broken_after_build_stops_post", b4["build"][0] == 0 and b4["post"][0] == 1 and "STAGE FAIL: short points" in b4["post"][2], b4["post"][2][-800:])
+def off_census(dd):
+    c = os.path.join(dd, "out", "census.json")
+    o = json.load(open(c))
+    o["patients"] = [p for p in o["patients"] if p["pid"] != "P0001"]
+    J(c, o)
+b6 = stage(I, SX, STAGE_SP, between=off_census)   # P0001 stays active in out/state_new.json: run.py passes --state
+ok("s2_active_in_the_state_off_the_census", b6["post"][0] == 0 and "update check skipped" not in b6["post"][2]
+   and "SHORT POINTS OPS: 1 op(s), header + 3 row(s)" in b6["post"][2], b6["post"][2][-1200:])
 b5 = stage(I, SX)
 ok("s1_missing_file_build_ok_warn", b5["build"][0] == 0 and "  short points: SHORT POINTS WARN: " in b5["build"][2]
    and "out/short_points.json missing" in b5["build"][2], b5["build"][2][-800:])
