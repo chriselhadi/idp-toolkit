@@ -318,9 +318,11 @@ run (and reuses the record its first run opened).
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed
   out") said by ID is an app removal on the NEXT run. It does not count under a negation or condition word in its
-  sentence (not, never, no, nobody, if, once, when, until, unless, before, be, plan to; after it: when, after,
-  pending, once, if, until, awaiting), when the sentence ends in "?", after "by <service>" other than ID, or with a
-  non-ID subject ("Surgery signed off"). A note dated today (Beirut) waits, flag `signed off in the app plan <dd/mm>:
+  sentence (not, never, no, nobody, if, once, when, until, unless, before, be, plan to; after it: pending, awaiting,
+  until, after, unless in the sentence, if, when, once only up to the next comma, so "Signed off, call back if fever"
+  counts), when the sentence ends in "?", with "no" right after it ("signed off: no"), after "by <service>" other
+  than ID, with a non-ID subject ("Surgery signed off"), or when the same note later says the patient is followed
+  again (re-consulted, re-engaged, now following, resumed, back on). A note dated today (Beirut) waits, flag `signed off in the app plan <dd/mm>:
   <name> (<pid>) leaves the ID list on the next run`; the next run archives it `removed by a fellow in the app (plan
   note signed off <date>)`. Text that does not count, and other departure words, stay one `[membership]` plan note
   question. A note under a pid closed by a readmission follows `superseded_by`. An update email still never removes
@@ -340,8 +342,8 @@ run (and reuses the record its first run opened).
   up, the run consults it every time before deciding. That is spec only: match.py reads no Register data.
 - AS newcomer: a patient new on today's AS list is added only for orders repeated within 48 hours: a standing
   order, or two distinct once-only orders of the same drug (today's list, or yesterday's and today's
-  together; without in/as_yday.json, the state's AS snapshot, which keeps each order's drug, once, start and
-  number) starting on DIFFERENT calendar dates at most 2 days apart (the same day is one dose event) (distinct: another order number, else another start date
+  together; without in/as_yday.json, the state's AS snapshot, which keeps each ONCE-ONLY order's drug, once,
+  start and number: standing orders are left out to keep the state small) starting on DIFFERENT calendar dates at most 2 days apart (the same day is one dose event) (distinct: another order number, else another start date
   or description). A single once-only order stays in `census.single_dose` (`match.as_repeated`). Once-only
   orders given day after day are added once (no daily `added` or (new)); for a patient removed in the app they
   are one re-add question per removal.
