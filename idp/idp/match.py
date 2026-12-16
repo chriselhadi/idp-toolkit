@@ -1429,7 +1429,9 @@ def main():
                     pid = reg.add(p["name"], p["mrn"], today)
                 elif app_removed(reg.p[pid]) and pid not in census:
                     # removed in the app: a new standing order is a question, never a way back (Chris 10.12.2026)
-                    st0 = max([str(o.get("valid_from") or "")[:10] for o in p.get("orders") or [] if not o.get("once") or p.get("once_only")] or [today]) or today
+                    st0 = max([str(o.get("valid_from") or "")[:10] for o in p.get("orders") or [] if not o.get("once")] or [today]) or today
+                    if p.get("once_only"):   # once-only orders start anew every day: the removal date, so it asks once per removal
+                        st0 = removal_date(reg.p[pid]) or today
                     evidence.setdefault(pid, []).append({"kind": "as", "room": p.get("room") or "?", "date": st0,
                                                          "detail": "new on today's AS list (%s, from %s)" % (", ".join(p.get("standing_drugs") or p.get("drugs") or []), _dmon(st0))})
                     flags.append("not re-entered: %s new on today's AS list, removed in the app %s: kept off" % (pid, ddmm(removal_date(reg.p[pid]))))
@@ -1438,10 +1440,12 @@ def main():
                     reg.p[pid]["archived"] = None; reg.p[pid]["archived_reason"] = ""
                     reentered[pid] = "AS list %s new since removal" % ("orders repeated within 48h" if p.get("once_only") else "standing therapy")
                     flags.append("re-entered: %s %s" % (pid, reentered[pid]))
-                flags.append("new on today's AS list, added (%s)" % pid)
-                as_added.add(p["mrn"])
-                if p.get("once_only"):
-                    flags.append("AS once-only orders repeated within 48h: %s counts as new on the list (Chris 16.12.2026)" % pid)
+                # once-only orders given day after day to a patient listed since before today are no new arrival
+                if not (p.get("once_only") and pid in prior_active and pid not in reentered):
+                    flags.append("new on today's AS list, added (%s)" % pid)
+                    as_added.add(p["mrn"])
+                    if p.get("once_only"):
+                        flags.append("AS once-only orders repeated within 48h: %s counts as new on the list (Chris 16.12.2026)" % pid)
             elif not pid and "paeds" in p.get("flags", []):
                 continue  # paeds never enter the adult census from the AS list; listed in the Delta Report instead
             if roster and not newly and not p.get("once_only") and "paeds" not in p.get("flags", []) \
@@ -1779,8 +1783,9 @@ def main():
     sv_ok = n_sv > 0 and (not lists0.get("svc") or n_sv >= SLOT_KEEP * lists0["svc"])
     # Signed off is not gone (Chris 16.12.2026): a record removed in the app (a sign-off) is followed off the ID list, in
     # cs_id_offlist, until it disappears from every patient source; its absence is counted like a census patient's
+    # a record already archived (archive note sent) or registered was closed before this rule: it stays frozen
     so_cands = sorted(pid for pid, r in reg.p.items() if pid not in census and app_removed(r) and not r.get("so_gone")
-                      and not r.get("superseded_by"))
+                      and not r.get("superseded_by") and not r.get("archive_note_sent") and not r.get("registered"))
     absent = {k: list(v) for k, v in abs0.items() if (k in census or k in so_cands) and _ok_abs(v)}
     bad_abs = sorted(str(k) for k, v in abs0.items() if not _ok_abs(v))
     if bad_abs or (raw_abs is not None and not isinstance(raw_abs, dict)):

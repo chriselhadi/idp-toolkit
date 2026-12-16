@@ -326,7 +326,8 @@ run (and reuses the record its first run opened).
   leaves the ID list on the next run`; the next run archives it `removed by a fellow in the app (plan note
   signed off <date>)`. Other departure words (discharged, went home ...) stay one `[membership]` plan note
   question. An update email still never removes (14.12.2026): only the app's own files do.
-- Signed off is not gone: a record removed in the app today, or removed earlier and carried today by a patient
+- Signed off is not gone: a record removed in the app today, or removed earlier (not yet archived: no archive
+  note sent, not registered) and carried today by a patient
   source (any handoff row, dated or not; today's AS list, any order; an update email line that is not a
   sign-off line; a roster line), is listed in `census.cs_id_offlist` with `doc` = `signed off` (a SIGNED_OFF
   line, the final ID plan only, at the Recap foot), flag `signed off: <pid> removed in the app <dd/mm>, still
@@ -339,7 +340,9 @@ run (and reuses the record its first run opened).
 - AS newcomer: a patient new on today's AS list is added only for orders repeated within 48 hours: a standing
   order, or two distinct once-only orders of the same drug (today's list, or yesterday's and today's
   together) starting at most 2 calendar days apart (distinct: another order number, else another start date
-  or description). A single once-only order stays in `census.single_dose` (`match.as_repeated`).
+  or description). A single once-only order stays in `census.single_dose` (`match.as_repeated`). Once-only
+  orders given day after day are added once (no daily `added` or (new)); for a patient removed in the app they
+  are one re-add question per removal.
 
 **Absence drop (Chris 10.12.2026, match.py: "drop every patient dropped from the app. Otherwise, yes, 2 runs").**
 A census patient on none of today's patient sources on 2 complete runs in a row is dropped on the second.

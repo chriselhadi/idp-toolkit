@@ -299,6 +299,31 @@ ok("as_standing_new", len(added(o)) == 1, o["census"])
 ok("as_repeated_unit", match.as_repeated(NEWP([order("X", 2, once=True, no="1"), order("X", 3, once=True, no="2")]))
    and not match.as_repeated(NEWP([order("X", 2, once=True, no="1")]))
    and not match.as_repeated(NEWP([order("X", 2, once=True, no="1"), dict(order("X", 2, once=True, no="2"), valid_from="")])))
+# once-only orders given day after day: added once, never "added" again on the next days (no daily (new))
+prev_d = "as_two_lists"
+for n in (3, 4):
+    o = run_match("as_daily_d%d" % n, prev_d, n, roster=RO_SO, asl=[AK, NEWP([order("Ceftriaxone", n, once=True, no="B%d" % n)])],
+                  yday={"list_date": iso(n - 1), "patients": [AK, NEWP([order("Ceftriaxone", n - 1, once=True, no="B%d" % (n - 1))])]})
+    prev_d = "as_daily_d%d" % n
+    np_ = added(o)
+    ok("as_daily_once_only_not_added_again_d%d" % n, len(np_) == 1 and not has(o, "new on today's AS list, added")
+       and not has(o, "AS once-only orders repeated") and o["pats"][np_[0]]["new"] is False, (o["flags"], o["census"]))
+# a patient removed in the app with once-only orders every day: one re-add question per removal, not one a day
+prev_r, asked = "app_rm", []
+for n in (2, 3, 4):
+    o = run_match("as_removed_daily_d%d" % n, prev_r, n, roster=RO,
+                  asl=[AK, as_pt(SO_NAME, "900003", "703", [order("Vanco", n, once=True, no="H%d" % n)])],
+                  yday={"list_date": iso(n - 1), "patients": [AK, as_pt(SO_NAME, "900003", "703", [order("Vanco", n - 1, once=True, no="H%d" % (n - 1))])]})
+    prev_r = "as_removed_daily_d%d" % n
+    asked.append([q["evidence"] for q in o["q"] if q.get("pid") == "P0003"])
+ok("as_removed_daily_asked_once", asked == [["as"], [], []] and "P0003" not in o["census"], asked)
+# a record removed and already archived (archive note sent) before this rule: frozen, never signed off again
+ARC = dict(P0(), P0003=dict(rec(SO_NAME, "900003", "703", active=False), archived=iso(-10), removed_at=at(-10),
+                            archived_reason="removed by a fellow in the service list (%s)" % iso(-10), archive_note_sent=iso(-9)))
+o = run_match("archived_old", ARC, 1, roster=RO, wards=fill(1) + [OLD_ROW], extra_state=dict(S_HIST))
+ok("archived_removal_not_signed_off", "P0003" not in o["off"] and not has(o, "signed off") and not o["state"]["patients"]["P0003"].get("signed_off"),
+   (o["off"], o["flags"]))
+
 # a patient removed in the app: repeated orders new on the list are a re-add question, never a way back
 o = run_match("as_removed_repeat", "app_rm", 2, roster=RO, asl=[AK, as_pt(SO_NAME, "900003", "703", [order("Vanco", 2, once=True, no="G2")])],
               yday={"list_date": iso(1), "patients": [AK, as_pt(SO_NAME, "900003", "703", [order("Vanco", 1, once=True, no="G1")])]})
