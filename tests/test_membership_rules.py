@@ -351,11 +351,19 @@ REVIEW_PHRASES = [  # 101 probe phrases of the third review of PR 70 (16.12.2026
     ('Signed off for now', True),
     ('ID consult signed off', True),
 ]
-# 7 review phrases the reviewed detector still reads against the probe's wish (2 removals, 5 missed sign-offs): pinned
-# here as the detector reads them today, so a change shows up; open points for Chris and the coordinator
-KNOWN_GAPS = {"Signed off, f/u BCx": True, "Signed off, but continue to monitor": True, "Fellow signed off": False,
-              "Attending signed off": False, "Dr X signed off": False, "ID signed off after discussion with team": False,
-              "Signed off pending nothing": False}
+# follow-up and monitoring words cancel a sign-off in their sentence (coordinator 16.12.2026: "Signed off, f/u BCx" and
+# "Signed off, but continue to monitor" are the plan note question, never a removal)
+PHRASES += [("Signed off, continue monitoring", False), ("Signed off, continue to monitor CRP", False),
+            ("Signed off, follow-up cultures", False), ("Signed off; f/u in ID clinic in 2 weeks", True),
+            ("ID signed off. Needs outpatient follow up", True), ("Signed off. F/u BCx", True)]
+# review phrases the detector reads against the probe's wish, all as a missed sign-off (the plan note question, the
+# cheap direction): pinned here as read today, so a change shows up. The subject list is not widened (Fellow,
+# Attending, Dr, after discussion, pending nothing), and an outpatient or clinic follow-up in the same sentence now
+# cancels too ("Signed off, will follow up in clinic")
+KNOWN_GAPS = {"Fellow signed off": False, "Attending signed off": False, "Dr X signed off": False,
+              "ID signed off after discussion with team": False, "Signed off pending nothing": False,
+              "Signed off, will follow up in clinic": False, "Signed off, will f/u as outpatient": False,
+              "Signed off, outpatient follow-up with ID": False, "Signed off, followup PRN": False}
 bad = [(t, w) for t, w in PHRASES + [x for x in REVIEW_PHRASES if x[0] not in KNOWN_GAPS] if match.plan_signed_off(t) is not w]
 ok("plan_signed_off_phrases", not bad and len(REVIEW_PHRASES) == 101, bad)
 gaps = [(t, w) for t, w in KNOWN_GAPS.items() if match.plan_signed_off(t) is not w]
