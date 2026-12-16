@@ -54,6 +54,21 @@ def without_email_removals(src):
         src = src.replace(line, line[:len(line) - len(line.lstrip())] + "if False:   # pinned_tree: no email removals (14.12.2026)\n")
     return src
 
+# Chris 16.12.2026 (membership rules): the AS snapshot keeps each order's drug, once, start and number, for the repeat
+# test of the AS newcomer. An old state_io.py gets the same snapshot line, so the state an old commit writes is the
+# state this code writes (the same bytes, the same state parts) and each older differential still compares its own change.
+OLD_SNAPSHOT = '{k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")} for p in as_today["patients"]]}'
+NEW_SNAPSHOT = ('dict({k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")}, '
+                'orders=[{k: o.get(k) for k in ("drug", "once", "valid_from", "order_no")} for o in (p.get("orders") or []) if isinstance(o, dict) and o.get("once")]) '
+                'for p in as_today["patients"]]}')
+
+
+def with_snapshot_orders(src):
+    """An old state_io.py with the AS snapshot line of 16.12.2026 (orders kept); unchanged when the old line is not
+    there exactly once (this change or later)."""
+    return src.replace(OLD_SNAPSHOT, NEW_SNAPSHOT) if src.count(OLD_SNAPSHOT) == 1 else src
+
+
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
 
@@ -86,6 +101,8 @@ def extract(repo, commit, dest, paths=("idp/idp",), synthetic="user@example.inva
                     continue                     # a binary file that names an address: left out
             if m.name == "idp/idp/match.py" and not email_removals:
                 b = without_email_removals(b.decode("utf-8")).encode("utf-8")
+            if m.name == "idp/idp/state_io.py":
+                b = with_snapshot_orders(b.decode("utf-8")).encode("utf-8")
             p = os.path.join(dest, m.name)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             open(p, "wb").write(b)
@@ -149,7 +166,7 @@ def without_short_points(outputs):
             j = out.index("NN | file | target | calls | verify")
             out.insert(j + 1, "(nothing to write)")
         res[ik] = "\n".join(out).encode("utf-8")
-    return res
+    return without_absence_keys(res)   # and the absence keys and the membership rules of 16.12.2026 (every differential)
 
 
 CULTURE_CARD_LINE = re.compile(rb'^(?:<div style="color:#c00000">)?!! (?:Culture|Test) not')
@@ -304,13 +321,97 @@ def _drop_key(x, key):
     return x
 
 
+MEMBERSHIP_RULE_KEYS = ("signed_off", "so_gone", "superseded_by", "readmitted_from")   # record fields of 16.12.2026
+MEMBERSHIP_RULE_FLAGS = ("signed off: ", "signed off, absent: ", "gone: ", "signed off in the app plan ",
+                         "AS once-only orders repeated within 48h: ")
+
+
+_SNAP_ORDERS = re.compile(r',"orders":(?:null|\[(?:\{[^{}]*\}(?:,\{[^{}]*\})*)?\])')
+
+
+def _jd(o):
+    return json.dumps(o, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def without_membership_rules(outputs):
+    """{relpath: bytes} with what Chris's membership rules of 16.12.2026 add taken out, for a differential against a
+    commit before them: the signed-off entries of census cs_id_offlist (doc 'signed off') and their OFFLIST packet
+    blocks, the flags signed off:, signed off, absent:, gone:, signed off in the app plan, AS once-only orders repeated,
+    the 'gone' membership items, the record fields signed_off, so_gone, superseded_by, readmitted_from (state files and
+    census patients) and the NEW ADMISSION packet line. A file without any of them comes back unchanged."""
+    res = {}
+    for k, v in outputs.items():
+        b = os.path.basename(k)
+        try:
+            if b == "census.json" and (b'"signed off"' in v or b'"readmitted_from"' in v):
+                o = json.loads(v.decode("utf-8"))
+                o["cs_id_offlist"] = [x for x in o.get("cs_id_offlist") or [] if x.get("doc") != "signed off"]
+                for r in o.get("patients") or []:
+                    r.pop("readmitted_from", None)
+                v = _jd(o)
+            elif b == "membership_q.json" and b'"gone"' in v:
+                v = _jd([x for x in json.loads(v.decode("utf-8")) if x.get("kind") != "gone"])
+            elif re.search(r"(^|/)state_parts/part\d+\.txt$", k) and b'"orders":[' in v:
+                # the packed state: the AS snapshot's orders (16.12.2026) out of the as_history and as_snapshot lines
+                t = v.decode("utf-8").split("\n")
+                t = [_SNAP_ORDERS.sub("", l) if l.startswith(('{"list_date"', '"as_snapshot":')) else l for l in t]
+                v = re.sub(r"sha256=[0-9a-f]{64}", "sha256=-", "\n".join(t)).encode("utf-8")
+            elif b in ("state_matched.json", "state_new.json") and (any(('"%s"' % f).encode() in v for f in MEMBERSHIP_RULE_KEYS)
+                                                                    or b'"orders"' in v):
+                o = json.loads(v.decode("utf-8"))
+                for h in ([o.get("as_snapshot")] + list(o.get("as_history") or [])):   # the snapshot's orders (16.12.2026)
+                    for q in ((h or {}).get("patients") or []) if isinstance(h, dict) else []:
+                        if isinstance(q, dict):
+                            q.pop("orders", None)
+                so = {p for p, r in (o.get("patients") or {}).items() if isinstance(r, dict) and r.get("signed_off")}
+                sl = o.get("absent_slots") if isinstance(o.get("absent_slots"), dict) else {}
+                for m in (sl, (sl.get("_was") or {}).get("sl") if isinstance(sl.get("_was"), dict) else None):
+                    if isinstance(m, dict) and isinstance(m.get("_docs"), dict):   # a signed-off record's doc memory
+                        for p in so:
+                            m["_docs"].pop(p, None)
+                        if not m["_docs"]:
+                            m.pop("_docs")
+                for ar in (o.get("absent_runs"), ((sl.get("_was") or {}).get("runs") if isinstance(sl.get("_was"), dict) else None)):
+                    if isinstance(ar, dict):   # and its absence count
+                        for p in so:
+                            ar.pop(p, None)
+                if isinstance(o.get("absent_runs"), dict) and not o["absent_runs"]:
+                    o.pop("absent_runs")
+                for r in (o.get("patients") or {}).values():
+                    for f in MEMBERSHIP_RULE_KEYS:
+                        r.pop(f, None)
+                    if isinstance(r.get("run_prev"), dict):
+                        for f in MEMBERSHIP_RULE_KEYS:
+                            r["run_prev"].pop(f, None)
+                v = _jd(o)
+            elif b == "flags.txt":
+                t = v.decode("utf-8").split("\n")
+                v = "\n".join(l for l in t if not l.startswith(MEMBERSHIP_RULE_FLAGS)).encode("utf-8")
+            elif b == "packets.txt" and (b"| signed off in the app " in v or b"--- NEW ADMISSION after sign-off" in v):
+                t, keep, skip = v.decode("utf-8").split("\n"), [], False
+                for l in t:
+                    if l.startswith("=== OFFLIST ") and " | signed off in the app " in l:
+                        skip = True
+                    if skip:
+                        skip = l != ""
+                        continue
+                    if not l.startswith("--- NEW ADMISSION after sign-off"):
+                        keep.append(l)
+                v = "\n".join(keep).encode("utf-8")
+        except (ValueError, AttributeError):
+            pass
+        res[k] = v
+    return res
+
+
 def without_absence_keys(outputs):
     """{relpath: bytes} with the absence count's top-level state keys (absent_runs, absent_slots; Chris 10.12.2026)
     taken out of state_matched.json and state_new.json, which are re-dumped (sorted keys, compact) on every side, and of
     the packed state parts (their lines out, the sha256 values masked, the manifest's sizes and sha256 values left out
-    on every side), for a differential against a commit before them; every other file unchanged."""
+    on every side), for a differential against a commit before them; every other file unchanged. It also takes out
+    what the membership rules of 16.12.2026 add (without_membership_rules): every differential passes here."""
     res = {}
-    for k, v in outputs.items():
+    for k, v in without_membership_rules(outputs).items():
         if os.path.basename(k) in ("state_matched.json", "state_new.json"):
             try:
                 o = json.loads(v.decode("utf-8"))

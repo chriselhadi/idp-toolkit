@@ -56,6 +56,9 @@ _spec = importlib.util.spec_from_file_location("idp10", os.path.join(HERE, "idp1
 I = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(I)
 clean, ddmm, jload, sheet_safe = I.clean, I.ddmm, I.jload, I.sheet_safe
 _dm = I._dm   # datamodel (stage 2, 10.12.2026): the Segments column reads the line with parse_abx
+_sspec = importlib.util.spec_from_file_location("state_io", os.path.join(HERE, "state_io.py"))
+_SIO = importlib.util.module_from_spec(_sspec); _sspec.loader.exec_module(_SIO)
+signed_off_open = _SIO.signed_off_open   # Chris 16.12.2026: one definition (signed off, followed, not gone, not closed)
 
 AMS33 = I.REG_HEADER[2:]
 TABS = {
@@ -497,6 +500,10 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10):
         if pid in cen or rec.get("active"):
             pts.append((pid, rec, "Active"))
         elif rec.get("archive_note_sent") and on_service_once(rec):
+            pts.append((pid, rec, departed_status(rec, today)))
+        elif signed_off_open(rec):
+            # Chris 16.12.2026: signed off is not gone. The record is followed off the ID list and its archive note waits
+            # (state_io), so it keeps its Feed row, departed: Off service (no archive note yet), never removed and re-added
             pts.append((pid, rec, departed_status(rec, today)))
     # departed records enter the feed when they leave (last 3 days) or, older ones, at most `backlog` a day (oldest first)
     recent = (dt.date.fromisoformat(today) - dt.timedelta(days=3)).isoformat()

@@ -412,6 +412,9 @@ python3 "$T/tests/test_no_email_removals.py" "$I" "$W/no_email_removals" "$D1" "
 # ---------------- Short Points, the IDP Feed tab the AMS app reads (Chris 16.12.2026): gate, op, vs the code before it ----------------
 python3 "$T/tests/test_short_points.py" "$I" "$W/short_points" "$W/stages/stage" || fail short_points "tests/test_short_points.py failed"
 
+# ---------------- Membership rules (Chris 16.12.2026): sign-off by app or plan text, signed off is not gone, AS newcomer, readmission ----------------
+python3 "$T/tests/test_membership_rules.py" "$I" "$W/membership_rules" || fail membership_rules "tests/test_membership_rules.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 

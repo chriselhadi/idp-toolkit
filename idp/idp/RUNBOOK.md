@@ -311,9 +311,54 @@ order, an update email or the roster: each of these is evidence, and the record 
 `[membership] ... removed in the app <dd/mm>; <evidence>: kept off the list; re-add?` run item per run
 (the strongest evidence first: handoff row, AS order, update email, roster line), each kind once per
 removal (memos `asked_<kind>` / `asked_<kind>_on`, set at the end of the run from the questions sent). The
-way back is a re-add in the app: a service list `patients[]` entry updated after the removal
-(`re-entered: <pid> re-added in the app ...`). A same-day re-run from the run's own state restores the
-removal fields first (`run_prev`), so it repeats the run.
+way back is a re-add in the app: a service list `patients[]` entry updated after the removal. Since
+16.12.2026 that is a NEW admission (Chris: a patient back after a sign-off is a new consult or under our
+care, never a continuation): the earlier record is closed (`superseded_by`, skipped by name, MRN and service
+list matching) and a new pid opens (`readmitted_from`), with `re-entered: <new pid> re-added in the app
+(service list <date>): a new admission after sign-off (earlier stay <old pid>, signed off <dd/mm>)`. A
+same-day re-run from the run's own state restores the removal fields first (`run_prev`), so it repeats the
+run (and reuses the record its first run opened).
+
+**Membership rules (Chris 16.12.2026, match.py, state_io.py).**
+- Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed
+  out") said by ID is an app removal on the NEXT run. It does not count under a negation or condition word in its
+  sentence (not, never, no, nobody, if, once, when, until, unless, before, be, plan to; after it: pending, awaiting,
+  until, after, unless, tomorrow, previously, in error, on hold, wrong patient, reversed, f/u, follow up,
+  continue to monitor or continue monitoring in the sentence, if, when,
+  once only up to the next comma, so "Signed off, call back if fever" counts), when the sentence ends in "?", with
+  "no" right after it ("signed off: no"), after "by <service>" or "from <service>" other than ID ("Signed off from
+  ID perspective" counts), with a non-ID subject ("Surgery signed off"), or when the same note later says ID is
+  involved again (re-consulted, re-involved, re-opened, new consult, consulted or seen again, still or continue to
+  follow, resumed, restarted, readmitted, back on or under ID, and the like). So "Signed off, f/u BCx" and
+  "Signed off, but continue to monitor" are the question, never a removal. Known gaps, all the cheap direction
+  (they become the question, pinned in tests/test_membership_rules.py): "Fellow signed off", "Attending signed
+  off", "Dr X signed off", "ID signed off after discussion with team", "Signed off pending nothing", and an
+  outpatient or clinic follow-up in the same sentence ("Signed off, will follow up in clinic", "Signed off, will
+  f/u as outpatient"); a follow-up in the next sentence ("Signed off. F/u BCx") still counts. A note dated today (Beirut) waits, flag `signed off in the app plan <dd/mm>:
+  <name> (<pid>) leaves the ID list on the next run`; the next run archives it `removed by a fellow in the app (plan
+  note signed off <date>)`. Text that does not count, and other departure words, stay one `[membership]` plan note
+  question. A note under a pid closed by a readmission follows `superseded_by`. An update email still never removes
+  (14.12.2026): only the app's own files do.
+- Signed off is not gone: a record removed in the app today, or removed earlier (not yet archived: no archive
+  note sent, not registered) and carried today by a patient
+  source (any handoff row, dated or not; today's AS list, any order; an update email line that is not a
+  sign-off line; a roster line), is listed in `census.cs_id_offlist` with `doc` = `signed off` (a SIGNED_OFF
+  line, the final ID plan only, at the Recap foot), flag `signed off: <pid> removed in the app <dd/mm>, still
+  in <sources>`; never on the census, the ID list or roster_out. No day limit. Absent from every source: flag
+  `signed off, absent: ...`, counted like the absence drop from the run after the removal; after 2 counting
+  runs `gone: <name> (<pid>): signed off <dd/mm>, absent 2 runs ...` and one settled run item `[note] Signed
+  off, absent from every patient source (settled): ...`; then frozen (`so_gone`). The archive note (and so the
+  Register leaving entry) waits until then; the record is never purged meanwhile, keeps its final `id_plan` in
+  the slimmed state, and keeps its Feed Patients row as `Off service` (idp11). The Register and the Feed are never
+  membership sources. The Register is the primary database (Chris 16.12.2026): when a current admission does not add
+  up, the run consults it every time before deciding. That is spec only: match.py reads no Register data.
+- AS newcomer: a patient new on today's AS list is added only for orders repeated within 48 hours: a standing
+  order, or two distinct once-only orders of the same drug (today's list, or yesterday's and today's
+  together; without in/as_yday.json, the state's AS snapshot, which keeps each ONCE-ONLY order's drug, once,
+  start and number: standing orders are left out to keep the state small) starting on DIFFERENT calendar dates at most 2 days apart (the same day is one dose event) (distinct: another order number, else another start date
+  or description). A single once-only order stays in `census.single_dose` (`match.as_repeated`). Once-only
+  orders given day after day are added once (no daily `added` or (new)); for a patient removed in the app they
+  are one re-add question per removal.
 
 **Absence drop (Chris 10.12.2026, match.py: "drop every patient dropped from the app. Otherwise, yes, 2 runs").**
 A census patient on none of today's patient sources on 2 complete runs in a row is dropped on the second.

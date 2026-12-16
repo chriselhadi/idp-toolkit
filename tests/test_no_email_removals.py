@@ -247,13 +247,15 @@ if OLD and OFF:
     ok("d1_old_signoff_removed", "signed off" in (removed(old["b_signoff"], "P0002") or [""])[0]
        and "signed out" in (removed(old["b_signoff"], "P0003") or [""])[0], old["b_signoff"]["flags"])
     for k in CASES:
-        o, n = tree_outputs(old[k]["dir"]), tree_outputs(NEW[k]["dir"])
+        # what the membership rules of 16.12.2026 add (a signed-off entry for an app removal) is not this change's
+        o, n = (pinned_tree.without_membership_rules(tree_outputs(old[k]["dir"])),
+                pinned_tree.without_membership_rules(tree_outputs(NEW[k]["dir"])))
         exp = {"a_block": ["P0003"], "b_signoff": ["P0002", "P0003"]}.get(k, [])   # whom the old email rules removed
         diff, bad = only_pid(o, n, exp, [r["name"] for p, r in PTS().items() if p in exp])
         print("DIFF vs %s (%s): %d files compared, %d differ (%s), %d not about %s"
               % (ref[:7], k, len(set(o) | set(n)), len(diff), ", ".join(diff), len(bad), ", ".join(exp) or "anyone"))
         ok("d1_%s_only_the_email_removals" % k, not bad if exp else not diff, (diff, bad))
-        f = tree_outputs(off[k]["dir"])
+        f = pinned_tree.without_membership_rules(tree_outputs(off[k]["dir"]))
         ok("d1_%s_off_byte_identical" % k, f == n, sorted(x for x in set(f) | set(n) if f.get(x) != n.get(x)))
     # the e2e day-2 match: the day-2 email's roster block leaves RANIYA (P0010) out
     outs = {}

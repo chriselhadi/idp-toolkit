@@ -575,7 +575,10 @@ a1 = run_match("app_removed_today", "c_day1", 2, today_svc=APPRM)
 ok("app_removal_wins", "P0002" not in a1["census"] and match.app_removed(a1["state"]["patients"]["P0002"])
    and ab(a1) is None and not dropped(a1) and "absent_runs" not in a1["state"], (a1["flags"], a1["q"]))
 a2 = run_match("app_removed_later", "app_removed_today", 3)
-ok("app_removed_never_counted", ab(a2) is None and not a2["q"], (a2["q"], a2["state"].get("absent_runs")))
+# Chris 16.12.2026 (signed off is not gone): an app-removed patient is never counted as a census patient (no possibly
+# gone:, no dropped item); it is followed off the list as signed off, its own count starting the run after the removal
+ok("app_removed_never_counted", ab(a2) == [1, iso(3), iso(3)] and not a2["q"] and not any(f.startswith("possibly gone: P0002") for f in a2["flags"])
+   and any(f.startswith("signed off, absent: P0002") for f in a2["flags"]), (a2["q"], a2["state"].get("absent_runs")))
 OFF = dict(P0(), P0002=dict(rec(GW, "900002", "702", active=False), archived=iso(-2),
                             archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3)))
 a3 = run_match("app_removed_old", OFF, 1, extra_state=S_HIST)
@@ -802,7 +805,12 @@ man = open(os.path.join(pk, "manifest.json"), "rb").read()
 sm = json.dumps(dict(res[2]["state"]), sort_keys=True).encode()
 x = pinned_tree.without_absence_keys({"out/state_matched.json": sm, "out/state_parts/part1.txt": pt, "out/state_parts/manifest.json": man,
                                       "out/flags.txt": b"a\n"})
-plain = dict(res[2]["state"]); plain.pop("absent_runs", None); plain.pop("absent_slots", None)
+plain = json.loads(json.dumps(res[2]["state"])); plain.pop("absent_runs", None); plain.pop("absent_slots", None)
+for _r in (plain.get("patients") or {}).values():   # and the membership rule fields of 16.12.2026 (without_membership_rules)
+    for _f in pinned_tree.MEMBERSHIP_RULE_KEYS:
+        _r.pop(_f, None)
+    for _f in pinned_tree.MEMBERSHIP_RULE_KEYS:
+        (_r.get("run_prev") or {}).pop(_f, None)
 ok("without_absence_keys_state", json.loads(x["out/state_matched.json"]) == plain and b'"absent_' not in x["out/state_matched.json"])
 ok("without_absence_keys_parts", b'"absent_' in pt and b'"absent_' not in x["out/state_parts/part1.txt"] and b"sha256=-" in x["out/state_parts/part1.txt"]
    and "sha256" not in x["out/state_parts/manifest.json"].decode() and x["out/flags.txt"] == b"a\n")
