@@ -54,6 +54,21 @@ def without_email_removals(src):
         src = src.replace(line, line[:len(line) - len(line.lstrip())] + "if False:   # pinned_tree: no email removals (14.12.2026)\n")
     return src
 
+# Chris 16.12.2026 (membership rules): the AS snapshot keeps each order's drug, once, start and number, for the repeat
+# test of the AS newcomer. An old state_io.py gets the same snapshot line, so the state an old commit writes is the
+# state this code writes (the same bytes, the same state parts) and each older differential still compares its own change.
+OLD_SNAPSHOT = '{k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")} for p in as_today["patients"]]}'
+NEW_SNAPSHOT = ('dict({k: p.get(k) for k in ("mrn", "name", "room", "group", "drugs", "standing_drugs", "once_only")}, '
+                'orders=[{k: o.get(k) for k in ("drug", "once", "valid_from", "order_no")} for o in (p.get("orders") or []) if isinstance(o, dict)]) '
+                'for p in as_today["patients"]]}')
+
+
+def with_snapshot_orders(src):
+    """An old state_io.py with the AS snapshot line of 16.12.2026 (orders kept); unchanged when the old line is not
+    there exactly once (this change or later)."""
+    return src.replace(OLD_SNAPSHOT, NEW_SNAPSHOT) if src.count(OLD_SNAPSHOT) == 1 else src
+
+
 REAL = re.compile(r"[A-Za-z0-9._%+-]+@(?:[A-Za-z0-9-]+\.)*(?:gmail\.com|lau\.edu|laumcrh\.com)\b", re.I)
 
 
@@ -86,6 +101,8 @@ def extract(repo, commit, dest, paths=("idp/idp",), synthetic="user@example.inva
                     continue                     # a binary file that names an address: left out
             if m.name == "idp/idp/match.py" and not email_removals:
                 b = without_email_removals(b.decode("utf-8")).encode("utf-8")
+            if m.name == "idp/idp/state_io.py":
+                b = with_snapshot_orders(b.decode("utf-8")).encode("utf-8")
             p = os.path.join(dest, m.name)
             os.makedirs(os.path.dirname(p), exist_ok=True)
             open(p, "wb").write(b)
@@ -149,7 +166,7 @@ def without_short_points(outputs):
             j = out.index("NN | file | target | calls | verify")
             out.insert(j + 1, "(nothing to write)")
         res[ik] = "\n".join(out).encode("utf-8")
-    return res
+    return without_absence_keys(res)   # and the absence keys and the membership rules of 16.12.2026 (every differential)
 
 
 CULTURE_CARD_LINE = re.compile(rb'^(?:<div style="color:#c00000">)?!! (?:Culture|Test) not')
