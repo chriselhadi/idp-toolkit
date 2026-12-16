@@ -289,10 +289,9 @@ if MAIN:
     for who, sp in (("absent", None), ("present", STAGE_SP)):
         m1, m2, br = stage(MAIN, SX, sp), stage(MAIN, SX, sp), (b5 if sp is None else b)
         for st in ("build", "post"):
-            mo, bo = m1[st][1], br[st][1]
-            if st == "post":
-                bo = pinned_tree.without_short_points(bo)
-            noisy = {k for k in set(m1[st][1]) | set(m2[st][1]) if m1[st][1].get(k) != m2[st][1].get(k)}
+            # every side: a stage dir made by this code already holds a Short Points op from test_stages' post
+            mo, m2o, bo = (pinned_tree.without_short_points(x[st][1]) for x in (m1, m2, br))
+            noisy = {k for k in set(mo) | set(m2o) if mo.get(k) != m2o.get(k)}
             diff = sorted(k for k in set(mo) | set(bo) if k not in noisy and mo.get(k) != bo.get(k))
             print("DIFF vs %s (%s, file %s): %d files compared, %d time-stamped files left out (%s), %d differences"
                   % (ref[:7], st, who, len(set(mo) - noisy), len(noisy), ", ".join(sorted(noisy)), len(diff)))
