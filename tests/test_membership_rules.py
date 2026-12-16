@@ -453,6 +453,13 @@ c3 = run_match("reset_d3", "reset_d2", 3, roster=RO)
 ok("reset_counts_afresh", (c3["state"].get("absent_runs") or {}).get("P0003") == [1, iso(3), iso(3)] and "P0003" in c3["off"]
    and not [q for q in c3["q"] if q.get("kind") == "gone"], (c3["state"].get("absent_runs"), c3["q"]))
 
+# a record removed in the app on an earlier run (not archived yet, never signed off) and carried by no source: frozen
+QUIET = dict(P0(), P0003=dict(rec(SO_NAME, "900003", "703", active=False), archived=iso(-3), removed_at=at(-3),
+                              archived_reason="removed by a fellow in the service list (%s)" % iso(-3)))
+o = run_match("quiet_old_removal", QUIET, 1, roster=RO, extra_state=dict(S_HIST))
+ok("old_removal_without_source_stays_frozen", "P0003" not in o["off"] and not o["state"]["patients"]["P0003"].get("signed_off")
+   and "P0003" not in (o["state"].get("absent_runs") or {}), (o["off"], o["flags"]))
+
 # a record already in the Register is frozen, never signed off again
 REG = dict(P0(), P0003=dict(rec(SO_NAME, "900003", "703", active=False), archived=iso(-10), removed_at=at(-10),
                             archived_reason="removed by a fellow in the service list (%s)" % iso(-10), registered=True))

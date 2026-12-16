@@ -309,6 +309,9 @@ MEMBERSHIP_RULE_FLAGS = ("signed off: ", "signed off, absent: ", "gone: ", "sign
                          "AS once-only orders repeated within 48h: ")
 
 
+_SNAP_ORDERS = re.compile(r',"orders":(?:null|\[(?:\{[^{}]*\}(?:,\{[^{}]*\})*)?\])')
+
+
 def _jd(o):
     return json.dumps(o, ensure_ascii=False, separators=(",", ":"), sort_keys=True).encode("utf-8")
 
@@ -331,8 +334,18 @@ def without_membership_rules(outputs):
                 v = _jd(o)
             elif b == "membership_q.json" and b'"gone"' in v:
                 v = _jd([x for x in json.loads(v.decode("utf-8")) if x.get("kind") != "gone"])
-            elif b in ("state_matched.json", "state_new.json") and any(('"%s"' % f).encode() in v for f in MEMBERSHIP_RULE_KEYS):
+            elif re.search(r"(^|/)state_parts/part\d+\.txt$", k) and b'"orders":[' in v:
+                # the packed state: the AS snapshot's orders (16.12.2026) out of the as_history and as_snapshot lines
+                t = v.decode("utf-8").split("\n")
+                t = [_SNAP_ORDERS.sub("", l) if l.startswith(('{"list_date"', '"as_snapshot":')) else l for l in t]
+                v = re.sub(r"sha256=[0-9a-f]{64}", "sha256=-", "\n".join(t)).encode("utf-8")
+            elif b in ("state_matched.json", "state_new.json") and (any(('"%s"' % f).encode() in v for f in MEMBERSHIP_RULE_KEYS)
+                                                                    or b'"orders"' in v):
                 o = json.loads(v.decode("utf-8"))
+                for h in ([o.get("as_snapshot")] + list(o.get("as_history") or [])):   # the snapshot's orders (16.12.2026)
+                    for q in ((h or {}).get("patients") or []) if isinstance(h, dict) else []:
+                        if isinstance(q, dict):
+                            q.pop("orders", None)
                 so = {p for p, r in (o.get("patients") or {}).items() if isinstance(r, dict) and r.get("signed_off")}
                 sl = o.get("absent_slots") if isinstance(o.get("absent_slots"), dict) else {}
                 for m in (sl, (sl.get("_was") or {}).get("sl") if isinstance(sl.get("_was"), dict) else None):
