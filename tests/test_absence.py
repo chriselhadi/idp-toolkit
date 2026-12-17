@@ -811,6 +811,7 @@ for _r in (plain.get("patients") or {}).values():   # and the membership rule fi
         _r.pop(_f, None)
     for _f in pinned_tree.MEMBERSHIP_RULE_KEYS:
         (_r.get("run_prev") or {}).pop(_f, None)
+pinned_tree._strip_state(plain)   # and the IDP Feed schema 8 state keys (synth _wa, off_list; 17.12.2026, without_feed_tabs)
 ok("without_absence_keys_state", json.loads(x["out/state_matched.json"]) == plain and b'"absent_' not in x["out/state_matched.json"])
 ok("without_absence_keys_parts", b'"absent_' in pt and b'"absent_' not in x["out/state_parts/part1.txt"] and b"sha256=-" in x["out/state_parts/part1.txt"]
    and "sha256" not in x["out/state_parts/manifest.json"].decode() and x["out/flags.txt"] == b"a\n")
