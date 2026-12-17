@@ -848,7 +848,7 @@ def extra_read(nowdir, fname):
         if "error" in o or o.get("isError") or not ("values" in o or "range" in o):
             return None
         o = o.get("values") or []
-    if not isinstance(o, list):
+    if not isinstance(o, list) or not all(isinstance(r, list) for r in o):   # a tool-result wrapper is no read
         return None
     v = [[bare("" if c is None else str(c)) for c in r] for r in o if isinstance(r, list)]
     return v if v and any(c.strip() for c in v[0]) else ([] if not any(any(c.strip() for c in r) for r in v) else v)

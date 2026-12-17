@@ -221,7 +221,9 @@ def tab8_problem(p):
     """A schema 8 tab read once schema 8 is live: present and a get_values result (an empty tab is a read: the feed writes
     its header); missing, an error text or an error result is not. The text says how to recover a tab that is absent."""
     o = jload(p, "BAD") if os.path.isfile(p) else None
-    if isinstance(o, dict) and not ("error" in o or o.get("isError")) and ("values" in o or "range" in o) or isinstance(o, list):
+    rows = (o.get("values") or []) if isinstance(o, dict) and not ("error" in o or o.get("isError")) and ("values" in o or "range" in o) \
+        else (o if isinstance(o, list) else None)
+    if isinstance(rows, list) and all(isinstance(r, list) for r in rows):   # a list of rows; a tool-result wrapper is not
         return None
     return ("%s (schema 8 tab; absent on the feed after a migration day that stopped part way: get_spreadsheet, "
             "update_spreadsheet addSheet as idp11 EXTRA_TABS gives its grid, save its read and run again)"
@@ -1264,7 +1266,7 @@ def write_post_ops(a, S):
     fe = [e for e in entries if e[1].endswith("_feed_ops.json")]
     if first and fe:   # schema 8: before op 1 of the feed ops (nothing written yet: post can still run again)
         L += ["", "FEED TABS (before op 1 of %s; nothing is written yet): load the tool with ToolSearch "
-              "select:mcp__Google_Sheets__update_spreadsheet,mcp__Google_Sheets__batch_clear_values (used only here and for "
+              "select:mcp__Google_Sheets__update_spreadsheet,mcp__Google_Sheets__batch_clear_values (the second one only for "
               "Short Points), get_spreadsheet on the IDP Feed, then each line below" % fe[0][1]]
         if getattr(a, "feed_grid", ""):   # one time: the migration widens a 28 column grid
             L += ["Feed Patients grid (one time; nothing to do once it has 30 columns): " + a.feed_grid[len("FEED GRID: "):]]

@@ -214,6 +214,16 @@ rc, o = feed(n8, P("f3", "o3e"))
 ok("f3_error_text_read_is_not_a_read", rc == 1 and "Traceback" not in o and "as_list.json not read" in o, o)
 rc, o = feed(n8, P("f3", "o3f"), strict=False)
 ok("f3_error_text_read_not_strict", rc == 0 and "Traceback" not in o and "FEED TAB Feed AS List" in o, o)
+# a read saved as the raw tool-result wrapper (an error, or a good read left wrapped) is no read: never an empty read
+# that would write the header at A1 and today's rows from row 2 over the log (re-review 17.12.2026)
+for k, wrap in enumerate(([{"type": "text", "text": "Error: Unable to parse range: 'Feed AS List'!A1:M50000"}],
+                          [{"type": "text", "text": json.dumps({"range": "x", "values": [X.EXTRA_TABS["Feed AS List"][0]]})}],
+                          {"range": "x", "values": [{"type": "text"}]})):
+    J(os.path.join(n8, "as_list.json"), wrap)
+    od = P("f3", "o3w%d" % k)
+    rc, o = feed(n8, od)
+    ok("f3_wrapper_read_is_not_a_read_%d" % k, X.extra_read(n8, "as_list") is None and RUN.tab8_problem(os.path.join(n8, "as_list.json"))
+       and rc == 1 and "as_list.json not read" in o and not os.path.exists(os.path.join(od, "tab_as_list_ops.json")), o)
 J(os.path.join(n8, "as_list.json"), {"error": "x", "values": []})
 ok("f3_error_result_is_not_a_read", X.extra_read(n8, "as_list") is None)
 J(os.path.join(n8, "as_list.json"), {"range": "'Feed AS List'!A1:M50000", "majorDimension": "ROWS"})
