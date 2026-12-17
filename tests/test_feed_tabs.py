@@ -444,6 +444,11 @@ idx7 = open(os.path.join(SY, "out", "post_ops", "INDEX.txt")).read() if r.return
 ok("f8_schema7_read_post_ok_tab_block", r.returncode == 0 and "\nFEED TABS (3 tab(s) not read): NN | file | first\n" in idx7
    and "FIRST see FEED TABS below; then chkw" in idx7 and "do NOT write this file" in idx7
    and "  feed: FEED NOTE: the Feed Patients read has no" in r.stdout, r.stdout[-1500:] + idx7[-1500:])
+# the migration day: AC and AD may lie past a 28 column grid; the writer widens it first (appendDimension)
+ok("f8_schema7_read_grid_line", "\n01 | 01_feed_ops.json | IDP Feed <id: spec section 2> | 5 call(s) | FIRST see FEED PATIENTS GRID below; then chkw" in idx7
+   and "\nFEED PATIENTS GRID (01_feed_ops.json): before op 1 of the feed ops the writer runs get_spreadsheet on the feed; "
+       "'Feed Patients' gridProperties.columnCount under 30: update_spreadsheet {\"appendDimension\"" in idx7
+   and "FEED PATIENTS GRID" not in idx, idx7[:3000])
 # schema 8 live and a new tab read missing: the run.py gate stops prep and post
 SZ = P("stage8")
 shutil.copytree(SX, SZ)

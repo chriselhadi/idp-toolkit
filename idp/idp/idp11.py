@@ -946,6 +946,10 @@ def cmd_feed(a):
         print("FEED NOTE: the Feed Patients read has no 'Updates other' and 'Listed since' header: today's ops migrate the tab "
               "to schema 8 (header, AC and AD of every row, no Feed Changes rows for them); read 'Feed Patients'!A1:AD5000 from "
               "now on (a read to AB makes every run a migration and AC, AD changes are never logged)")
+        print("FEED GRID: before op 1 of the feed ops the writer runs get_spreadsheet on the feed; 'Feed Patients' "
+              "gridProperties.columnCount under %d: update_spreadsheet {\"appendDimension\": {\"sheetId\": <its sheetId>, "
+              "\"dimension\": \"COLUMNS\", \"length\": <%d minus that count>}} first (AC and AD lie past a 28 column grid)"
+              % (len(TABS["Feed Patients"][0]), len(TABS["Feed Patients"][0])))
     return 0
 
 

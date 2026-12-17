@@ -936,6 +936,7 @@ def post(a, S):
                         "--strict", "--as-today", S.opt("in", "as_today.json"), "--delta", S.opt("out", "delta.json"),
                         "--new-to-service", S.opt("out", nts)], ok="FEED OPS")
     a.feed_tab_lines = [l for l in (fo or "").splitlines() if l.startswith("FEED TAB ")]   # schema 8 tabs not read
+    a.feed_grid = next((l for l in (fo or "").splitlines() if l.startswith("FEED GRID: ")), "")   # the migration day
     for l in (fo or "").splitlines():
         if l.startswith(("FEED TABS: ", "FEED NOTE: ")):
             S.note("feed", l)
@@ -1122,7 +1123,7 @@ def write_post_ops(a, S):
 
     feed_ops = jload(S.p("out", "feed", "ops.json"), []) or []
     ntab = sum(1 for _, f, _ in FEED_TAB_FILES if jload(S.p("out", "feed", "tab_%s_ops.json" % f), []))
-    add("feed_ops", "feed", feed_ops, chk + "; after the last op re-read the six tabs (" + "; ".join(FEED_READS) +
+    add("feed_ops", "feed", feed_ops, ("FIRST see FEED PATIENTS GRID below; then " if getattr(a, "feed_grid", "") else "") + chk + "; after the last op re-read the six tabs (" + "; ".join(FEED_READS) +
         ") and run idp11.py feedcheck out/feed/feed_desired.json in/feed_now --date %s: FEED MATCH (its Meta op is replaced by %02d)"
         % (D, 2 + ntab if feed_ops else 1 + ntab))
     # schema 8 tabs (Chris 17.12.2026): right after the feed ops and before Feed Schema and Meta (Meta last_run is the 'feed
@@ -1234,6 +1235,9 @@ def write_post_ops(a, S):
                                                                             rows - 1, "y" if rows == 2 else "ies")]
         if getattr(a, "short_points_tab", ""):   # the tab may not exist yet, or was not read
             L += ["SHORT POINTS (%s): %s" % (sp[0][1], a.short_points_tab[len("SHORT POINTS TAB: "):])]
+    fe = [e for e in entries if e[1].endswith("_feed_ops.json")]
+    if getattr(a, "feed_grid", "") and fe:   # schema 8 migration day: AC, AD may lie past the tab's grid
+        L += ["", "FEED PATIENTS GRID (%s): %s" % (fe[0][1], a.feed_grid[len("FEED GRID: "):])]
     unread = [(nn, f, tab) for nn, f, tab in tab_entries if tab in tl]
     if unread:   # schema 8 tabs not read (the first schema 8 run creates them): what the writer does before their ops
         L += ["", "FEED TABS (%d tab(s) not read): NN | file | first" % len(unread)] + \

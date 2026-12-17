@@ -995,7 +995,10 @@ Every fact the five emails state is also in the IDP Feed in structured form; the
   on Active rows only. `SCHEMA_VERSION` 8; Feed Schema rows and the Meta `tabs` note name the new columns and tabs.
   Step 14 reads `'Feed Patients'!A1:AD5000`. The first run at schema 8 (a read with no AC/AD header) writes the header
   and the AC, AD cells of every row that has them, once, with no Feed Changes rows, and prints `FEED NOTE` (a read
-  still ending at AB makes every run such a migration: header and rows rewritten, AC/AD changes never logged).
+  still ending at AB makes every run such a migration: header and rows rewritten, AC/AD changes never logged). That
+  day INDEX.txt also has a FEED PATIENTS GRID line (the 01 row says `FIRST see FEED PATIENTS GRID below`):
+  `get_spreadsheet`, and a 'Feed Patients' grid under 30 columns is widened first (`update_spreadsheet`
+  `appendDimension` COLUMNS), since AC and AD lie past a 28 column grid.
 - **Three new tabs**, outside the diffed tabs (no Feed Changes rows), written by post right after `01_feed_ops.json`
   and before Feed Schema and Meta (Meta `last_run` stays the "feed complete" signal):
   - `Feed WA` (`pid | No | Issue | Kind | Text | Updated`, read `A1:F5000`, rewritten whole): the synthesis WA lines of
