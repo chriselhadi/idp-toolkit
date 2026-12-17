@@ -217,6 +217,17 @@ def schema8_live(d):
     return bool(v) and isinstance(v[0], list) and {"Updates other", "Listed since"} <= {str(x).strip() for x in v[0]}
 
 
+def tab8_problem(p):
+    """A schema 8 tab read once schema 8 is live: present and a get_values result (an empty tab is a read: the feed writes
+    its header); missing, an error text or an error result is not. The text says how to recover a tab that is absent."""
+    o = jload(p, "BAD") if os.path.isfile(p) else None
+    if isinstance(o, dict) and not ("error" in o or o.get("isError")) and ("values" in o or "range" in o) or isinstance(o, list):
+        return None
+    return ("%s (schema 8 tab; absent on the feed after a migration day that stopped part way: get_spreadsheet, "
+            "update_spreadsheet addSheet as idp11 EXTRA_TABS gives its grid, save its read and run again)"
+            % ("missing" if o is None else "not a read"))
+
+
 def read_problem(p):
     """None when p is a get_values result with at least a header row; else why not."""
     if not os.path.isfile(p):
@@ -238,8 +249,10 @@ def gate_reads(S, step, d, names=FEED_TABS):
     if not os.path.isdir(d) or not os.listdir(d):
         S.fail(step, "%s is %s: read every feed tab first (%s); no write op is emitted for a tab whose read is missing"
                % (rel, "empty" if os.path.isdir(d) else "missing", ", ".join(n + ".json" for n in names)))
-    names = tuple(names) + (SCHEMA8_TABS if schema8_live(d) and names == FEED_TABS else ())
-    bad = [(n, read_problem(os.path.join(d, n + ".json"))) for n in names]
+    extra = SCHEMA8_TABS if schema8_live(d) and names == FEED_TABS else ()
+    bad = [(n, read_problem(os.path.join(d, n + ".json"))) for n in names] + \
+          [(n, tab8_problem(os.path.join(d, n + ".json"))) for n in extra]
+    names = tuple(names) + extra
     bad = [(n, w) for n, w in bad if w]
     if bad:
         S.fail(step, "feed tab read %s: re-read the tab(s) and run the stage again (no write op is emitted for a tab whose "
@@ -934,7 +947,15 @@ def post(a, S):
     fo = S.run("feed", [T("idp11.py"), "feed", S.p("out", "state_new.json"), S.p("out", "census.json"), S.opt("out", "ams_blocks.json"),
                         S.opt("out", "cultures.json"), nowdir, S.p("out", "feed"), "--date", D, "--evolution", S.p("out", "evolution.json"),
                         "--strict", "--as-today", S.opt("in", "as_today.json"), "--delta", S.opt("out", "delta.json"),
-                        "--new-to-service", S.opt("out", nts)], ok="FEED OPS")
+                        "--new-to-service", S.opt("out", nts), "--tabs-now", S.p("in", "feed_now")], ok="FEED OPS")
+    # the same command for a rerun after a FEED MATCH --tabs mismatch (INDEX.txt prints it), paths relative to the work dir
+    a.feed_cmd = "python3 $T/idp11.py feed out/state_new.json out/census.json %s %s %s out/feed --date %s --evolution " \
+                 "out/evolution.json --strict --as-today %s --delta %s --new-to-service %s --tabs-now in/feed_now" % (
+                     "out/ams_blocks.json" if S.has("out", "ams_blocks.json") else "MISSING",
+                     "out/cultures.json" if S.has("out", "cultures.json") else "MISSING", os.path.relpath(nowdir, S.work), D,
+                     "in/as_today.json" if S.has("in", "as_today.json") else "MISSING",
+                     "out/delta.json" if S.has("out", "delta.json") else "MISSING",
+                     ("out/" + nts) if S.has("out", nts) else "MISSING")
     a.feed_tab_lines = [l for l in (fo or "").splitlines() if l.startswith("FEED TAB ")]   # schema 8 tabs not read
     a.feed_grid = next((l for l in (fo or "").splitlines() if l.startswith("FEED GRID: ")), "")   # the migration day
     for l in (fo or "").splitlines():
@@ -1123,26 +1144,31 @@ def write_post_ops(a, S):
 
     feed_ops = jload(S.p("out", "feed", "ops.json"), []) or []
     ntab = sum(1 for _, f, _ in FEED_TAB_FILES if jload(S.p("out", "feed", "tab_%s_ops.json" % f), []))
-    add("feed_ops", "feed", feed_ops, ("FIRST see FEED PATIENTS GRID below; then " if getattr(a, "feed_grid", "") else "") + chk + "; after the last op re-read the six tabs (" + "; ".join(FEED_READS) +
+    tl = {l.split(":", 1)[0][len("FEED TAB "):]: l for l in getattr(a, "feed_tab_lines", []) or []}
+    first = bool(tl or getattr(a, "feed_grid", ""))   # schema 8: decided before op 1, while post can still run again
+    add("feed_ops", "feed", feed_ops, ("FIRST see FEED TABS below; then " if first else "") + chk + "; after the last op re-read the six tabs (" + "; ".join(FEED_READS) +
         ") and run idp11.py feedcheck out/feed/feed_desired.json in/feed_now --date %s: FEED MATCH (its Meta op is replaced by %02d)"
         % (D, 2 + ntab if feed_ops else 1 + ntab))
     # schema 8 tabs (Chris 17.12.2026): right after the feed ops and before Feed Schema and Meta (Meta last_run is the 'feed
     # complete' signal Gemini waits for); FEED MATCH over every Feed tab after the last of them
-    tl = {l.split(":", 1)[0][len("FEED TAB "):]: l for l in getattr(a, "feed_tab_lines", []) or []}
     tab_entries = []
     for what, fname, tab in FEED_TAB_FILES:
         ops = jload(S.p("out", "feed", "tab_%s_ops.json" % fname), []) or []
         if not ops:
             continue
         whole = fname != "as_list"
-        add(what, "feed", ops, ("FIRST see FEED TABS below; then " if tab in tl else "") + chk +
+        add(what, "feed", ops, chk +
             (" (tab '%s' rewritten whole: \"\" cells blank, no null)" % tab if whole else
              " (tab '%s' append only: rows after the ones it holds; never clear it)" % tab))
         tab_entries.append((entries[-1][0], entries[-1][1], tab))
     if tab_entries:
         entries[-1] = entries[-1][:4] + (entries[-1][4] + "; then re-read the Feed tabs (" + "; ".join(FEED_READS + FEED_TAB_READS) +
                                          ") and run idp11.py feedcheck out/feed/feed_desired.json in/feed_now --date %s --tabs "
-                                         "out/feed/feed_tabs_desired.json: FEED MATCH" % D,) + entries[-1][5:]
+                                         "out/feed/feed_tabs_desired.json: FEED MATCH. A mismatch: re-read the three "
+                                         "schema 8 tabs into in/feed_now, run %s once, then write the ops of "
+                                         "out/feed/tab_<file>_ops.json of each mismatching tab (python3 $T/run.py op "
+                                         "out/feed/tab_<file>_ops.json <k>; never this stale NN file again), re-read and "
+                                         "feedcheck again; a second mismatch: FAIL" % (D, getattr(a, "feed_cmd", "idp11.py feed")),) + entries[-1][5:]
     add("feed_schema", "feed", jload(S.p("out", "feed", "schema_feed_ops.json"), []) or [], chk)
     add("register_schema", "register", jload(S.p("out", "feed", "schema_reg_ops.json"), []) or [], chk)
     add("verification_rows", "register", jload(S.p("out", "feed", "vrows_ops.json"), []) or [], chk)
@@ -1164,7 +1190,7 @@ def write_post_ops(a, S):
     add("rule_promote", "feed", jload(S.p("out", "promote_ops.json"), []) or [], chk)
     sp_tab = getattr(a, "short_points_tab", "")
     add("short_points", "feed", jload(S.p("out", "feed", "short_points_ops.json"), []) or [],
-        ("FIRST see SHORT POINTS below (its clear is the one named exception to 'never write a cell no op names'); then "
+        ("FIRST see SHORT POINTS below (its clear is a named exception to 'never write a cell no op names'); then "
          if sp_tab else "") + chk + " (tab 'Short Points' rewritten whole: \"\" cells blank, no null)")
     files = []
     if os.path.isdir(S.p("out", "patch_parts")) and glob.glob(S.p("out", "patch_parts", "patch*.txt")):
@@ -1236,12 +1262,13 @@ def write_post_ops(a, S):
         if getattr(a, "short_points_tab", ""):   # the tab may not exist yet, or was not read
             L += ["SHORT POINTS (%s): %s" % (sp[0][1], a.short_points_tab[len("SHORT POINTS TAB: "):])]
     fe = [e for e in entries if e[1].endswith("_feed_ops.json")]
-    if getattr(a, "feed_grid", "") and fe:   # schema 8 migration day: AC, AD may lie past the tab's grid
-        L += ["", "FEED PATIENTS GRID (%s): %s" % (fe[0][1], a.feed_grid[len("FEED GRID: "):])]
-    unread = [(nn, f, tab) for nn, f, tab in tab_entries if tab in tl]
-    if unread:   # schema 8 tabs not read (the first schema 8 run creates them): what the writer does before their ops
-        L += ["", "FEED TABS (%d tab(s) not read): NN | file | first" % len(unread)] + \
-             ["%s | %s | %s" % (nn, f, tl[tab].split(": ", 1)[1]) for nn, f, tab in unread]
+    if first and fe:   # schema 8: before op 1 of the feed ops (nothing written yet: post can still run again)
+        L += ["", "FEED TABS (before op 1 of %s; nothing is written yet): load the tool with ToolSearch "
+              "select:mcp__Google_Sheets__update_spreadsheet,mcp__Google_Sheets__batch_clear_values (used only here and for "
+              "Short Points), get_spreadsheet on the IDP Feed, then each line below" % fe[0][1]]
+        if getattr(a, "feed_grid", ""):   # one time: the migration widens a 28 column grid
+            L += ["Feed Patients grid (one time; nothing to do once it has 30 columns): " + a.feed_grid[len("FEED GRID: "):]]
+        L += ["%s: %s" % (tab, tl[tab].split(": ", 1)[1]) for _, _, tab in FEED_TAB_FILES if tab in tl]
     L += ["", "A failed write: retry once; a second failure is a FAIL for the closing note. Never write a cell no op names."]
     open(os.path.join(d, "INDEX.txt"), "w", encoding="utf-8").write("\n".join(L) + "\n")
     return len(entries), calls

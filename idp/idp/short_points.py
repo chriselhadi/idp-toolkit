@@ -40,7 +40,7 @@ Commands:
         with a "values" list or a "range" key and no "error" or "isError" key. Without a usable read the ops cannot know
         the rows below: it prints "SHORT POINTS TAB: ..." with what the writer does first (get_spreadsheet; no tab:
         update_spreadsheet addSheet "Short Points" with 5000 rows and 5 columns; a tab not read: batch_clear_values
-        'Short Points'!A2:E5000, the one named exception to "never write a cell no op names").
+        'Short Points'!A2:E5000, a named exception to "never write a cell no op names").
         Prints "SHORT POINTS OPS: ...".
 """
 import argparse, importlib.util, json, os, re, sys
@@ -411,7 +411,7 @@ def main():
         print("SHORT POINTS TAB: %s: before op 1 the writer runs get_spreadsheet on the feed; no tab '%s': "
               "update_spreadsheet with the request %s (5000 rows: the default grid of 1000 is too small for the read "
               "range); the tab there: batch_clear_values %s (the ops cannot blank rows they never read; this clear is "
-              "the one named exception to 'never write a cell no op names')" % (why, TAB, ADD_SHEET, CLEAR_RANGE))
+              "a named exception to 'never write a cell no op names')" % (why, TAB, ADD_SHEET, CLEAR_RANGE))
     print("SHORT POINTS OPS: %d op(s), header + %d row(s), rows %d..%d written; tab %s" % (
         len(ops), len(entries), 1, sum(len(x["values"]) for x in ops), why))
     return 0

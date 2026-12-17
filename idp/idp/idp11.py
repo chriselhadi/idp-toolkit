@@ -768,43 +768,51 @@ def chunks(tab, width, first, rows, n=40):
             for i in range(0, len(rows), n)]
 
 
+class TabLimit(Exception):
+    pass
+
+
+def tab_line(tab):
+    """What the writer does BEFORE op 1 of the feed ops (nothing is written yet, so post can still run again) when the
+    schema 8 tab was not read: create it when it is absent, read it and run post again when it is there."""
+    hdr, fname, _, nrows = EXTRA_TABS[tab]
+    return ("FEED TAB %s: no tab '%s' on the feed: update_spreadsheet %s, then the ops as written (a new tab is empty); "
+            "the tab there: read '%s'!A1:%s%d into in/feed_now/%s.json and run post again"
+            % (tab, tab, add_sheet(tab), tab, col(len(hdr)), nrows, fname))
+
+
 def extra_ops(tab, rows, now, date):
-    """(ops, tab line or '', desired entry) for one schema 8 tab. now = the tab's read (None: not read).
+    """(ops, tab line or '', desired entry) for one schema 8 tab. now = the tab's read: None not read (the ops assume
+    the empty tab addSheet makes, and the tab line says what to do first), [] read and empty (header written).
     whole: header in row 1, today's rows from row 2, the rows below them that the read shows blanked ("" never null).
-    append (Feed AS List): today's rows after the rows the tab holds; rows of today's list date written by an earlier
-    post of the same run date (Updated today) are rewritten in place (a rerun), rows of an earlier run are never
-    touched, and a list date an earlier run already logged gets no rows."""
+    append (Feed AS List): the header whenever the read has none (even with no row today, so the tab always exists
+    with its header); today's rows after the rows the tab holds; rows of today's list date written by an earlier post
+    of the same run date (Updated today) are rewritten in place (a rerun), rows of an earlier run are never touched, and
+    a list date an earlier run already logged gets no rows. TabLimit when the rows would pass the tab's grid."""
     hdr, fname, mode, nrows = EXTRA_TABS[tab]
     today, w = dmy(date), len(hdr)
     rows = [[cell(v) for v in r] + [cell(today)] for r in rows]   # Updated as text ('dd/mm/yy), never a Sheets date
-    line = ""
+    line = tab_line(tab) if now is None else ""
     if mode == "whole":
-        body = [hdr] + rows
-        if now is not None:
-            body += [[""] * w for _ in range(len(body), len(now))]
-        else:
-            line = ("FEED TAB %s: before its first op the writer runs get_spreadsheet on the feed; no tab '%s': "
-                    "update_spreadsheet %s; the tab there but not read: batch_clear_values '%s'!A2:%s%d first"
-                    % (tab, tab, add_sheet(tab), tab, col(w), nrows))
+        body = [hdr] + rows + [[""] * w for _ in range(len(rows) + 1, len(now or []))]
+        if len(body) > nrows:
+            raise TabLimit("%s: %d rows would pass its %d row grid" % (tab, len(body), nrows))
         return chunks(tab, w, 1, body), line, {"mode": mode, "rows": [r[:-1] for r in rows]}
-    if not rows:
-        return [], "", {"mode": mode, "rows": [], "list_date": ""}
-    L = bare(rows[0][0])
-    if now is None:
-        line = ("FEED TAB %s: before its first op the writer runs get_spreadsheet on the feed; no tab '%s': "
-                "update_spreadsheet %s, then write the file; the tab there but not read: do NOT write this file (an "
-                "append-only log): read '%s'!A1:%s%d into in/feed_now/%s.json and run post again"
-                % (tab, tab, add_sheet(tab), tab, col(w), nrows, fname))
-        return [{"range": "'%s'!A1:%s1" % (tab, col(w)), "values": [hdr]}] + chunks(tab, w, 2, rows), line, \
-            {"mode": mode, "rows": [r[:-1] for r in rows], "list_date": L}
+    L = bare(rows[0][0]) if rows else ""
+    now = now or []
     ops = []
     if not now or [x.strip() for x in now[0]] != hdr:
         ops.append({"range": "'%s'!A1:%s1" % (tab, col(w)), "values": [hdr]})
+    if not rows:
+        return ops, line, {"mode": mode, "rows": [], "list_date": ""}
     mine = [i for i, r in enumerate(now[1:], 2) if r and bare(r[0]) == L]
     if any(bare((now[i - 1] + [""] * w)[w - 1]) != today for i in mine):
-        return ops, "", {"mode": mode, "rows": [], "list_date": L, "logged": "earlier"}
+        return ops, line, {"mode": mode, "rows": [], "list_date": L, "logged": "earlier"}
     end = max(len(now), 1) + 1
     slots = mine + list(range(end, end + max(0, len(rows) - len(mine))))
+    if slots and max(slots) > nrows:
+        raise TabLimit("%s: row %d would pass its %d row grid and read range: archive old list dates or widen both"
+                       % (tab, max(slots), nrows))
     put = {slots[i]: rows[i] for i in range(len(rows))}
     for i in mine[len(rows):]:
         put[i] = [""] * w
@@ -816,7 +824,7 @@ def extra_ops(tab, rows, now, date):
             j += 1
         ops.append({"range": "'%s'!A%d:%s%d" % (tab, rws[i], col(w), rws[j]), "values": [put[x] for x in rws[i:j + 1]]})
         i = j + 1
-    return ops, "", {"mode": mode, "rows": [r[:-1] for r in rows], "list_date": L}
+    return ops, line, {"mode": mode, "rows": [r[:-1] for r in rows], "list_date": L}
 
 
 def new_tabs_required(nowdir):
@@ -827,13 +835,23 @@ def new_tabs_required(nowdir):
 
 
 def extra_read(nowdir, fname):
-    """The tab's read, or None when it was not read (no file). A file that does not parse or has no header row is
-    not a read either."""
+    """The tab's read: None when it was not read (no file, a file that does not parse, an error result such as the
+    text a read of a missing tab gives back); [] for a read of an empty tab (no values); else its rows."""
     p = os.path.join(nowdir, fname + ".json")
     if not os.path.exists(p):
         return None
-    v = raw_values(p)
-    return v if v and any(c.strip() for c in v[0]) else None
+    try:
+        o = json.loads(open(p, encoding="utf-8").read().strip() or "null")
+    except ValueError:
+        return None
+    if isinstance(o, dict):
+        if "error" in o or o.get("isError") or not ("values" in o or "range" in o):
+            return None
+        o = o.get("values") or []
+    if not isinstance(o, list):
+        return None
+    v = [[bare("" if c is None else str(c)) for c in r] for r in o if isinstance(r, list)]
+    return v if v and any(c.strip() for c in v[0]) else ([] if not any(any(c.strip() for c in r) for r in v) else v)
 
 
 def feed_tabs(a, state, census, desired):
@@ -845,12 +863,15 @@ def feed_tabs(a, state, census, desired):
     rows = {"Feed WA": wa_rows(state, active), "Feed Off List": off_list_rows(state, census, a.date),
             "Feed AS List": as_list_rows(state, census, asl, dl, nts)}
     want, lines, summary = {}, [], []
+    tdir = getattr(a, "tabs_now", None) or a.nowdir   # run.py post: in/feed_now (refreshed in the day), not the snapshot
     for tab, (hdr, fname, mode, _) in EXTRA_TABS.items():
-        ops, line, want[tab] = extra_ops(tab, rows[tab], extra_read(a.nowdir, fname), a.date)
+        ops, line, want[tab] = extra_ops(tab, rows[tab], extra_read(tdir, fname), a.date)
         json.dump(ops, open(os.path.join(a.outdir, "tab_%s_ops.json" % fname), "w"), ensure_ascii=True)
         if line:
             lines.append(line)
         summary.append("%s %d" % (tab, len(want[tab]["rows"])))
+    # a feed run without the AS inputs gives no AS rows: feedcheck must not pass it silently (as_inputs false)
+    want["Feed AS List"]["as_inputs"] = getattr(a, "as_today", None) is not None and getattr(a, "delta", None) is not None
     json.dump(want, open(os.path.join(a.outdir, "feed_tabs_desired.json"), "w"), ensure_ascii=True)
     return summary, lines
 
@@ -858,9 +879,12 @@ def feed_tabs(a, state, census, desired):
 def cmd_feed(a):
     if getattr(a, "strict", False):
         bad = strict_reads(a.nowdir)
+        tdir = getattr(a, "tabs_now", None) or a.nowdir
         if new_tabs_required(a.nowdir):   # schema 8 is live: the three new tabs exist, their reads are mandatory
-            bad += [(f + ".json", "missing or empty (schema 8 tab, required once Feed Patients has Updates other and Listed since)")
-                    for f in [x[1] for x in EXTRA_TABS.values()] if extra_read(a.nowdir, f) is None]
+            bad += [(os.path.join(os.path.basename(tdir), f + ".json"), "not read (schema 8 tab, required once Feed Patients "
+                     "has Updates other and Listed since; a tab absent on the feed after a migration day that stopped part "
+                     "way: update_spreadsheet %s, save its read (empty) and run again)" % add_sheet(t))
+                    for t, (_, f, _, _) in EXTRA_TABS.items() if extra_read(tdir, f) is None]
         if bad:
             print("FEED FAILED: tab read(s) %s; no ops written" % "; ".join("%s %s" % x for x in bad))
             return 1
@@ -936,7 +960,11 @@ def cmd_feed(a):
     os.makedirs(a.outdir, exist_ok=True)
     json.dump(desired, open(os.path.join(a.outdir, "feed_desired.json"), "w"), ensure_ascii=True)
     json.dump(ops, open(os.path.join(a.outdir, "ops.json"), "w"), ensure_ascii=True)
-    tsum, tlines = feed_tabs(a, state, census, desired)
+    try:
+        tsum, tlines = feed_tabs(a, state, census, desired)
+    except TabLimit as e:
+        print("FEED FAILED: %s; no ops to write" % e)
+        return 1
     print("FEED OPS: %d update_values call(s); changed rows: %s; %d change-log row(s); %d evolution row(s); %d patients in the feed"
           % (len(ops), ", ".join(summary), len(changes), len(erows), len(desired["Feed Patients"])))
     print("FEED TABS: rows %s (tab_*_ops.json, feed_tabs_desired.json; no Feed Changes rows)" % ", ".join(tsum))
@@ -1074,13 +1102,14 @@ def tabs_check(want, nowdir):
         w = want.get(tab)
         if w is None:
             bad.append("%s: not in the desired file" % tab); continue
+        if mode == "append" and w.get("as_inputs") is False:
+            bad.append("%s: the feed ran without --as-today and --delta (no AS rows to check): run it as INDEX.txt names it" % tab)
         now = extra_read(nowdir, fname)
         if now is None:
-            if mode == "whole" or w.get("rows"):
-                bad.append("%s: no read (%s.json)" % (tab, fname))
+            bad.append("%s: no read (%s.json)" % (tab, fname))
             continue
-        if [x.strip() for x in now[0]] != hdr:
-            bad.append("%s: header %s" % (tab, " | ".join(now[0])))
+        if not now or [x.strip() for x in now[0]] != hdr:
+            bad.append("%s: header %s" % (tab, " | ".join(now[0]) if now else "(none)"))
         body = [(r + [""] * len(hdr))[:len(hdr)] for r in now[1:]]
         if mode == "whole":
             got = [r[:-1] for r in body if any(r)]
@@ -1603,6 +1632,7 @@ def main():
     ap = argparse.ArgumentParser(); sp = ap.add_subparsers(dest="cmd")
     p = sp.add_parser("feed"); [p.add_argument(x) for x in ("state", "census", "ams_blocks", "cultures", "nowdir", "outdir")]; p.add_argument("--date", required=True); p.add_argument("--backlog", type=int, default=10); p.add_argument("--evolution"); p.add_argument("--strict", action="store_true")
     p.add_argument("--as-today"); p.add_argument("--delta"); p.add_argument("--new-to-service")   # schema 8: Feed AS List
+    p.add_argument("--tabs-now", help="where the three schema 8 tab reads are (run.py post: in/feed_now); default nowdir")
     p = sp.add_parser("review"); p.add_argument("review"); p.add_argument("outdir"); p.add_argument("--date", required=True)
     p = sp.add_parser("reviewreply"); p.add_argument("replies"); p.add_argument("review"); p.add_argument("outdir"); p.add_argument("--date", required=True)
     p = sp.add_parser("op"); p.add_argument("ops"); p.add_argument("n", type=int)

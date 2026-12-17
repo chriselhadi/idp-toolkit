@@ -192,7 +192,7 @@ ok("f3_every_row_gets_ac_ad", sorted(v[:27] + v[28:] for v in wrote) == sorted(r
    and all(len(v) == 30 and v[27] == TODAY for v in wrote) and len(wrote) == 2, json.dumps(wrote)[:800])
 ok("f3_no_feed_changes_rows", not [c for c in chg if c[2] == "Feed Patients"], chg)
 ok("f3_feed_note_and_tab_lines", "FEED NOTE: the Feed Patients read has no 'Updates other'" in o
-   and all(("FEED TAB %s: " % t) in o for t in ("Feed WA", "Feed Off List")) and "FEED TAB Feed AS List" not in o, o)   # no delta: no AS rows
+   and all(("FEED TAB %s: " % t) in o for t in X.EXTRA_TABS), o)   # Feed AS List too: its header even with no AS row
 # the tab as written: a rerun writes nothing on Feed Patients
 ui = X.stamp_at(FP)
 n8 = P("f3", "now8")
@@ -206,7 +206,21 @@ ok("f3_rerun_writes_nothing", rc == 0 and not [x for x in ops if x["range"].star
 # schema 8 live (the read carries AC, AD): a missing new tab read stops the feed
 os.remove(os.path.join(n8, "as_list.json"))
 rc, o = feed(n8, P("f3", "o3"))
-ok("f3_live_missing_read_fails", rc == 1 and "FEED FAILED" in o and "as_list.json missing or empty" in o, o)
+ok("f3_live_missing_read_fails", rc == 1 and "FEED FAILED" in o and "as_list.json not read (schema 8 tab" in o
+   and "addSheet" in o, o)
+# a read saved as an error text (the tab missing): not a read, never a traceback (C1, review 17.12.2026)
+open(os.path.join(n8, "as_list.json"), "w").write("Error: Unable to parse range: 'Feed AS List'!A1:M50000")
+rc, o = feed(n8, P("f3", "o3e"))
+ok("f3_error_text_read_is_not_a_read", rc == 1 and "Traceback" not in o and "as_list.json not read" in o, o)
+rc, o = feed(n8, P("f3", "o3f"), strict=False)
+ok("f3_error_text_read_not_strict", rc == 0 and "Traceback" not in o and "FEED TAB Feed AS List" in o, o)
+J(os.path.join(n8, "as_list.json"), {"error": "x", "values": []})
+ok("f3_error_result_is_not_a_read", X.extra_read(n8, "as_list") is None)
+J(os.path.join(n8, "as_list.json"), {"range": "'Feed AS List'!A1:M50000", "majorDimension": "ROWS"})
+ok("f3_empty_tab_is_a_read", X.extra_read(n8, "as_list") == [])
+rc, o = feed(n8, P("f3", "o3g"))
+aops = json.load(open(P("f3", "o3g", "tab_as_list_ops.json")))
+ok("f3_empty_tab_gets_its_header", rc == 0 and aops == [{"range": "'Feed AS List'!A1:M1", "values": [X.EXTRA_TABS["Feed AS List"][0]]}], (o, aops))
 rc, o = feed(n8, P("f3", "o3b"), strict=False)
 ok("f3_not_strict_still_writes", rc == 0 and "FEED FAILED" not in o and "FEED TABS: rows" in o, o)
 
@@ -224,7 +238,8 @@ ok("f4_only_active", not [r for r in wa if r[0] == "P9003"])
 hdr = X.EXTRA_TABS["Feed WA"][0]
 ops, line, want = X.extra_ops("Feed WA", wa, None, D)
 ok("f4_not_read_ops_and_line", ops[0]["range"] == "'Feed WA'!A1:F8" and ops[0]["values"][0] == hdr and len(ops[0]["values"]) == 8
-   and all(v[-1] == "'" + TODAY for v in ops[0]["values"][1:]) and "addSheet" in line and "batch_clear_values 'Feed WA'!A2:F5000" in line, (ops, line))
+   and all(v[-1] == "'" + TODAY for v in ops[0]["values"][1:]) and "addSheet" in line
+   and "the tab there: read 'Feed WA'!A1:F5000 into in/feed_now/wa.json and run post again" in line, (ops, line))
 now = [hdr] + [["P0001", "1", "", "summary", "old", "16/12/26"]] * 10
 ops, line, want = X.extra_ops("Feed WA", wa, now, D)
 vals = [v for o in ops for v in o["values"]]
@@ -334,9 +349,20 @@ for r in logged[4:]:
 ops3, _, want3 = X.extra_ops("Feed AS List", asr, logged, D)
 ok("f6_logged_earlier_nothing", ops3 == [] and want3.get("logged") == "earlier" and want3["rows"] == [], (ops3, want3))
 ops4, line4, want4 = X.extra_ops("Feed AS List", asr, None, D)
-ok("f6_not_read_line", "do NOT write this file" in line4 and "addSheet" in line4 and ops4[0] == {"range": "'Feed AS List'!A1:M1", "values": [ahdr]}
-   and ops4[1]["range"] == "'Feed AS List'!A2:M8", (ops4[:2], line4))
+ok("f6_not_read_line", "read 'Feed AS List'!A1:M50000 into in/feed_now/as_list.json and run post again" in line4 and "addSheet" in line4
+   and ops4[0] == {"range": "'Feed AS List'!A1:M1", "values": [ahdr]} and ops4[1]["range"] == "'Feed AS List'!A2:M8", (ops4[:2], line4))
 ok("f6_empty_nothing", X.extra_ops("Feed AS List", [], held, D)[0] == [])
+# no AS row today (no delta): the tab is still created and headed (else it is never made and the read stays missing)
+o0, l0, _ = X.extra_ops("Feed AS List", [], None, D)
+o1, l1, _ = X.extra_ops("Feed AS List", [], [], D)
+ok("f6_no_rows_header_anyway", o0 == o1 == [{"range": "'Feed AS List'!A1:M1", "values": [ahdr]}] and "addSheet" in l0 and l1 == "", (o0, o1, l0))
+# the grid and read cap: a row past 50000 stops the feed with a clear FAIL text
+try:
+    X.extra_ops("Feed AS List", asr, [ahdr] + [["01/01/26"] + [""] * 12] * 49996, D)
+    lim = ""
+except X.TabLimit as e:
+    lim = str(e)
+ok("f6_row_cap", "row 50004 would pass its 50000 row grid" in lim, lim)
 WA2 = dict(W_ALL, **{"Feed AS List": want})
 T2 = dict(T_ALL, **{"Feed AS List": after})
 ok("f6_feedcheck_match", check(WA2, tabs_dir("a1", T2)) == [], check(WA2, tabs_dir("a1", T2)))
@@ -348,6 +374,9 @@ bad = copy.deepcopy(T2)
 bad["Feed AS List"]["values"].append(list(bad["Feed AS List"]["values"][5]))
 ok("f6_mismatch_duplicate", check(WA2, tabs_dir("a3", bad)) == ["Feed AS List list date 17/12/26: 8 row(s) in the tab, 7 expected"],
    check(WA2, tabs_dir("a3", bad)))
+bad = copy.deepcopy(WA2)
+bad["Feed AS List"]["as_inputs"] = False
+ok("f6_mismatch_feed_without_as_inputs", any("ran without --as-today and --delta" in x for x in check(bad, tabs_dir("a5", T2))))
 ok("f6_old_rows_not_checked", check(WA2, tabs_dir("a4", dict(T2, **{"Feed AS List": {"values": after["values"]}}))) == [])
 
 # feedcheck from the command line with --tabs (and without: the six tabs only, as before)
@@ -424,6 +453,9 @@ ok("f8_match_verify_on_the_last", re.search(r"\n%s \| %s_feed_as_list\.json \| .
    and "--tabs" not in idx.split("\n%s | " % nn["feed_wa"])[0], idx)
 ok("f8_reads_rows", all(("%s | %s_%s.json | ops 1..1 | get_values '%s'!" % (nn[w], nn[w], w, t)) in idx for w, _, t in RUN.FEED_TAB_FILES), idx)
 ok("f8_no_tab_block_when_read", "FEED TABS (" not in idx and "FIRST see FEED TABS" not in idx)
+ok("f8_mismatch_remedy", "A mismatch: re-read the three schema 8 tabs into in/feed_now, run python3 $T/idp11.py feed out/state_new.json "
+   "out/census.json" in idx and "--as-today in/as_today.json --delta out/delta.json --new-to-service out/new_to_service.json "
+   "--tabs-now in/feed_now once, then write the ops of out/feed/tab_<file>_ops.json" in idx, idx)
 op = json.load(open(os.path.join(SX, "out", "post_ops", "%s_feed_off_list.json" % nn["feed_off_list"])))
 ok("f8_off_list_op", op[0]["range"] == "'Feed Off List'!A1:G3" and [v[5] for v in op[0]["values"][1:]] == [syn.SIGNED_OFF[o["pid"]] for o in cen["cs_id_offlist"]], op)
 # a schema 7 read with no new tab read: post OK, the FEED TABS block names what the writer does first
@@ -441,14 +473,72 @@ for d in ("feed_now", "feed_before"):
         J(p, v)
 r = subprocess.run([PY, os.path.join(I, "run.py"), "post", "--date", "2026-09-07", "--work", SY], capture_output=True, text=True)
 idx7 = open(os.path.join(SY, "out", "post_ops", "INDEX.txt")).read() if r.returncode == 0 else ""
-ok("f8_schema7_read_post_ok_tab_block", r.returncode == 0 and "\nFEED TABS (3 tab(s) not read): NN | file | first\n" in idx7
-   and "FIRST see FEED TABS below; then chkw" in idx7 and "do NOT write this file" in idx7
-   and "  feed: FEED NOTE: the Feed Patients read has no" in r.stdout, r.stdout[-1500:] + idx7[-1500:])
-# the migration day: AC and AD may lie past a 28 column grid; the writer widens it first (appendDimension)
-ok("f8_schema7_read_grid_line", "\n01 | 01_feed_ops.json | IDP Feed <id: spec section 2> | 5 call(s) | FIRST see FEED PATIENTS GRID below; then chkw" in idx7
-   and "\nFEED PATIENTS GRID (01_feed_ops.json): before op 1 of the feed ops the writer runs get_spreadsheet on the feed; "
-       "'Feed Patients' gridProperties.columnCount under 30: update_spreadsheet {\"appendDimension\"" in idx7
-   and "FEED PATIENTS GRID" not in idx, idx7[:3000])
+ok("f8_schema7_read_post_ok_tab_block", r.returncode == 0
+   and "\nFEED TABS (before op 1 of 01_feed_ops.json; nothing is written yet): load the tool with ToolSearch "
+       "select:mcp__Google_Sheets__update_spreadsheet,mcp__Google_Sheets__batch_clear_values" in idx7
+   and "\n01 | 01_feed_ops.json | IDP Feed <id: spec section 2> | 5 call(s) | FIRST see FEED TABS below; then chkw" in idx7
+   and all(("\n%s: no tab '%s' on the feed: update_spreadsheet " % (t, t)) in idx7 for t in X.EXTRA_TABS)
+   and "FIRST see FEED TABS" not in idx7.split("\n02 | ")[1].split("\n\n")[0]
+   and "  feed: FEED NOTE: the Feed Patients read has no" in r.stdout, r.stdout[-1500:] + idx7[-2500:])
+# the migration day: AC and AD may lie past a 28 column grid; the writer widens it first, once (appendDimension)
+ok("f8_schema7_read_grid_line", "\nFeed Patients grid (one time; nothing to do once it has 30 columns): before op 1 of the feed ops "
+   "the writer runs get_spreadsheet on the feed; 'Feed Patients' gridProperties.columnCount under 30: update_spreadsheet "
+   "{\"appendDimension\"" in idx7 and "Feed Patients grid" not in idx, idx7[:3000])
+
+
+def apply_tab_ops(work, nn_of):
+    """Emulate the writer: every schema 8 tab file of out/post_ops written onto in/feed_now/<file>.json, read back."""
+    for what, fname, tab in RUN.FEED_TAB_FILES:
+        if what not in nn_of:
+            continue
+        ops_ = json.load(open(os.path.join(work, "out", "post_ops", "%s_%s.json" % (nn_of[what], what))))
+        p_ = os.path.join(work, "in", "feed_now", fname + ".json")
+        base = X.extra_read(os.path.dirname(p_), fname) or []
+        J(p_, written(ops_, base))
+
+
+def post_names(work):
+    return {n[3:-5]: n[:2] for n in os.listdir(os.path.join(work, "out", "post_ops")) if n != "INDEX.txt"}
+
+
+# A (review 17.12.2026): the migration day, tabs not read; the writer creates them (empty reads), post runs again from
+# in/feed_now (in/feed_before is prep's snapshot and never sees them)
+for f in ("wa", "off_list", "as_list"):
+    J(os.path.join(SY, "in", "feed_now", f + ".json"), {"range": "'%s'!A1:A2" % f, "majorDimension": "ROWS"})
+r = subprocess.run([PY, os.path.join(I, "run.py"), "post", "--date", "2026-09-07", "--work", SY], capture_output=True, text=True)
+idx7b = open(os.path.join(SY, "out", "post_ops", "INDEX.txt")).read() if r.returncode == 0 else ""
+n7 = post_names(SY)
+a7 = json.load(open(os.path.join(SY, "out", "post_ops", "%s_feed_as_list.json" % n7.get("feed_as_list", "xx")))) if "feed_as_list" in n7 else []
+ok("a_rerun_after_addsheet_reads_feed_now", r.returncode == 0 and "FEED TABS (" in idx7b and "no tab 'Feed WA'" not in idx7b
+   and a7 and a7[0]["range"].startswith("'Feed AS List'!A1:M") and a7[0]["values"][0] == X.EXTRA_TABS["Feed AS List"][0],
+   (r.stdout[-800:], idx7b[-1500:], a7[:1]))
+# an in-day rerun: the tabs as the first post wrote them are in in/feed_now; fewer rows today must blank the rest
+SR = P("stage_rerun")
+shutil.copytree(SX, SR)
+n0 = post_names(SR)
+apply_tab_ops(SR, n0)
+first_as = json.load(open(os.path.join(SR, "out", "post_ops", "%s_feed_as_list.json" % n0["feed_as_list"])))
+st_ = json.load(open(os.path.join(SR, "out", "state_new.json")))
+wpid = next(p_ for p_ in sorted(st_["patients"]) if len((st_["patients"][p_].get("synth") or {}).get("_wa") or []) >= 2)
+st_["patients"][wpid]["synth"]["_wa"] = st_["patients"][wpid]["synth"]["_wa"][:-1]   # one WA line fewer
+json.dump(st_, open(os.path.join(SR, "out", "state_new.json"), "w"))
+ast = json.load(open(os.path.join(SR, "in", "as_today.json")))
+pk = next(q for q in ast["patients"] if len(q.get("orders") or []) >= 1 and not any(x["mrn"] == q["mrn"] for x in json.load(open(os.path.join(SR, "out", "delta.json"))).get("new") or []))
+pk["orders"] = pk["orders"][:-1]   # one AS order fewer
+json.dump(ast, open(os.path.join(SR, "in", "as_today.json"), "w"))
+r = subprocess.run([PY, os.path.join(I, "run.py"), "post", "--date", "2026-09-07", "--work", SR], capture_output=True, text=True)
+n1 = post_names(SR)
+wa1 = json.load(open(os.path.join(SR, "out", "post_ops", "%s_feed_wa.json" % n1["feed_wa"])))
+as1 = json.load(open(os.path.join(SR, "out", "post_ops", "%s_feed_as_list.json" % n1["feed_as_list"])))
+wrows = [v for o_ in wa1 for v in o_["values"]]
+arows = [v for o_ in as1 for v in o_["values"]]
+first_rng = first_as[0]["range"]
+ok("a_rerun_as_list_in_place", r.returncode == 0 and [o_["range"] for o_ in as1] == [first_rng] and arows[-1] == [""] * 13
+   and sum(1 for v in arows if any(v)) == sum(1 for o_ in first_as for v in o_["values"]) - 1, (r.stdout[-600:], [o_["range"] for o_ in as1], first_rng))
+ok("a_rerun_wa_blanks_to_feed_now", wrows[-1] == [""] * 6 and len(wrows) == len(X.extra_read(os.path.join(SR, "in", "feed_now"), "wa")), len(wrows))
+apply_tab_ops(SR, n1)
+tc = X.tabs_check(json.load(open(os.path.join(SR, "out", "feed", "feed_tabs_desired.json"))), os.path.join(SR, "in", "feed_now"))
+ok("a_rerun_tabs_match", tc == [], tc)
 # schema 8 live and a new tab read missing: the run.py gate stops prep and post
 SZ = P("stage8")
 shutil.copytree(SX, SZ)

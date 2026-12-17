@@ -1012,14 +1012,22 @@ Every fact the five emails state is also in the IDP Feed in structured form; the
     `in/as_today.json`, `out/delta.json` and `out/new_to_service.json` (one row per AS order, no dose; stopped and off
     rows; Delta kind new | started | unchanged | stopped | off | once), only when the delta was computed for that list.
     A same-day rerun rewrites its own rows (Updated today) in place; a list date an earlier run logged gets nothing.
-- **Reads.** The three reads go to `in/feed_now/wa.json`, `off_list.json`, `as_list.json`. They are optional while the
-  Feed Patients read has no AC/AD header (the first run creates the tabs) and required like every other once it has
-  (run.py gate and `idp11 feed --strict`). A tab not read: post's INDEX row says `FIRST see FEED TABS below`, and the
-  FEED TABS block says what to do first: `get_spreadsheet`; no tab: `update_spreadsheet` addSheet (grid sizes given);
-  a whole tab there but not read: `batch_clear_values` from row 2; `Feed AS List` there but not read: do NOT write that
-  file, read the tab and run post again (an append-only log is never written blind).
+- **Reads.** The three reads go to `in/feed_now/wa.json`, `off_list.json`, `as_list.json`; post reads them from
+  `in/feed_now` (`idp11 feed --tabs-now`), never from prep's `in/feed_before` snapshot, so a tab read or created in the
+  day counts on a post rerun. They are optional while the Feed Patients read has no AC/AD header (the first run creates
+  the tabs) and required once it has (run.py gate, `idp11 feed --strict`); an empty tab is a read (its header is
+  written, Feed AS List included on a day with no AS row), an error text or error result is not (never a traceback).
+  A tab absent after a migration day that stopped part way: the STAGE FAIL text says addSheet it, save its read, run
+  again. A tab not read, or the migration day's grid: the `01_feed_ops.json` row says `FIRST see FEED TABS below`, and
+  the FEED TABS block (before op 1, nothing written yet, so post can still run again): load
+  `mcp__Google_Sheets__update_spreadsheet` with ToolSearch, `get_spreadsheet`; a Feed Patients grid under 30 columns:
+  `appendDimension` (one time); no tab: addSheet (grid given), then the ops as written; the tab there: read it into
+  `in/feed_now` and run post again. Feed AS List stops at row 50000 (grid and read cap): `FEED FAILED`.
 - **FEED MATCH.** After the last new tab file: re-read every Feed tab (FEED_READS plus the three) and
   `idp11.py feedcheck out/feed/feed_desired.json in/feed_now --date D --tabs out/feed/feed_tabs_desired.json`: the
-  whole tabs must hold exactly today's rows in order, the AS list exactly today's rows for its list date.
+  whole tabs must hold exactly today's rows in order, the AS list exactly today's rows for its list date (a feed run
+  without `--as-today` and `--delta` is a mismatch, never a silent pass). A mismatch: INDEX.txt prints the exact
+  `idp11.py feed` command (with the `new_mrns.json` fallback); run it once, write the mismatching tab's
+  `out/feed/tab_<file>_ops.json` (never the stale NN file), re-read, check again; a second mismatch is a FAIL.
 - Tests: `tests/test_feed_tabs.py` (in run_e2e.sh), the differential against `pinned_tree.BEFORE_FEED_TABS`
   (`pinned_tree.without_feed_tabs`, on every differential through `without_absence_keys`).

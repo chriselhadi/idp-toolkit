@@ -302,7 +302,7 @@ ok("o1_header_rows_and_blanks", rc == 0 and len(op) == 1 and op[0]["range"] == "
 ok("o1_no_null_anywhere", "null" not in json.dumps(op) and "SHORT POINTS TAB" not in o, (o, op))
 rc, o, op = ops(GOOD[:1])
 ok("o1_no_read_tab_line", rc == 0 and "SHORT POINTS TAB: not read (no in/feed_now/short_points.json)" in o and "addSheet" in o
-   and "batch_clear_values 'Short Points'!A2:E5000" in o and "the one named exception to 'never write a cell no op names'" in o
+   and "batch_clear_values 'Short Points'!A2:E5000" in o and "a named exception to 'never write a cell no op names'" in o
    and op[0]["range"] == "'Short Points'!A1:E2", o)
 rc, o, op = ops(GOOD[:1], tab_raw="Error: Unable to parse range: 'Short Points'!A1:E5000")
 ok("o1_error_read_is_absent", rc == 0 and "SHORT POINTS TAB: absent (the read says: Error: Unable to parse range" in o, o)
@@ -388,7 +388,7 @@ idx = b["post"][1]["out/post_ops/INDEX.txt"].decode()
 names = sorted(k for k in b["post"][1] if k.startswith("out/post_ops/") and k.endswith(".json"))
 # 17.12.2026: the three IDP Feed schema 8 tab files (Feed WA, Off List, AS List) come right after 01_feed_ops: 08 is 11
 ok("s2_op_file_before_state_parts", b["post"][0] == 0 and names[-2:] == ["out/post_ops/11_short_points.json", "out/post_ops/12_state_parts.json"], names)
-ok("s2_index_row_reads_and_tab_line", "\n11 | 11_short_points.json | IDP Feed <id: spec section 2> | 1 call(s) | FIRST see SHORT POINTS below (its clear is the one named exception to 'never write a cell no op names'); then chkw" in idx
+ok("s2_index_row_reads_and_tab_line", "\n11 | 11_short_points.json | IDP Feed <id: spec section 2> | 1 call(s) | FIRST see SHORT POINTS below (its clear is a named exception to 'never write a cell no op names'); then chkw" in idx
    and "11 | 11_short_points.json | ops 1..1 | get_values 'Short Points'!A1:E4 | chkw-range out/post_ops/11_short_points.json 1 1 in/readback/11_1-1.json" in idx
    and "\nSHORT POINTS GUARD (11_short_points.json): after its READS check" in idx
    and "\nSHORT POINTS (11_short_points.json): not read (no in/feed_now/short_points.json): before op 1" in idx, idx)
