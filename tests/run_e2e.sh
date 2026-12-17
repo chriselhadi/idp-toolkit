@@ -412,6 +412,9 @@ python3 "$T/tests/test_no_email_removals.py" "$I" "$W/no_email_removals" "$D1" "
 # ---------------- Short Points, the IDP Feed tab the AMS app reads (Chris 16.12.2026): gate, op, vs the code before it ----------------
 python3 "$T/tests/test_short_points.py" "$I" "$W/short_points" "$W/stages/stage" || fail short_points "tests/test_short_points.py failed"
 
+# ---------------- IDP Feed schema 8 (Chris 17.12.2026): Feed WA, Feed Off List, Feed AS List, Feed Patients AC and AD; vs the code before it ----------------
+python3 "$T/tests/test_feed_tabs.py" "$I" "$W/feed_tabs" "$W/stages/stage" || fail feed_tabs "tests/test_feed_tabs.py failed"
+
 # ---------------- Membership rules (Chris 16.12.2026): sign-off by app or plan text, signed off is not gone, AS newcomer, readmission ----------------
 python3 "$T/tests/test_membership_rules.py" "$I" "$W/membership_rules" || fail membership_rules "tests/test_membership_rules.py failed"
 

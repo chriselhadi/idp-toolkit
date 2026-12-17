@@ -29,6 +29,7 @@ BEFORE_HISTORICAL_CULTURES = "5b7c8cc"                          # before histori
 BEFORE_NO_EMAIL_REMOVALS = "4e3d353"                            # before 'an update email never removes' (Chris 14.12.2026)
 BEFORE_WA_ON_PER_ISSUE = "6cbd276"                              # before each numbered issue's own On: line (Chris 14.12.2026)
 BEFORE_SHORT_POINTS = "839e02a"                                 # before the IDP Feed tab Short Points (Chris 16.12.2026)
+BEFORE_FEED_TABS = "4979002"                                    # before IDP Feed schema 8: Feed WA, Off List, AS List, AC, AD (17.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
 # block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN
@@ -411,7 +412,7 @@ def without_absence_keys(outputs):
     on every side), for a differential against a commit before them; every other file unchanged. It also takes out
     what the membership rules of 16.12.2026 add (without_membership_rules): every differential passes here."""
     res = {}
-    for k, v in without_membership_rules(outputs).items():
+    for k, v in without_membership_rules(without_feed_tabs(outputs)).items():
         if os.path.basename(k) in ("state_matched.json", "state_new.json"):
             try:
                 o = json.loads(v.decode("utf-8"))
@@ -531,4 +532,147 @@ def without_vital_cultures(outputs):
         if b in ("run_items_post.txt", "run_items_all.txt", "run_log.txt", "recon.txt", "recon.json") or b.startswith("state_"):
             v = v.replace(b"the rebuilt file is filed", b"the rebuilt file is kept")
         res[k] = v
+    return res
+
+
+# ------------------------------------------------------------------ IDP Feed schema 8 (Chris 17.12.2026)
+FEED_TAB_OPS = ("feed_wa", "feed_off_list", "feed_as_list")
+
+
+def _strip_state(o):
+    """A state object without the schema 8 keys: synth '_wa' of every record, the top-level 'off_list'."""
+    if isinstance(o, dict):
+        o.pop("off_list", None)
+        for r in (o.get("patients") or {}).values() if isinstance(o.get("patients"), dict) else []:
+            if isinstance(r, dict) and isinstance(r.get("synth"), dict):
+                r["synth"].pop("_wa", None)
+    return o
+
+
+def _fp_ops(ops):
+    """Feed Patients ops cut back to A..AB (schema 7): the range end and every row (null rows stay null); and the header
+    row taken out of every Feed Patients op on every side (a stage read written by this code carries the schema 8
+    header, so the code before rewrites it as a migration: that row is the one expected difference)."""
+    out = []
+    for op in ops if isinstance(ops, list) else []:
+        m = re.match(r"^('Feed Patients'!A)(\d+):(A[BD])(\d+)$", op.get("range") or "") if isinstance(op, dict) else None
+        if m:
+            vals = [r[:28] if isinstance(r, list) else r for r in op.get("values") or []]
+            r1 = int(m.group(2))
+            if r1 == 1 and vals and isinstance(vals[0], list) and vals[0][:1] == ["pid"] and "Updated" in vals[0]:
+                vals, r1 = vals[1:], 2
+            if not vals:
+                continue
+            op = dict(op, range="%s%d:AB%s" % (m.group(1), r1, m.group(4)), values=vals)
+            op.pop("parts", None)   # coalesce bookkeeping: the header op merged with the rows on the migrating side
+        out.append(op)
+    return out
+
+
+def _state_line(l):
+    m = re.match(r'^("P\d+":)(\{.*\})(,?)$', l)
+    if m and '"_wa":' in l:
+        r = json.loads(m.group(2))
+        if isinstance(r.get("synth"), dict):
+            r["synth"].pop("_wa", None)
+        return m.group(1) + json.dumps(r, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + m.group(3)
+    return l
+
+
+def without_feed_tabs(outputs):
+    """{relpath: bytes} with IDP Feed schema 8 (Chris 17.12.2026) taken out, for a differential against a commit before
+    it: the state's synth '_wa' and top-level 'off_list' (state json files; the packed parts joined into one part1.txt
+    on every side, since the longer lines move the part boundaries, headers and manifest sizes masked), the Feed
+    Patients columns AC and AD (feed ops, coalesced post ops, feed_desired.json, the read ranges in INDEX.txt), the
+    three tab op files (out/feed/tab_*_ops.json, feed_tabs_desired.json, post_ops NN_feed_wa|off_list|as_list.json with
+    their INDEX lines, READS rows and FEED TABS block; later files renumbered), the Schema text masked on every side,
+    the FEED TABS and FEED NOTE note lines. Outputs without them come back with only the masks applied."""
+    res = {}
+    parts = {}
+    for k, v in outputs.items():
+        b = os.path.basename(k)
+        if b in ("feed_tabs_desired.json",) or re.match(r"^tab_[a-z_]+_ops\.json$", b):
+            continue
+        m = re.search(r"(^|.*/)state_parts/part(\d+)\.txt$", k)
+        if m:
+            parts.setdefault(m.group(1), []).append((int(m.group(2)), v)); continue
+        try:
+            if b in ("state_matched.json", "state_new.json", "state.json") and (b'"_wa"' in v or b'"off_list"' in v):
+                v = json.dumps(_strip_state(json.loads(v.decode("utf-8"))), ensure_ascii=False, separators=(",", ":"),
+                               sort_keys=True).encode("utf-8")
+            elif re.search(r"(^|/)state_parts/manifest\.json$", k):
+                o = json.loads(v.decode("utf-8"))
+                v = json.dumps({"date": o.get("date")}, sort_keys=True).encode("utf-8")
+            elif b == "feed_desired.json":
+                o = json.loads(v.decode("utf-8"))
+                o["Feed Patients"] = [r[:27] for r in o.get("Feed Patients") or []]
+                v = json.dumps(o, ensure_ascii=True).encode("utf-8")
+            elif b == "ops.json" or re.match(r"^\d{2}_feed_ops\.json$", b):
+                v = json.dumps(_fp_ops(json.loads(v.decode("utf-8"))), ensure_ascii=True).encode("utf-8")
+            elif b == "schema_feed_ops.json" or re.match(r"^\d{2}_feed_schema\.json$", b):
+                v = b"(schema masked)"
+            elif b == "schema_reg_ops.json" or re.match(r"^\d{2}_register_schema\.json$", b):
+                v = v.replace(b"schema_version 8;", b"schema_version 7;")   # the shared version; the register itself is unchanged
+            elif re.match(r"^\d{2}_state_parts\.json$", b):   # the state files: their titles without the part count
+                o = json.loads(v.decode("utf-8"))
+                v = json.dumps(sorted({re.sub(r" \(part \d+ of \d+\)$", "", x.get("title", "")) for x in o})).encode("utf-8")
+        except (ValueError, AttributeError, TypeError):
+            pass
+        res[k] = v
+    for d, ps in parts.items():   # one joined part per state_parts dir, the header and sha masked
+        lines = []
+        for _, v in sorted(ps):
+            lines += v.decode("utf-8").rstrip("\n").split("\n")[1:]
+        lines = [_state_line(l) for l in lines if not l.startswith('"off_list":')]
+        res[d + "state_parts/part1.txt"] = ("IDP-STATE - part -/- sha256=-\n" + "\n".join(lines) + "\n").encode("utf-8")
+    for d in {os.path.dirname(k) for k in res if os.path.basename(os.path.dirname(k)) == "post_ops"}:
+        drop = sorted(int(os.path.basename(k)[:2]) for k in res if os.path.dirname(k) == d
+                      and re.match(r"^\d{2}_(%s)\.json$" % "|".join(FEED_TAB_OPS), os.path.basename(k)))
+        nops = 0
+        for k in [k for k in res if os.path.dirname(k) == d and re.match(r"^\d{2}_(%s)\.json$" % "|".join(FEED_TAB_OPS), os.path.basename(k))]:
+            try:
+                nops += len(json.loads(res[k].decode("utf-8")))
+            except ValueError:
+                pass
+            del res[k]
+        back = lambda m: "%02d" % (int(m.group(1)) - sum(1 for x in drop if x < int(m.group(1))))
+        for k2 in sorted([k2 for k2 in res if os.path.dirname(k2) == d]):
+            m = re.match(r"^(\d{2})_(.+)$", os.path.basename(k2))
+            if m and drop and int(m.group(1)) > drop[0] and not re.match(r"^\d{2}_(%s)\.json$" % "|".join(FEED_TAB_OPS), m.group(0)):
+                res[os.path.join(d, "%s_%s" % (back(m), m.group(2)))] = res.pop(k2)
+        ik = os.path.join(d, "INDEX.txt")
+        if ik not in res:
+            continue
+        out, dropped_reads, skip = [], 0, False
+        names = ["%02d_%s.json" % (n, w) for n in drop for w in FEED_TAB_OPS]
+        for l in res[ik].decode("utf-8").split("\n"):
+            if l.startswith("FEED TABS ("):
+                if out and out[-1] == "":
+                    out.pop()
+                skip = True; continue
+            if skip:
+                if l.startswith(tuple("%02d | " % n for n in drop)):
+                    continue
+                skip = False
+            if any(n in l for n in names):
+                if re.match(r"^\d{2} \| \S+ \| ops ", l):
+                    dropped_reads += 1
+                continue
+            if drop:
+                l = re.sub(r"^(\d{2})(?= \| )", back, l)
+                l = re.sub(r"(?<=in/readback/)(\d{2})(?=_)", back, l)
+                l = _NN_FILE.sub(back, l)
+                l = re.sub(r"(?<=its Meta op is replaced by )(\d{2})", back, l)
+            l = l.replace("'Feed Patients'!A1:AD5000", "'Feed Patients'!A1:AB5000")
+            l = re.sub(r"('Feed Patients'!A\d+:)AD(\d+)", r"\1AB\2", l)
+            l = re.sub(r"(get_values 'Feed Patients'!A)1:", r"\g<1>2:", l)   # the header row (see _fp_ops)
+            l = re.sub(r"'Schema'!A1:D\d+", "'Schema'!A1:D-", l)
+            l = re.sub(r"\| \d+ file\(s\) \|", "| - file(s) |", l)
+            out.append(l)
+        for i, l in enumerate(out):
+            m = _READS_HDR.match(l)
+            if m and (dropped_reads or nops):
+                out[i] = "READS (%d get_values for %d op(s)): " % (int(m.group(1)) - dropped_reads, int(m.group(2)) - nops) + l[m.end():]
+                break
+        res[ik] = "\n".join(out).encode("utf-8")
     return res

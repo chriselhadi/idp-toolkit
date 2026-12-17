@@ -89,7 +89,7 @@ shutil.rmtree(FEED)
 os.makedirs(FEED)
 rc, o = prep()
 ok("t1_prep_empty_feed_dir", failed(rc, o, "feed reads") and "in/feed_now is empty" in o and "match:" not in o, o)
-ok("t1_prep_gate_before_snapshot", len(os.listdir(P("in", "feed_before"))) == 10, os.listdir(P("in", "feed_before")))
+ok("t1_prep_gate_before_snapshot", len(os.listdir(P("in", "feed_before"))) == 13, os.listdir(P("in", "feed_before")))   # 10 + the 3 schema 8 tabs (17.12.2026)
 shutil.rmtree(P("in", "feed_before"))
 rc, o = post()
 ok("t1_post_empty_feed_dir_no_ops", failed(rc, o, "feed reads") and "in/feed_now is empty" in o

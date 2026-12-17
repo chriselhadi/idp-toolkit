@@ -386,19 +386,20 @@ ok("s1_build_ok_with_file", b["build"][0] == 0 and "  short points: SHORT POINTS
    and "  short points: WARN row 2 (P0002): suggested names drug mero, action start not in the original" in b["build"][2], b["build"][2][-1500:])
 idx = b["post"][1]["out/post_ops/INDEX.txt"].decode()
 names = sorted(k for k in b["post"][1] if k.startswith("out/post_ops/") and k.endswith(".json"))
-ok("s2_op_file_before_state_parts", b["post"][0] == 0 and names[-2:] == ["out/post_ops/08_short_points.json", "out/post_ops/09_state_parts.json"], names)
-ok("s2_index_row_reads_and_tab_line", "\n08 | 08_short_points.json | IDP Feed <id: spec section 2> | 1 call(s) | FIRST see SHORT POINTS below (its clear is the one named exception to 'never write a cell no op names'); then chkw" in idx
-   and "08 | 08_short_points.json | ops 1..1 | get_values 'Short Points'!A1:E4 | chkw-range out/post_ops/08_short_points.json 1 1 in/readback/08_1-1.json" in idx
-   and "\nSHORT POINTS GUARD (08_short_points.json): after its READS check" in idx
-   and "\nSHORT POINTS (08_short_points.json): not read (no in/feed_now/short_points.json): before op 1" in idx, idx)
-sp_op = json.loads(b["post"][1]["out/post_ops/08_short_points.json"])
+# 17.12.2026: the three IDP Feed schema 8 tab files (Feed WA, Off List, AS List) come right after 01_feed_ops: 08 is 11
+ok("s2_op_file_before_state_parts", b["post"][0] == 0 and names[-2:] == ["out/post_ops/11_short_points.json", "out/post_ops/12_state_parts.json"], names)
+ok("s2_index_row_reads_and_tab_line", "\n11 | 11_short_points.json | IDP Feed <id: spec section 2> | 1 call(s) | FIRST see SHORT POINTS below (its clear is the one named exception to 'never write a cell no op names'); then chkw" in idx
+   and "11 | 11_short_points.json | ops 1..1 | get_values 'Short Points'!A1:E4 | chkw-range out/post_ops/11_short_points.json 1 1 in/readback/11_1-1.json" in idx
+   and "\nSHORT POINTS GUARD (11_short_points.json): after its READS check" in idx
+   and "\nSHORT POINTS (11_short_points.json): not read (no in/feed_now/short_points.json): before op 1" in idx, idx)
+sp_op = json.loads(b["post"][1]["out/post_ops/11_short_points.json"])
 ok("s2_op_content", sp_op == [{"range": "'Short Points'!A1:E4", "values": [HDR] + [[x[k] for k in ("pid", "kind", "original", "short", "suggested")] for x in STAGE_SP]}], sp_op)
 
 b2 = stage(I, SX, STAGE_SP, tab={"values": [HDR] + [["P0009", "update", "an old original of yesterday", "old", ""]] * 5})
 idx2 = b2["post"][1]["out/post_ops/INDEX.txt"].decode()
-op2 = json.loads(b2["post"][1]["out/post_ops/08_short_points.json"])
+op2 = json.loads(b2["post"][1]["out/post_ops/11_short_points.json"])
 ok("s2_read_tab_blanked_to_its_length_no_tab_line", b2["post"][0] == 0 and "SHORT POINTS (" not in idx2 and "FIRST see" not in idx2
-   and "\nSHORT POINTS GUARD (08_short_points.json): after its READS check, one get_values of 'Short Points'!A1:E5000 must return "
+   and "\nSHORT POINTS GUARD (11_short_points.json): after its READS check, one get_values of 'Short Points'!A1:E5000 must return "
        "exactly 4 row(s) (the header and 3 entries)" in idx2
    and op2[0]["range"] == "'Short Points'!A1:E6" and op2[0]["values"][4:] == [[""] * 5] * 2, (idx2, op2))
 
@@ -419,7 +420,7 @@ ok("s2_active_in_the_state_off_the_census", b6["post"][0] == 0 and "update check
 b5 = stage(I, SX)
 ok("s1_missing_file_build_ok_warn", b5["build"][0] == 0 and "  short points: SHORT POINTS WARN: " in b5["build"][2]
    and "out/short_points.json missing" in b5["build"][2], b5["build"][2][-800:])
-op5 = json.loads(b5["post"][1]["out/post_ops/08_short_points.json"])
+op5 = json.loads(b5["post"][1]["out/post_ops/11_short_points.json"])
 ok("s2_missing_file_header_only", b5["post"][0] == 0 and op5 == [{"range": "'Short Points'!A1:E1", "values": [HDR]}]
    and "exactly 1 row(s) (the header and 0 entries)" in b5["post"][1]["out/post_ops/INDEX.txt"].decode(), op5)
 
@@ -431,7 +432,7 @@ for who, kw in (("error_text", {"tab_raw": ERR}), ("valid_read", {"tab": {"value
     ix = r3.get("post", (1, {}, ""))[1].get("out/post_ops/INDEX.txt", b"").decode()
     ok("s3_%s_prep_build_post_ok" % who, all(r3[s][0] == 0 and "STAGE OK: %s 2026-09-07" % s in r3[s][2] for s in ("prep", "build", "post"))
        and os.path.exists(os.path.join(SX, "in", "feed_before", "short_points.json")), {s: r3[s][2][-600:] for s in r3})
-    ok("s3_%s_tab_line" % who, ("\nSHORT POINTS (08_short_points.json): absent (the read says: " + ERR) in ix if who == "error_text"
+    ok("s3_%s_tab_line" % who, ("\nSHORT POINTS (11_short_points.json): absent (the read says: " + ERR) in ix if who == "error_text"
        else "SHORT POINTS (" not in ix and "SHORT POINTS GUARD" in ix, ix)
     fc = subprocess.run([PY, os.path.join(I, "idp11.py"), "feedcheck", os.path.join(SX, "out", "feed", "feed_desired.json"),
                          os.path.join(SX, "in", "feed_now"), "--date", "2026-09-07"], capture_output=True, text=True)

@@ -85,6 +85,8 @@ for hdr, _, f in idp11.TABS.values():
     J(os.path.join(S, "in", "feed_now", f + ".json"), {"values": [hdr]})
 for f, hdr in (("changes", idp11.CHANGES), ("evolution", idp11.EVOLUTION), ("review", idp11.REVIEW)):
     J(os.path.join(S, "in", "feed_now", f + ".json"), {"values": [hdr]})
+for hdr, f, _, _ in idp11.EXTRA_TABS.values():   # schema 8 (17.12.2026): Feed Patients has AC, AD, so these reads are required
+    J(os.path.join(S, "in", "feed_now", f + ".json"), {"values": [hdr]})
 
 rc, o = run(RUN, "prep", "--date", "2026-09-07", "--work", S)
 ok("prep_stage_ok", rc == 0 and "STAGE OK: prep 2026-09-07" in o and "STAGE FAIL" not in o, o)
@@ -193,6 +195,9 @@ ok("post_ops_files", names[0].startswith("01_feed_ops") and "INDEX.txt" in names
    and [n.split("_", 1)[1] for n in names if n != "INDEX.txt"][-6:] == ["answered_rows.json", "rule_rows.json", "undo_ops.json",
                                                                        "rule_promote.json", "short_points.json",   # Chris 16.12.2026
                                                                        "state_parts.json"], names)
+# 17.12.2026: the IDP Feed schema 8 tabs right after the feed ops, before Feed Schema and Meta (last_run = feed complete)
+ok("post_ops_files_schema8", [n.split("_", 1)[1] for n in names if n != "INDEX.txt"][:5] == ["feed_ops.json", "feed_wa.json",
+   "feed_off_list.json", "feed_as_list.json", "feed_schema.json"] and "FEED MATCH (its Meta op is replaced by 05)" in idx, names)
 # 13.12.2026 (Chris): no IDP Culture Alerts Drive file: no op file, no INDEX line, no verify step for it; the local
 # out/culture_alerts.txt is still written (run log artifact)
 ok("post_no_culture_alerts_drive_file", not any("culture_alerts" in n for n in names) and "Culture Alerts" not in idx
