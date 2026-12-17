@@ -122,7 +122,7 @@ ok("assemble_then_evolve", rc == 0 and "EVOLVE OK: 1 changes explained, 0 unexpl
 
 # 6. feed: the Evolution tab (today's rows appended, no duplicate on a rerun) and the Gemini Review header only when absent
 X = mod("idp11_t", os.path.join(I, "idp11.py"))
-ok("feed_schema_7", X.SCHEMA_VERSION == "7" and X.EVOLUTION == ["pid", "Date", "Field", "Kind", "Old", "New", "Source", "Updated"]
+ok("feed_schema_8", X.SCHEMA_VERSION == "8" and X.EVOLUTION == ["pid", "Date", "Field", "Kind", "Old", "New", "Source", "Updated"]
    and X.REVIEW == ["Date", "pid", "Patient", "Field", "View", "Statement", "Evidence", "Claude reply", "Claude reason", "Resolved", "Escalated"]
    and any(r[0] == "Evolution" for r in X.schema_rows("feed")) and any(r[0] == "Gemini Review" for r in X.schema_rows("feed")))
 fd = os.path.join(W, "feedrun"); now = os.path.join(fd, "now"); os.makedirs(now)
@@ -141,7 +141,7 @@ ok("feed_evolution_rows", rc == 0 and "5 evolution row(s)" in out and evo[0]["va
    and rows[-1][6] == "UNEXPLAINED" and all(len(r) == 8 and r[7] == "'23/11/26" for r in rows), out + json.dumps(evo)[:800])
 ok("feed_review_header_when_absent", rev == [{"range": "'Gemini Review'!A1:K1", "values": [X.REVIEW]}], rev)
 hdr_now = [list(X.TABS[t][0]) for t in X.TABS]
-ok("feed_existing_headers_unchanged", hdr_now[0][:3] == ["pid", "MRN", "Name"] and len(hdr_now[0]) == 28 and X.CHANGES == ["Date", "pid", "Tab", "Key", "Field", "Old", "New"])
+ok("feed_existing_headers_unchanged", hdr_now[0][:3] == ["pid", "MRN", "Name"] and len(hdr_now[0]) == 30 and hdr_now[0][27] == "Updated" and X.CHANGES == ["Date", "pid", "Tab", "Key", "Field", "Old", "New"])
 # rerun the same day with the Evolution tab already holding yesterday's and today's rows, and Gemini's tab present
 json.dump({"values": [X.EVOLUTION, ["P9101", "'22/11/26", "one_liner", "AMENDED", "x", "y", "AS list", "'22/11/26"]]
            + rows}, open(os.path.join(now, "evolution.json"), "w"))

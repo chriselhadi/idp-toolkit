@@ -45,7 +45,8 @@ rules that bind today's synthesis), svccheck.
 Round 2 additions to prep (28.11.2026):
 - **Feed read gate (T1, first step).** Every `in/feed_now/<tab>.json` of `patients antimicrobials micro labcx
   dailyreport changes evolution review rules answered` must exist, parse and have a header row (and
-  `in/reg_Verification.json`, when present). Otherwise `STAGE FAIL: feed reads: in/feed_now/<tab>.json missing |
+  `in/reg_Verification.json`, when present; from schema 8 also `wa off_list as_list` once the Feed Patients read has
+  the AC/AD header). Otherwise `STAGE FAIL: feed reads: in/feed_now/<tab>.json missing |
   empty (no header row) | does not parse`, or `in/feed_now is empty`; nothing else runs and `in/feed_before` is not
   touched. Re-read the tab and run prep again. An empty directory is never a read.
 - **State check (T4, T10).** `last run: state last_run_utc <UTC>` (or the fallback when the state has none). Then
@@ -984,3 +985,49 @@ is the current regimen's.
 Not in stage 2: doses; `abx_seg_add` (the delta key that appends a segment); one parser for `ams_rows.parse_abx`
 (it reads the first start and the last end of a changed line correctly, and the head frequency); the Register text
 in the AMS style (the drug text is the head: drug, route, first frequency); the AS order reader (unchanged).
+
+## IDP Feed schema 8: the emails' content in Drive (Chris 17.12.2026)
+
+Every fact the five emails state is also in the IDP Feed in structured form; the emails are unchanged.
+- **Feed Patients** gains `Updates other` (AC: the Recap's `Update (other)` line, the pooled form the Recap prints,
+  else the day's list) and `Listed since` (AD: dd/mm/yy, the first day of the current listing, census `listed_since`:
+  the ID list's `(new)` day or a re-entry day, which First seen misses), appended after Updated (A..AB keep their place),
+  on Active rows only. `SCHEMA_VERSION` 8; Feed Schema rows and the Meta `tabs` note name the new columns and tabs.
+  Step 14 reads `'Feed Patients'!A1:AD5000`. The first run at schema 8 (a read with no AC/AD header) writes the header
+  and the AC, AD cells of every row that has them, once, with no Feed Changes rows, and prints `FEED NOTE` (a read
+  still ending at AB makes every run such a migration: header and rows rewritten, AC/AD changes never logged). That
+  day INDEX.txt also has a FEED PATIENTS GRID line (the 01 row says `FIRST see FEED PATIENTS GRID below`):
+  `get_spreadsheet`, and a 'Feed Patients' grid under 30 columns is widened first (`update_spreadsheet`
+  `appendDimension` COLUMNS), since AC and AD lie past a 28 column grid.
+- **Three new tabs**, outside the diffed tabs (no Feed Changes rows), written by post right after `01_feed_ops.json`
+  and before Feed Schema and Meta (Meta `last_run` stays the "feed complete" signal):
+  - `Feed WA` (`pid | No | Issue | Kind | Text | Updated`, read `A1:F5000`, rewritten whole): the synthesis WA lines of
+    every Active pid (the state keeps them as synth `_wa`, state_io.finalize); Issue = the `{iK}` tags, Text without
+    them; Kind summary | issue | micro | support | plan | abx | other.
+  - `Feed Off List` (`pid | MRN | Room | Name | Kind | Line | Updated`, read `A1:G1000`, rewritten whole): the Recap's
+    "Not on the ID list" block (census `cs_id_offlist`, the SIGNED_OFF line kept in the state as `off_list`, dated);
+    Kind signed off | consult only | AS list. Never a Feed Patients row of its own.
+  - `Feed AS List` (`List date | pid | MRN | Name | Room | Drug | Frequency | Standing/Once | Order no | Valid from |
+    Delta kind | New to service | Updated`, read `A1:M50000`, append only): the Delta Report's content from
+    `in/as_today.json`, `out/delta.json` and `out/new_to_service.json` (one row per AS order, no dose; stopped and off
+    rows; Delta kind new | started | unchanged | stopped | off | once), only when the delta was computed for that list.
+    A same-day rerun rewrites its own rows (Updated today) in place; a list date an earlier run logged gets nothing.
+- **Reads.** The three reads go to `in/feed_now/wa.json`, `off_list.json`, `as_list.json`; post reads them from
+  `in/feed_now` (`idp11 feed --tabs-now`), never from prep's `in/feed_before` snapshot, so a tab read or created in the
+  day counts on a post rerun. They are optional while the Feed Patients read has no AC/AD header (the first run creates
+  the tabs) and required once it has (run.py gate, `idp11 feed --strict`); an empty tab is a read (its header is
+  written, Feed AS List included on a day with no AS row), an error text or error result is not (never a traceback).
+  A tab absent after a migration day that stopped part way: the STAGE FAIL text says addSheet it, save its read, run
+  again. A tab not read, or the migration day's grid: the `01_feed_ops.json` row says `FIRST see FEED TABS below`, and
+  the FEED TABS block (before op 1, nothing written yet, so post can still run again): load
+  `mcp__Google_Sheets__update_spreadsheet` with ToolSearch, `get_spreadsheet`; a Feed Patients grid under 30 columns:
+  `appendDimension` (one time); no tab: addSheet (grid given), then the ops as written; the tab there: read it into
+  `in/feed_now` and run post again. Feed AS List stops at row 50000 (grid and read cap): `FEED FAILED`.
+- **FEED MATCH.** After the last new tab file: re-read every Feed tab (FEED_READS plus the three) and
+  `idp11.py feedcheck out/feed/feed_desired.json in/feed_now --date D --tabs out/feed/feed_tabs_desired.json`: the
+  whole tabs must hold exactly today's rows in order, the AS list exactly today's rows for its list date (a feed run
+  without `--as-today` and `--delta` is a mismatch, never a silent pass). A mismatch: INDEX.txt prints the exact
+  `idp11.py feed` command (with the `new_mrns.json` fallback); run it once, write the mismatching tab's
+  `out/feed/tab_<file>_ops.json` (never the stale NN file), re-read, check again; a second mismatch is a FAIL.
+- Tests: `tests/test_feed_tabs.py` (in run_e2e.sh), the differential against `pinned_tree.BEFORE_FEED_TABS`
+  (`pinned_tree.without_feed_tabs`, on every differential through `without_absence_keys`).

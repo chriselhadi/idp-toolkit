@@ -87,6 +87,9 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
         rec.pop("asked_email_seen", None); rec.pop("asked_email_part", None)
         keep = {k: e[k] for k in e}
         keep.update({"_room": c["room"], "_group": c["group"], "_fellow": c.get("fellow", ""), "_tags": c.get("tags", []), "_date": today})
+        # Chris 17.12.2026 (Feed WA, schema 8): the synthesis WA lines, so the tab is rebuilt from the state each run;
+        # an underscore key: idp10 base carries FIELDS only, and the off-list slimming below drops it
+        keep["_wa"] = [x for x in (getattr(mod, "WA", {}) or {}).get(pid) or [] if isinstance(x, str)]
         import idp9; keep.update(idp9.pooled_fields(e, rec.get("synth"), today))  # OVERLAY_9 AD2
         # The ward handoff docs are cumulative: every morning they hand back the whole
         # admission narrative. Carrying my own copy of it was duplicating a source I
@@ -121,6 +124,11 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
                 if not m: continue
                 hist[m.group("drug")] = {"drug": m.group("drug"), "line": strip_doses(ab), "issue": blk, "last": today}
         rec["abx_history"] = list(hist.values())
+    # Chris 17.12.2026 (Feed Off List, schema 8): today's SIGNED_OFF lines of the census off-list entries (the Recap's
+    # 'Not on the ID list' block), dated, replaced every run; idp11 reads them only when dated today
+    so = getattr(mod, "SIGNED_OFF", {}) or {}
+    state["off_list"] = {"date": today, "lines": {o["pid"]: so[o["pid"]] for o in census.get("cs_id_offlist") or []
+                                                  if isinstance(o, dict) and isinstance(so.get(o.get("pid")), str)}}
     # A departing patient gets ONE archive note, on the first morning they are absent from
     # every source. Chris seals the AMS row block from it by hand, so it has to stand alone:
     # the daily handout is a mid-stream snapshot and was never written to close a case.

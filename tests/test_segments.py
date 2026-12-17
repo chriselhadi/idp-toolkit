@@ -246,7 +246,7 @@ ok("s5_segments_cell", X.feed_segments("Bactrim PO TIW 01/10-15/11, TID 15/11- (
    and X.feed_segments("Erta OD ~29/11-", T) == "~29/11/26 |  |  | OD" and X.feed_segments("Mero ? ?-", T) == "? |  |  | ?"
    and X.feed_segments("not a line", T) == "")
 ok("s5_dose_field_empty", all(c.split(" | ")[2] == "" for l in NEW_OK for c in X.feed_segments(l, T).split(" ; ")))
-ok("s5_schema_7_appended", X.SCHEMA_VERSION == "7" and X.TABS["Feed Antimicrobials"][0][:8] == ["pid", "Drug", "Line", "Issue", "Start", "End",
+ok("s5_schema_7_appended", X.SCHEMA_VERSION == "8" and X.TABS["Feed Antimicrobials"][0][:8] == ["pid", "Drug", "Line", "Issue", "Start", "End",
    "Running", "Updated"] and X.TABS["Feed Antimicrobials"][0][8:] == ["Segments"]
    and any("Segments (schema 7)" in r[3] for r in X.schema_rows("feed") if r[0] == "Feed Antimicrobials"))
 RUN = open(os.path.join(I, "run.py"), encoding="utf-8").read()

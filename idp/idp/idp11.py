@@ -44,6 +44,12 @@ Updated (A..H keep their place): every segment of the course as "dd/mm/yy | rout
 the regimen in force from that start (a frequency or route change is its own entry). The dose field stays empty
 until stage 3. Updated need not be the last column: the writer stamps it by its header position. Schema version 7.
 
+17.12.2026 (Chris, the emails' content in Drive): Feed Patients gains "Updates other" (AC) and "Listed since" (AD)
+after Updated; three tabs outside TABS (EXTRA_TABS, no Feed Changes rows): Feed WA and Feed Off List rewritten whole,
+Feed AS List append only (feed --as-today --delta --new-to-service). feed writes outdir/tab_<file>_ops.json and
+outdir/feed_tabs_desired.json; their reads (nowdir wa.json off_list.json as_list.json) are optional until the Feed
+Patients read carries AC/AD, required after (--strict); feedcheck --tabs checks them. Schema version 8.
+
 29.10.2026 (Chris): every admission must have a register block from its first day on the service. The feed gives
 Gemini each pid on its first morning (Status Active); checkreg checks coverage (every Feed pid has exactly one Index
 Key) and writes "missing block" rows to Verification; Feed Patients carries "AMS block" (sheet!first row of a hand-made
@@ -65,7 +71,10 @@ TABS = {
     "Feed Patients": (["pid", "MRN", "Name", "Status", "Room", "Fellow", "UC", "First seen", "Last seen", "Age",
                        "Date of Admission", "CrCl", "Weight", "One-liner", "ID issues", "ID plan", "Status line", "Imaging",
                        "Micro recap", "Pendings", "Conflicts", "AMS block", "IM", "Steroids", "Lines", "Not applied",
-                       "Updates today", "Updated"], 1, "patients"),
+                       "Updates today", "Updated", "Updates other", "Listed since"], 1, "patients"),
+    # schema 8 (Chris 17.12.2026, the emails' content in Drive): "Updates other" (the Recap's 'Update (other)' line, pooled
+    # as the Recap prints it) and "Listed since" (dd/mm/yy, the first day of the current listing: the ID list's (new) or a
+    # re-entry, which First seen misses) appended after Updated, so A..AB keep their place; both on Active rows only.
     # schema 7 (stage 2 of the dose and frequency design, Chris 10.12.2026): "Segments" appended after Updated, so A..H
     # keep their place. One entry per segment of the course, "dd/mm/yy | route | dose | frequency", joined by " ; "
     # (feed_segments); the dose field is empty until stage 3 lifts the no-dose rule.
@@ -91,15 +100,31 @@ REVIEW = ["Date", "pid", "Patient", "Field", "View", "Statement", "Evidence", "C
 REVIEW_GEMINI = 7          # columns A..G are Gemini's; the run writes only H..K
 REVIEW_VIEWS = ("agree", "disagree", "missing", "suggestion")
 REVIEW_REPLIES = ("accepted", "rejected", "partly")
-SCHEMA_VERSION = "7"        # bump whenever any header of IDP Feed or of the register changes; never rename a header without it
+SCHEMA_VERSION = "8"        # bump whenever any header of IDP Feed or of the register changes; never rename a header without it
 META_NOTE = ("Open a register block for a pid on its FIRST morning in Feed Patients (Status Active), not at discharge. "
              "AMS block = sheet!first row of a hand-made block in the AMS workbook for the same admission: reconcile into "
              "that admission, never a second block. Age comes from the pharmacy AS list (by MRN; the AMS block's age only when the AS list has none); admission date, CrCl and weight come from the live AMS workbook block; read that block there for the "
              "other AMS columns. Status: Active | Off service dd/mm/yy (off the ID list, still seen by a source) | Discharged dd/mm/yy (no source shows the patient: "
              "finalise the block) | Watch dd/mm/yy (block final, late cultures still arriving). Late = Y: result final "
              "after discharge. A pid whose rows are cleared has left the feed. Gemini Review: write your daily assessment in "
-             "Date..Evidence; the run answers in Claude reply..Escalated the next morning.")
+             "Date..Evidence; the run answers in Claude reply..Escalated the next morning. Schema 8: Feed Patients gains "
+             "Updates other (AC) and Listed since (AD) after Updated, A..AB unchanged; read every tab by its header. New tabs, "
+             "never a reason to open a register block: Feed WA (the WhatsApp Handout card lines), Feed Off List (today's patients "
+             "off the ID list: signed off, consult only, AS list; never a Feed Patients row of its own), Feed AS List (one row "
+             "per AS list order and list date, the AS List Delta Report's content, append only).")
 COLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+
+# schema 8 (Chris 17.12.2026): every fact the five emails state already in Drive. Three tabs outside TABS: no Feed
+# Changes rows (Feed WA and Feed Off List are rewritten whole each run, like Short Points; Feed AS List is itself a
+# log), optional reads until the schema 8 migration has happened (see new_tabs_required). Each: header (Updated last),
+# read file in nowdir, mode, the rowCount of the addSheet that creates it.
+EXTRA_TABS = {
+    "Feed WA": (["pid", "No", "Issue", "Kind", "Text", "Updated"], "wa", "whole", 5000),
+    "Feed Off List": (["pid", "MRN", "Room", "Name", "Kind", "Line", "Updated"], "off_list", "whole", 1000),
+    "Feed AS List": (["List date", "pid", "MRN", "Name", "Room", "Drug", "Frequency", "Standing/Once", "Order no", "Valid from",
+                      "Delta kind", "New to service", "Updated"], "as_list", "append", 50000),
+}
+SCHEMA8_COLS = ("Updates other", "Listed since")
 
 
 
@@ -547,7 +572,11 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10):
             " ; ".join(sy.get("pendings") or []), " ; ".join(sy.get("conflicts") or []), amsloc,
             " ; ".join(sy.get("im_detail") or []), " ; ".join(sy.get("steroids") or []), " ; ".join(sy.get("devices") or []),
             " ; ".join("%s: %s" % kv for kv in (sy.get("not_applied") or {}).items()),
-            " ; ".join(sy.get("updates") or []) if status == "Active" else ""])
+            " ; ".join(sy.get("updates") or []) if status == "Active" else "",
+            # schema 8: AC 'Update (other)' as the Recap prints it (idp9.pooled_entry: the pooled form when there is one)
+            " ; ".join(sy.get("updates_nonid_pooled") or sy.get("updates_nonid") or []) if status == "Active" else "",
+            # AD the first day of the current listing (match.py listed_since: a re-entry's date, else first seen)
+            ddmm(c.get("listed_since") or rec.get("listed_since") or rec.get("first_seen")) if status == "Active" else ""])
         if status == "Active":
             fill_none_documented(rows["Feed Patients"][-1])
         abx = [(i.get("dx", "").split(" | ")[0], l) for i in issues for l in i.get("abx", [])] + [("no linked issue", l) for l in sy.get("abx_other") or []]
@@ -636,9 +665,226 @@ def strict_reads(nowdir):
     return bad
 
 
+# ------------------------------------------------------------------ schema 8 tabs (Chris 17.12.2026)
+def wa_kind(text, n):
+    """Kind of a synthesis WA line (the WhatsApp Handout card text): issue (numbered), summary (the first line),
+    micro, support, plan, abx (a hand-written On:/Abx: line), other."""
+    import wa_align
+    t = wa_align.strip_tags(text).strip()
+    lo = t.lower()
+    if wa_align.ISSUE.match(t):
+        return "issue"
+    if n == 1:
+        return "summary"
+    if re.match(r"micro(biology)?\b", lo):
+        return "micro"
+    for k, pre in (("support", ("support:",)), ("plan", ("plan:",)), ("abx", ("on:", "on abx", "abx:", "antibiotics:"))):
+        if lo.startswith(pre):
+            return k
+    return "other"
+
+
+def wa_rows(state, active_pids):
+    """Feed WA: one row per WA line of each Active pid, as the synthesis wrote it (state synth '_wa', kept by
+    state_io.finalize): No = the line's place on the card (1..n), Issue = the K of its {iK} tags (comma joined), Text =
+    the line without its tags (as the card prints it before the On:/Micro: labels)."""
+    import wa_align
+    out = []
+    for pid in sorted(active_pids):
+        lines = ((state.get("patients", {}).get(pid) or {}).get("synth") or {}).get("_wa") or []
+        for n, x in enumerate([x for x in lines if isinstance(x, str)], 1):
+            out.append([pid, str(n), ",".join(str(k) for k in wa_align.tags(x)), wa_kind(x, n), wa_align.strip_tags(x)])
+    return out
+
+
+def off_kind(o):
+    d = o.get("doc") or ""
+    return "signed off" if d == "signed off" else ("AS list" if d == "AS list" else "consult only")
+
+
+def off_list_rows(state, census, today):
+    """Feed Off List: the Recap's 'Not on the ID list' block, one row per census cs_id_offlist entry in its order; Line
+    = the synthesis SIGNED_OFF line of today (state 'off_list', written by state_io.finalize), '' when the state has
+    none of today."""
+    ol = state.get("off_list") if isinstance(state.get("off_list"), dict) else {}
+    lines = (ol.get("lines") or {}) if ol.get("date") == today else {}
+    out = []
+    for o in census.get("cs_id_offlist") or []:
+        rec = state.get("patients", {}).get(o.get("pid")) or {}
+        out.append([o.get("pid", ""), rec.get("mrn") or "", o.get("room") or "?", o.get("name") or rec.get("name", ""),
+                    off_kind(o), lines.get(o.get("pid"), "")])
+    return out
+
+
+def as_list_rows(state, census, as_today, delta, nts):
+    """Feed AS List: the AS List Delta Report's content for today's list date, one row per AS order (drug, frequency,
+    standing or once, order number, valid from; never a dose), plus one row per drug stopped (patient still listed) and
+    per drug of a patient off the list. Delta kind: new | started | unchanged | stopped | off | once (a once order: the
+    delta reads standing orders only). New to service = Y for the report's NEW TO SERVICE rows. [] unless the delta was
+    computed for this very list (no delta, no AS list, or the list missing today: nothing to log)."""
+    if not as_today or not delta or not delta.get("computed") or delta.get("as_missing") \
+            or delta.get("today_date") != as_today.get("list_date"):
+        return []
+    L = ddmm(as_today.get("list_date"))
+    pid_of = {}
+    for pid, rec in sorted(state.get("patients", {}).items()):
+        if rec.get("mrn") and not rec.get("dup_of"):
+            pid_of.setdefault(str(rec["mrn"]), pid)
+    for c in census.get("patients") or []:
+        if c.get("mrn"):
+            pid_of[str(c["mrn"])] = c["pid"]
+    newm = {p.get("mrn") for p in delta.get("new") or []}
+    ch = {c.get("mrn"): c for c in delta.get("changes") or []}
+    nts = {str(m) for m in nts or []}
+    out = []
+    for p in sorted(as_today.get("patients") or [], key=lambda x: (x.get("room") or "", str(x.get("mrn") or ""))):
+        m = str(p.get("mrn") or "")
+        c = ch.get(p.get("mrn")) or {}
+        base = [L, pid_of.get(m, ""), m, p.get("name") or "", p.get("room") or ""]
+        for o in p.get("orders") or []:
+            if not isinstance(o, dict):
+                continue
+            dk = "once" if o.get("once") else ("new" if p.get("mrn") in newm else
+                                                ("started" if o.get("drug") in (c.get("started") or []) else "unchanged"))
+            out.append(base + [o.get("drug") or "", o.get("freq") or "?", "Once" if o.get("once") else "Standing",
+                               o.get("order_no") or "", ddmm(o.get("valid_from")) if o.get("valid_from") else "", dk,
+                               "Y" if m in nts else ""])
+        for d in c.get("stopped") or []:
+            out.append(base + [d, "", "Standing", "", "", "stopped", ""])
+    for p in sorted(delta.get("off") or [], key=lambda x: (x.get("room") or "", str(x.get("mrn") or ""))):
+        m = str(p.get("mrn") or "")
+        for d in p.get("drugs") or [""]:
+            out.append([L, pid_of.get(m, ""), m, p.get("name") or "", p.get("room") or "", d, "", "Standing", "", "", "off", ""])
+    return out
+
+
+def add_sheet(tab):
+    hdr, _, _, nrows = EXTRA_TABS[tab]
+    return json.dumps({"addSheet": {"properties": {"title": tab, "gridProperties": {"rowCount": nrows, "columnCount": len(hdr)}}}})
+
+
+def chunks(tab, width, first, rows, n=40):
+    return [{"range": "'%s'!A%d:%s%d" % (tab, first + i, col(width), first + i + len(rows[i:i + n]) - 1), "values": rows[i:i + n]}
+            for i in range(0, len(rows), n)]
+
+
+class TabLimit(Exception):
+    pass
+
+
+def tab_line(tab):
+    """What the writer does BEFORE op 1 of the feed ops (nothing is written yet, so post can still run again) when the
+    schema 8 tab was not read: create it when it is absent, read it and run post again when it is there."""
+    hdr, fname, _, nrows = EXTRA_TABS[tab]
+    return ("FEED TAB %s: no tab '%s' on the feed: update_spreadsheet %s, then the ops as written (a new tab is empty); "
+            "the tab there: read '%s'!A1:%s%d into in/feed_now/%s.json and run post again"
+            % (tab, tab, add_sheet(tab), tab, col(len(hdr)), nrows, fname))
+
+
+def extra_ops(tab, rows, now, date):
+    """(ops, tab line or '', desired entry) for one schema 8 tab. now = the tab's read: None not read (the ops assume
+    the empty tab addSheet makes, and the tab line says what to do first), [] read and empty (header written).
+    whole: header in row 1, today's rows from row 2, the rows below them that the read shows blanked ("" never null).
+    append (Feed AS List): the header whenever the read has none (even with no row today, so the tab always exists
+    with its header); today's rows after the rows the tab holds; rows of today's list date written by an earlier post
+    of the same run date (Updated today) are rewritten in place (a rerun), rows of an earlier run are never touched, and
+    a list date an earlier run already logged gets no rows. TabLimit when the rows would pass the tab's grid."""
+    hdr, fname, mode, nrows = EXTRA_TABS[tab]
+    today, w = dmy(date), len(hdr)
+    rows = [[cell(v) for v in r] + [cell(today)] for r in rows]   # Updated as text ('dd/mm/yy), never a Sheets date
+    line = tab_line(tab) if now is None else ""
+    if mode == "whole":
+        body = [hdr] + rows + [[""] * w for _ in range(len(rows) + 1, len(now or []))]
+        if len(body) > nrows:
+            raise TabLimit("%s: %d rows would pass its %d row grid" % (tab, len(body), nrows))
+        return chunks(tab, w, 1, body), line, {"mode": mode, "rows": [r[:-1] for r in rows]}
+    L = bare(rows[0][0]) if rows else ""
+    now = now or []
+    ops = []
+    if not now or [x.strip() for x in now[0]] != hdr:
+        ops.append({"range": "'%s'!A1:%s1" % (tab, col(w)), "values": [hdr]})
+    if not rows:
+        return ops, line, {"mode": mode, "rows": [], "list_date": ""}
+    mine = [i for i, r in enumerate(now[1:], 2) if r and bare(r[0]) == L]
+    if any(bare((now[i - 1] + [""] * w)[w - 1]) != today for i in mine):
+        return ops, line, {"mode": mode, "rows": [], "list_date": L, "logged": "earlier"}
+    end = max(len(now), 1) + 1
+    slots = mine + list(range(end, end + max(0, len(rows) - len(mine))))
+    if slots and max(slots) > nrows:
+        raise TabLimit("%s: row %d would pass its %d row grid and read range: archive old list dates or widen both"
+                       % (tab, max(slots), nrows))
+    put = {slots[i]: rows[i] for i in range(len(rows))}
+    for i in mine[len(rows):]:
+        put[i] = [""] * w
+    rws = sorted(put)
+    i = 0
+    while i < len(rws):
+        j = i
+        while j + 1 < len(rws) and rws[j + 1] == rws[j] + 1 and j - i < 39:
+            j += 1
+        ops.append({"range": "'%s'!A%d:%s%d" % (tab, rws[i], col(w), rws[j]), "values": [put[x] for x in rws[i:j + 1]]})
+        i = j + 1
+    return ops, line, {"mode": mode, "rows": [r[:-1] for r in rows], "list_date": L}
+
+
+def new_tabs_required(nowdir):
+    """True once the schema 8 migration has happened: the Feed Patients read carries 'Updates other' and 'Listed since'
+    in its header. From then on the three schema 8 tabs exist and their reads are as mandatory as any other."""
+    v = raw_values(os.path.join(nowdir, "patients.json"))
+    return bool(v) and all(h in [x.strip() for x in v[0]] for h in SCHEMA8_COLS)
+
+
+def extra_read(nowdir, fname):
+    """The tab's read: None when it was not read (no file, a file that does not parse, an error result such as the
+    text a read of a missing tab gives back); [] for a read of an empty tab (no values); else its rows."""
+    p = os.path.join(nowdir, fname + ".json")
+    if not os.path.exists(p):
+        return None
+    try:
+        o = json.loads(open(p, encoding="utf-8").read().strip() or "null")
+    except ValueError:
+        return None
+    if isinstance(o, dict):
+        if "error" in o or o.get("isError") or not ("values" in o or "range" in o):
+            return None
+        o = o.get("values") or []
+    if not isinstance(o, list) or not all(isinstance(r, list) for r in o):   # a tool-result wrapper is no read
+        return None
+    v = [[bare("" if c is None else str(c)) for c in r] for r in o if isinstance(r, list)]
+    return v if v and any(c.strip() for c in v[0]) else ([] if not any(any(c.strip() for c in r) for r in v) else v)
+
+
+def feed_tabs(a, state, census, desired):
+    """The schema 8 tabs: outdir/tab_<file>_ops.json per tab, outdir/feed_tabs_desired.json, the FEED TAB lines."""
+    active = {r[0] for r in desired["Feed Patients"] if r[3] == "Active"}
+    nts = jload(a.new_to_service) if getattr(a, "new_to_service", None) and os.path.exists(a.new_to_service) else []
+    asl = jload(a.as_today) if getattr(a, "as_today", None) and os.path.exists(a.as_today) else None
+    dl = jload(a.delta) if getattr(a, "delta", None) and os.path.exists(a.delta) else None
+    rows = {"Feed WA": wa_rows(state, active), "Feed Off List": off_list_rows(state, census, a.date),
+            "Feed AS List": as_list_rows(state, census, asl, dl, nts)}
+    want, lines, summary = {}, [], []
+    tdir = getattr(a, "tabs_now", None) or a.nowdir   # run.py post: in/feed_now (refreshed in the day), not the snapshot
+    for tab, (hdr, fname, mode, _) in EXTRA_TABS.items():
+        ops, line, want[tab] = extra_ops(tab, rows[tab], extra_read(tdir, fname), a.date)
+        json.dump(ops, open(os.path.join(a.outdir, "tab_%s_ops.json" % fname), "w"), ensure_ascii=True)
+        if line:
+            lines.append(line)
+        summary.append("%s %d" % (tab, len(want[tab]["rows"])))
+    # a feed run without the AS inputs gives no AS rows: feedcheck must not pass it silently (as_inputs false)
+    want["Feed AS List"]["as_inputs"] = getattr(a, "as_today", None) is not None and getattr(a, "delta", None) is not None
+    json.dump(want, open(os.path.join(a.outdir, "feed_tabs_desired.json"), "w"), ensure_ascii=True)
+    return summary, lines
+
+
 def cmd_feed(a):
     if getattr(a, "strict", False):
         bad = strict_reads(a.nowdir)
+        tdir = getattr(a, "tabs_now", None) or a.nowdir
+        if new_tabs_required(a.nowdir):   # schema 8 is live: the three new tabs exist, their reads are mandatory
+            bad += [(os.path.join(os.path.basename(tdir), f + ".json"), "not read (schema 8 tab, required once Feed Patients "
+                     "has Updates other and Listed since; a tab absent on the feed after a migration day that stopped part "
+                     "way: update_spreadsheet %s, save its read (empty) and run again)" % add_sheet(t))
+                    for t, (_, f, _, _) in EXTRA_TABS.items() if extra_read(tdir, f) is None]
         if bad:
             print("FEED FAILED: tab read(s) %s; no ops written" % "; ".join("%s %s" % x for x in bad))
             return 1
@@ -714,8 +960,24 @@ def cmd_feed(a):
     os.makedirs(a.outdir, exist_ok=True)
     json.dump(desired, open(os.path.join(a.outdir, "feed_desired.json"), "w"), ensure_ascii=True)
     json.dump(ops, open(os.path.join(a.outdir, "ops.json"), "w"), ensure_ascii=True)
+    try:
+        tsum, tlines = feed_tabs(a, state, census, desired)
+    except TabLimit as e:
+        print("FEED FAILED: %s; no ops to write" % e)
+        return 1
     print("FEED OPS: %d update_values call(s); changed rows: %s; %d change-log row(s); %d evolution row(s); %d patients in the feed"
           % (len(ops), ", ".join(summary), len(changes), len(erows), len(desired["Feed Patients"])))
+    print("FEED TABS: rows %s (tab_*_ops.json, feed_tabs_desired.json; no Feed Changes rows)" % ", ".join(tsum))
+    for l in tlines:
+        print(l)
+    if pnow and not new_tabs_required(a.nowdir):
+        print("FEED NOTE: the Feed Patients read has no 'Updates other' and 'Listed since' header: today's ops migrate the tab "
+              "to schema 8 (header, AC and AD of every row, no Feed Changes rows for them); read 'Feed Patients'!A1:AD5000 from "
+              "now on (a read to AB makes every run a migration and AC, AD changes are never logged)")
+        print("FEED GRID: before op 1 of the feed ops the writer runs get_spreadsheet on the feed; 'Feed Patients' "
+              "gridProperties.columnCount under %d: update_spreadsheet {\"appendDimension\": {\"sheetId\": <its sheetId>, "
+              "\"dimension\": \"COLUMNS\", \"length\": <%d minus that count>}} first (AC and AD lie past a 28 column grid)"
+              % (len(TABS["Feed Patients"][0]), len(TABS["Feed Patients"][0])))
     return 0
 
 
@@ -832,6 +1094,39 @@ def cmd_op(a):
     return 0
 
 
+def tabs_check(want, nowdir):
+    """FEED MATCH for the schema 8 tabs. whole: the header, then exactly today's rows in order (Updated aside), no
+    other row. append: the rows of today's list date are exactly today's rows (as a multiset), each once."""
+    bad = []
+    for tab, (hdr, fname, mode, _) in EXTRA_TABS.items():
+        w = want.get(tab)
+        if w is None:
+            bad.append("%s: not in the desired file" % tab); continue
+        if mode == "append" and w.get("as_inputs") is False:
+            bad.append("%s: the feed ran without --as-today and --delta (no AS rows to check): run it as INDEX.txt names it" % tab)
+        now = extra_read(nowdir, fname)
+        if now is None:
+            bad.append("%s: no read (%s.json)" % (tab, fname))
+            continue
+        if not now or [x.strip() for x in now[0]] != hdr:
+            bad.append("%s: header %s" % (tab, " | ".join(now[0]) if now else "(none)"))
+        body = [(r + [""] * len(hdr))[:len(hdr)] for r in now[1:]]
+        if mode == "whole":
+            got = [r[:-1] for r in body if any(r)]
+            exp = [[bare(x) for x in r] for r in w["rows"]]
+            for i in range(max(len(got), len(exp))):
+                g, e = (got[i] if i < len(got) else None), (exp[i] if i < len(exp) else None)
+                if g != e:
+                    bad.append("%s row %d%s" % (tab, i + 2, " (should be cleared)" if e is None else ""))
+        elif w.get("rows"):
+            L = w.get("list_date")
+            got = sorted(r[:-1] for r in body if r[0] == L)
+            exp = sorted([bare(x) for x in r] for r in w["rows"])
+            if got != exp:
+                bad.append("%s list date %s: %d row(s) in the tab, %d expected" % (tab, L, len(got), len(exp)))
+    return bad
+
+
 def cmd_feedcheck(a):
     desired = json.load(open(a.desired)); bad = []
     for t, (hdr, nkey, fname) in TABS.items():
@@ -850,6 +1145,8 @@ def cmd_feedcheck(a):
         for k in got:
             if k not in want:
                 bad.append("%s %s (should be cleared)" % (t, " | ".join(k)))
+    if getattr(a, "tabs", None):
+        bad += tabs_check(json.load(open(a.tabs)), a.nowdir)
     for b in bad[:30]:
         print("MISMATCH " + b)
     if bad:
@@ -1260,6 +1557,7 @@ def schema_rows(which):
                 ["Schema", "Tab", j(SCHEMA_HDR), "This contract. schema_version " + SCHEMA_VERSION + "; any header change bumps it. " + RULES],
                 ["Meta", "Key", "Key | Value", "schema_version, status (live), last_run (dd/mm/yy), tabs (note for Gemini)"],
                 ["Feed Patients", "pid", j(fp), "One row per admission the ID service follows (pid = one admission); the official copy of the day's round for every reader (AMS app, Gemini, audit). Written by the morning run, changed rows only. IM, Steroids, Lines, Not applied and Updates today are the recap card lines. On Active rows, Steroids, Lines, IM, Not applied, Pendings, Conflicts, ID plan, Imaging and Micro recap say \"none documented\" when nothing is recorded (an empty cell is not \"clear\"). AMS block = sheet!first row of a hand-made AMS workbook block for the same admission, blank if none."],
+                ["Feed Patients", "Updates other (AC), Listed since (AD)", "", "Schema 8, appended after Updated (A..AB keep their place). Updates other = the Recap's 'Update (other)' line (non-ID updates, pooled over the weekend as the Recap prints them), joined by ' ; '. Listed since = dd/mm/yy, the first day of the current listing on the ID list: the (new) day, or the re-entry day of a patient back on the list (First seen keeps the first day ever). Both on Active rows only."],
                 ["Feed Patients", "Status = Active", "", "On the ID list today. Gemini opens the register block on the first morning it appears."],
                 ["Feed Patients", "Status = Off service dd/mm/yy", "", "Off the ID list but still seen on the AS list, a handoff or an update email; dd/mm/yy = last day on the service."],
                 ["Feed Patients", "Status = Discharged dd/mm/yy", "", "No source shows the patient any more (dd/mm/yy = last day seen), or a past admission fed back in by the backfill; Gemini finalises the block."],
@@ -1268,6 +1566,9 @@ def schema_rows(which):
                 ["Feed Micro", "pid + Collected + Specimen", j(TABS["Feed Micro"][0]), "One row per specimen or pending item. Status: Final | Final dd/mm/yy | Preliminary | Pending. Late = Y: final after discharge."],
                 ["Feed Cultures", "pid + Collected + Specimen + SID", j(TABS["Feed Cultures"][0]), "Every lab specimen of the stay read from Daily Cultures, never dropped: Status 'Final dd/mm/yy' (finalised) or 'Not final, latest dd/mm/yy' (newest reading, still open). Not-final rows stay until their final arrives. Summary = one display line in the card style (organism with S and R, or the negative result); Organisms, S, R = the same parts split out; Pattern = the resistance pattern per organism, same order as Organisms, joined by '; ' (e.g. MRSA, MSSA, methicillin R, VRE, HLAR, ESBL or AmpC or NDM only when the lab wrote it, 3rd-gen ceph R, carbapenem R, DTR, FQ R, aminoglycoside R, T/S R, fluconazole R, echinocandin R, pan-S, no key resistance, AST pending, no AST, AST conflicting, check, AST not split by organism); show it as given, never infer; Notes = the raw bench text, never to be parsed."],
                 ["Feed Daily Report", "pid + Date + Bench no.", j(TABS["Feed Daily Report"][0]), "Bench Daily Report preliminary lines (e.g. 'Blood' / 'GNB') for patients on the ID list, shown only while no Feed Cultures row carries that bench number; the row is cleared once the culture is updated."],
+                ["Feed WA", "pid + No", j(EXTRA_TABS["Feed WA"][0]), "Schema 8. The WhatsApp Handout card text as the synthesis wrote it, one row per line, for every Active pid, rewritten whole each run (no Feed Changes rows). No = the line's place on the card. Issue = the synthesis issue number(s) the line describes (its writer tags), comma joined. Kind: summary (first line) | issue (numbered) | micro | support | plan | abx (a hand-written On: line) | other. Text = the line without its tags; the card's rendered On: lines come from Feed Antimicrobials."],
+                ["Feed Off List", "pid", j(EXTRA_TABS["Feed Off List"][0]), "Schema 8. The Recap's 'Not on the ID list' block of today, rewritten whole each run (no Feed Changes rows). Kind: signed off | consult only (an ID consult in a ward handoff) | AS list (standing restricted therapy). Line = the synthesis line printed there. Never a Feed Patients row of its own: no register block is opened from this tab."],
+                ["Feed AS List", "List date + MRN + Drug + Order no", j(EXTRA_TABS["Feed AS List"][0]), "Schema 8, append only: the AS List Delta Report's content, one row per AS list order of each list date (Frequency as on the order, never a dose; Standing or Once; Order no; Valid from dd/mm/yy), plus a row per drug stopped and per drug of a patient off the list. Delta kind: new | started | unchanged | stopped | off | once (once orders are outside the delta). New to service = Y: on the report's NEW TO SERVICE rows. pid blank for a patient the ID service never followed. Rows of earlier list dates are never rewritten; no Feed Changes rows."],
                 ["Feed Changes", "(log, append only)", j(CHANGES), "Every cell the run changed: Old and New values. (new row) and (removed) for whole rows."],
                 ["Evolution", "(log, append only)", j(EVOLUTION), "Notes evolve, never rewritten: every change the day made to yesterday's synthesis of a carried admission, one row per change. Field = one_liner, issues, abx, id_plan, im_detail, steroids, devices, micro, micro_recap, pendings, conflicts, not_applied, vitals. Kind: NEW | AMENDED | RETRACTED. Source = what made the change (UNEXPLAINED if none was given). Earlier days' rows are kept."],
                 ["Gemini Review", "Date + pid + Field", j(REVIEW), "Gemini's daily assessment of the notes. Gemini writes Date..Evidence (View: agree | disagree | missing | suggestion); the morning run answers the next day in Claude reply (accepted | rejected | partly), Claude reason, Resolved (dd/mm/yy) and Escalated (Y when still unresolved after one round, for Chris). The run never writes Gemini's columns."],
@@ -1330,10 +1631,13 @@ def cmd_schema(a):
 def main():
     ap = argparse.ArgumentParser(); sp = ap.add_subparsers(dest="cmd")
     p = sp.add_parser("feed"); [p.add_argument(x) for x in ("state", "census", "ams_blocks", "cultures", "nowdir", "outdir")]; p.add_argument("--date", required=True); p.add_argument("--backlog", type=int, default=10); p.add_argument("--evolution"); p.add_argument("--strict", action="store_true")
+    p.add_argument("--as-today"); p.add_argument("--delta"); p.add_argument("--new-to-service")   # schema 8: Feed AS List
+    p.add_argument("--tabs-now", help="where the three schema 8 tab reads are (run.py post: in/feed_now); default nowdir")
     p = sp.add_parser("review"); p.add_argument("review"); p.add_argument("outdir"); p.add_argument("--date", required=True)
     p = sp.add_parser("reviewreply"); p.add_argument("replies"); p.add_argument("review"); p.add_argument("outdir"); p.add_argument("--date", required=True)
     p = sp.add_parser("op"); p.add_argument("ops"); p.add_argument("n", type=int)
     p = sp.add_parser("feedcheck"); p.add_argument("desired"); p.add_argument("nowdir"); p.add_argument("--date", required=True)
+    p.add_argument("--tabs", help="outdir/feed_tabs_desired.json: the schema 8 tabs are checked too (their reads in nowdir)")
     p = sp.add_parser("final"); p.add_argument("state"); p.add_argument("index"); p.add_argument("cultures"); p.add_argument("--date", required=True)
     p = sp.add_parser("checkreg"); [p.add_argument(x) for x in ("register", "desired", "verification", "cultures", "outdir")]; p.add_argument("--date", required=True); p.add_argument("--index")
     p = sp.add_parser("backfill"); p.add_argument("state"); p.add_argument("index"); p.add_argument("tables"); p.add_argument("--date", required=True); p.add_argument("--queue", action="store_true")
