@@ -74,15 +74,19 @@ left with Gemini that reads as a disputed point, R_DISPUTE) is closed by the run
 patient is gone (gone_state(): not on today's --census, no Active or Watch Feed Patients row in --feed-dir, and its
 rows Off service or Discharged, or no row at all: removed, a pid Gemini mistyped included) and its hold counter is at
 AUTOCLOSE_OFF_RUNS (2) or more, or (2) a spec rule of AUTOCLOSE_RULES settles it in the run's favour (read from
-Gemini's statement only, never the run's reply or the item header: every word group matches, a "toward" pattern says
-Gemini asks for what the rule forbids, no "against" pattern says the run broke the rule, no "unless" word, clinical
-words and drug dates included) and its counter is at AUTOCLOSE_RULE_RUNS (3) or more. A run item is a dispute only by
+Gemini's statement only, never the run's reply or the item header: every word group matches, a "toward" pattern shows
+Gemini's own statement plainly affirming the run's choice, no "against" pattern says the run broke the rule or missed
+something, no "unless" word (drug dates); the deny list, clinical words and for the format rules drug names, reads the
+whole item text, the run's reply included; unclear stays open) and its counter is at AUTOCLOSE_RULE_RUNS (3) or more. A run item is a dispute only by
 its own side (R_DISPUTE on the text without the run's reply). Each closure is one Answered Items row in out/autoclose_rows.json (next to --out; post appends it after
 out/answered_rows.json), "Applied as" "auto-closed: patient off service|discharged|removed after N runs" or
 "auto-closed: rule <name> after N runs (<cite>)", keyed by the dispute's fact (a review row's hold id: Gemini's date,
 pid and statement; a run item's text without the run's reply, "row N" masked, pids and dates kept), so the same point is skipped from then on (counted under
 CHECKED, never as one of Chris's answers) and a new fact from Gemini is a new key that counts from 1 (the held entry
-keeps "closed_key"; a dispute closed because its patient was gone comes back while the patient is back). Today's closures are one counted line under SETTLED BY THE RUN, a run log section and
+keeps "closed_key"; a dispute closed because its patient was gone comes back while the feed and the census, both
+read, show the patient not Off service or Discharged: on the census, Active, Watch or mixed; closed again, it writes no
+new row and counts under CHECKED, its first reason standing). The closed item text in the rows, the run log and the
+JSON summary carries no dose and no dash. Today's closures are one counted line under SETTLED BY THE RUN, a run log section and
 "auto_closed" in the JSON summary; on the first day with closures the run log and stdout carry "[note] auto-close: <n>
 held disputes closed on the first run" (the state's recon block then keeps "autoclose_since"). With no closure every
 output is as before.
@@ -199,18 +203,27 @@ DENY_CLINICAL = [r"\bdos(e|es|ed|ing)\b", r"\bmg\b", r"\bq\d+h\b", r"\brenal\b",
                  r"\bresist", r"\bMIC\b", r"\bwrong drug\b", r"\bC\.? ?diff", r"\bcultures?\b", r"\bsensitiv",
                  r"\bsusceptib", r"\btoxic", r"\bCrCl\b", r"\bdialys", r"\bduration\b", r"\bindication\b",
                  r"\binteraction", r"\bcontraindicat", r"\bside effect", r"\badverse\b", r"\bdosag", r"\btroughs?\b",
-                 r"\bCDI\b", r"\bAKI\b", r"\bswitch(ed|es|ing)?\b"]
+                 r"\bCDI\b", r"\bAKI\b", r"\bswitch(ed|es|ing)?\b", r"\b\d+ ?(g|gm|mcg|ug|units?|IU|MIU)\b",
+                 r"\bcreatinine\b", r"\beGFR\b", r"\bHD\b", r"\bescalat", r"\bESBL\b", r"\bMRSA\b", r"\bVRE\b",
+                 r"\bCRE\b", r"\banaphyla"]
+# a bare antimicrobial name keeps an updates_nonid or abx_line_grammar dispute open (as_list_wins has its own guard)
+DENY_DRUGS = [r"\bcef\w+", r"\bmero\w*", r"\bvanco\w*", r"\bpip\w*", r"\btazo\w*", r"\bcolisti\w*", r"\blinezolid\b",
+              r"\bamikacin\b", r"\bgentamicin\b", r"\bgenta\w*", r"\bcipro\w*", r"\blevo\w*", r"\bfluconazole\b",
+              r"\bcaspofungin\b", r"\bampho\w*", r"\bclinda\w*", r"\bmetronidazole\b", r"\bazithro\w*", r"\bdoxy\w*",
+              r"\btige\w*", r"\bcotrim\w*"]
 _FIELD = r"(?:the )?updates"
+_ASK = r"(?:should be|should go|should move|belongs?|go(?:es)?|move) (?:in|to|under|into)"   # Gemini asks: never describes
 _PUT = r"(?:should be|belongs?|go(?:es)?|move[sd]?|moving|put|placed?|kept|keep|listed) (?:in|to|under|into)"
 _DOC = r"(?:\w+ )?(?:hand.?offs?|handovers?|ward docs?|floors docs?|ICU docs?)"
 R_ANY_DATE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b\d{1,2}[/.]\d{1,2}(?:[/.]\d{2,4})?\b")
-# name: the spec rule that settles the dispute; "cite" goes into "Applied as". All read GEMINI'S STATEMENT only
-# (dispute_statement(): a review row's Statement, a run item's point without its header and without the run's reply):
-# "groups": every group must match (any pattern of a group); "toward": the direction, at least one must match: Gemini
-# asks for what the rule forbids, so the rule says the RUN was right (Gemini wants the event in updates, the
-# handoff's value, or objects to a line that follows the grammar); "against": none may match: Gemini says the run broke
-# the rule (Gemini right), which stays open; "unless": none may match (clinical words, drug dates). The run's own words
-# never close a dispute. Conservative on purpose: a statement whose direction is not plain stays open.
+# name: the spec rule that settles the dispute; "cite" goes into "Applied as". "groups", "toward", "against" and
+# "unless" read GEMINI'S STATEMENT only (dispute_statement(): a review row's Statement, a run item's point without its
+# header and without the run's reply): every group must match (any pattern of a group); "toward": at least one must
+# match: Gemini's own statement plainly affirms the run's choice while asking for what the rule forbids (Gemini asks
+# for the event in updates; says the line follows the grammar; says the run used the AS list); "against": none may
+# match: Gemini says the run broke the rule or missed something (Gemini may be right), which stays open; "unless": none
+# may match (drug dates). "deny" reads the WHOLE item text (header, statement and the run's reply): a clinical word
+# or, for the format rules, a drug name keeps it open. Unclear stays open; fewer closures is fine.
 AUTOCLOSE_RULES = {
     "updates_nonid": {
         "cite": "spec 6.4: IM and non-ID events go in updates_nonid, not updates",
@@ -218,31 +231,36 @@ AUTOCLOSE_RULES = {
                    [r"\bupdates_nonid\b", r"\bnon.?ID\b", r"\bIM (events?|issues?|updates?)\b", r"\binternal medicine\b"],
                    [r"\bbelongs?\b", r"\bnot (in )?updates\b", r"\binstead of updates\b", r"\bwrong field\b", r"\bplaced?\b",
                     r"\bgo(es)? (in|to|under)\b", r"\bshould be (in|under)\b"]],
-        "toward": [r"\b%s %s\b(?!_)" % (_PUT, _FIELD), r"\bmissing (from|in) %s\b(?!_)" % _FIELD,
-                   r"\bnot (in )?updates_nonid\b", r"\binstead of (the )?updates_nonid\b"],
+        "toward": [r"\b%s %s\b(?!_)" % (_ASK, _FIELD)],
         "against": [r"\b%s (the )?updates_nonid\b" % _PUT, r"\bmissing (from|in) (the )?updates_nonid\b",
-                    r"\bnot (in )?updates\b(?!_)", r"\binstead of %s\b(?!_)" % _FIELD, r"\bwrong(ly)? (in|placed)\b",
-                    r"\bwrong field\b"],
-        "unless": DENY_CLINICAL},
+                    r"\bnot (in )?updates\b(?!_)", r"\binstead of %s\b(?!_)" % _FIELD, r"\bwrong", r"\bdisagree",
+                    r"\bincorrect", r"\bmisplaced\b"],
+        "deny": DENY_CLINICAL + DENY_DRUGS},
     "abx_line_grammar": {
         "cite": "spec 6.2: the antimicrobial line grammar",
         "groups": [[r"\bantimicrobials?\b", r"\babx\b", r"\bantibiotics?\b", r"\bcourses?\b"],
                    [r"\bgrammar\b", r"\bsyntax\b", r"\bnotation\b"]],
-        "toward": [r"\b(follows?|per|meets?|matches|fits?|in line with|as) the (antimicrobial |abx )?(line )?(grammar|syntax|notation)\b",
-                   r"\b(grammar|syntax|notation) (allows|requires|prescribes|says)\b"],
-        "against": [r"\b(breaks?|violates?|ignores?|outside|against|wrong|incorrect|invalid|not (in|per)|does ?n.t follow|"
-                    r"not following|fails?)\b"],
-        "unless": DENY_CLINICAL},
+        "toward": [r"\b(follows?|meets?|matches|fits?|in line with) the (antimicrobial |abx )?(line )?(grammar|syntax|notation)\b"],
+        "against": [r"\b(breaks?|violates?|ignores?|outside|against|wrong|incorrect|invalid|not (in|per)|does ?n.t|"
+                    r"not following|fails?|omit|missing|lacks?|absent|without|not shown|requires?|needs?|should|must|"
+                    r"printed|misses|no route|no day)"],
+        "deny": DENY_CLINICAL + DENY_DRUGS},
     "as_list_wins": {
         "cite": "spec 2: the pharmacy AS list wins over a handoff for restricted and broad spectrum drugs and admission dates",
         "groups": [[r"\bAS list\b", r"\bpharmacy (AS )?list\b", r"\bAS sheet\b"],
                    [r"\bhand.?offs?\b", r"\bhandovers?\b", r"\bward docs?\b", r"\bfloors docs?\b", r"\bICU docs?\b"],
                    [r"\brestricted\b", r"\bbroad.?spectrum\b", r"\badmission dates?\b", r"\badm(itted)? dates?\b",
                     r"\bdate of admission\b"]],
-        "toward": [r"\b(per|from|according to|as in|as per|by) the %s" % _DOC, r"\b%s (says?|shows?|gives?|has|lists?|reads?)\b" % _DOC],
+        # Gemini says the run took the AS list's value (and argues for the handoff's): the run's choice, affirmed
+        "toward": [r"\b(run|we|claude|recap|notes?|synthesis|line|card)\b[^.;]*\b(used|uses|took|takes|kept|keeps|followed|"
+                   r"follows|chose|has|shows?) the (pharmacy )?AS list\b"],
         "against": [r"\bAS list (wins|is right|is dogma|rules|should win|prevails|takes precedence)\b",
-                    r"\b(should|must) (use|follow|take|have used) the (pharmacy )?AS list\b", r"\b(used|took|followed) the %s" % _DOC,
-                    r"\binstead of the (pharmacy )?AS list\b", r"\bignor(ed|es|ing) the (pharmacy )?AS list\b"],
+                    r"\b(should|must) (use|follow|take|have used) the (pharmacy )?AS list\b",
+                    r"\b(used|took|followed|taken|take|use|uses|takes|follows)\b[^.;]*\bfrom the %s" % _DOC,
+                    r"\b(used|took|followed|taken) the %s" % _DOC, r"\b(per|from|according to|as per|by) the %s" % _DOC,
+                    r"\binstead of the (pharmacy )?AS list\b", r"\bignor(ed|es|ing) the (pharmacy )?AS list\b",
+                    r"\bnot given\b", r"\bwrong", r"\bincorrect"],
+        "deny": DENY_CLINICAL,
         # drug dates are not the AS list's (spec 2: an AS date never beats a ward doc or email date): never closed here;
         # any date in a statement that does not speak of the admission keeps it open
         "unless": [r"start", r"stop", r"discontinu", r"\bbe(gun|gan)\b", r"\bceas", r"\bresum", r"\bheld\b",
@@ -251,10 +269,16 @@ AUTOCLOSE_RULES = {
 }
 
 
+R_REPLY = re.compile(r"\s*[;.,\-\u2013\u2014]?\s*\bClaude\b\s*(?::|reply|replied|rejected|accepted|partly|says)|"
+                     r"\s*[;.\-\u2013\u2014]\s*Claude\b|\s*\(\s*our reply|\s*;\s*(?:our|run|we)\b", re.I)
+
+
 def without_reply(text):
-    """A run item's text without "Run: " and without the run's reply (from "; Claude", "; our", "; run", "; we" on)."""
+    """A run item's text without "Run: " and without the run's reply: cut at the first of "; Claude", ". Claude:",
+    " Claude:", a dash before Claude, any "Claude:" token, "(our reply", "; our", "; run", "; we"."""
     t = re.sub(r"^Run:\s*", "", text or "")
-    return re.split(r"\s*;\s*(?:Claude|our|run|we)\b", t, maxsplit=1, flags=re.I)[0].strip()
+    m = R_REPLY.search(t)
+    return (t[:m.start()] if m else t).strip()
 
 
 def run_item_close_key(text):
@@ -276,10 +300,15 @@ def dispute_statement(kind, text, statement=None):
     return t.strip()
 
 
-def autoclose_rule(text):
-    """The name of the first AUTOCLOSE_RULES entry whose every group matches the text (Gemini's statement), else None."""
+def autoclose_rule(text, whole=None):
+    """The name of the first AUTOCLOSE_RULES entry that settles a dispute in the run's favour, else None. `text` is
+    Gemini's statement; `whole` the whole item text (header, statement, the run's reply) for the deny list (the
+    statement itself when not given)."""
     for name, r in AUTOCLOSE_RULES.items():
         t = text or ""
+        w = re.sub(r"\s*\[escalated\]", "", whole) if whole is not None else t   # recon's own marker is no clinical word
+        if any(re.search(p, w + " " + t, re.I) for p in r.get("deny", [])):
+            continue
         if all(any(re.search(p, t, re.I) for p in g) for g in r["groups"]) \
                 and any(re.search(p, t, re.I) for p in r["toward"]) \
                 and not any(re.search(p, t, re.I) for p in r["against"] + r.get("unless", [])) \
@@ -485,7 +514,7 @@ def main():
 
     def close_key(kind, h, text):
         """The key of a dispute's fact: a review row's hold id (Gemini's date, pid and statement); a run item's text
-        with digits masked (a count only change is no new fact)."""
+        without the run's reply, only "row N" counts masked, pids and dates kept (a count only change is no new fact)."""
         return h if kind == "review" else run_item_close_key(text)
 
     def add(kind, scope, text, route=None, hold=None, pid=None, statement=None):
@@ -504,8 +533,10 @@ def main():
             dpid = pids[0] if len(pids) == 1 and R_PID.fullmatch(pids[0]) else None
         # the census check before the resolved check: a dispute closed because its patient was gone comes back while
         # the patient is back (on today's census or Active again)
-        back = bool(ck and (autoclosed.get(ck) or "").startswith(AUTOCLOSE_APPLIED + "patient ")
-                    and dpid and gone_state((fd or {}).get("Feed Patients"), cen)(dpid) is None)
+        back = False
+        if ck and dpid and (autoclosed.get(ck) or "").startswith(AUTOCLOSE_APPLIED + "patient "):   # disputes only: after step 7
+            fpr = (fd or {}).get("Feed Patients")   # the feed and the census both read, else it stays closed
+            back = bool(fpr and isinstance(cen, dict) and cen.get("patients") and gone_state(fpr, cen)(dpid) is None)
         if not back and (k in resolved or (h and h in resolved) or (ck and ck in resolved)):   # an answer holds by its hold id too
             if (k in autoclosed or (h and h in autoclosed) or (ck and ck in autoclosed)):
                 closed_before[0] += 1   # auto-closed on an earlier run, no new fact since (not one of Chris's answers)
@@ -802,6 +833,12 @@ def main():
     new_held = {}
     gone = gone_state((fd or {}).get("Feed Patients"), cen)
     closed = []   # Gemini disputes the run closed today (auto-close, Chris 18.12.2026)
+    try:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        from common import strip_doses as _sdx
+    except Exception:
+        _sdx = lambda t: t
+    _clean = lambda t: _sdx(t or "").replace("\u2014", ",").replace("\u2013", ",")   # no dose, no dash (log, json, rows)
     for h in gem:
         base = h["hold"]
         if base in new_held:   # two items share a hold id today: both are kept
@@ -827,13 +864,16 @@ def main():
         gs = gone(dsp["pid"]) if dsp else None
         if gs and n >= AUTOCLOSE_OFF_RUNS:
             why = ("patient %s after %d runs" % (gs, n), gs)
-        elif dsp and n >= AUTOCLOSE_RULE_RUNS and autoclose_rule(dsp["statement"]):
-            rn = autoclose_rule(dsp["statement"])
+        elif dsp and n >= AUTOCLOSE_RULE_RUNS and autoclose_rule(dsp["statement"], h["text"]):
+            rn = autoclose_rule(dsp["statement"], h["text"])
             why = ("rule %s after %d runs (%s)" % (rn, n, AUTOCLOSE_RULES[rn]["cite"]), "rule " + rn)
         if why:
             ck = dsp["ck"] if h["hold"] == base else h["hold"]   # a shared hold id: its own rehashed id
             new_held[h["hold"]]["closed_key"] = ck
-            closed.append({"key": ck, "text": h["text"], "runs": n, "applied": AUTOCLOSE_APPLIED + why[0], "class": why[1]})
+            if ck in autoclosed:   # closed again (a patient who came back): no new row, its first reason stands
+                closed_before[0] += 1
+                continue
+            closed.append({"key": ck, "text": _clean(h["text"]), "runs": n, "applied": AUTOCLOSE_APPLIED + why[0], "class": why[1]})
             continue
         if n >= HOLD_RUNS:
             need.append({"n": len(need) + 1, "key": h["hold"], "text": "Unsolved with Gemini for %d runs: %s" % (n, h["text"]),

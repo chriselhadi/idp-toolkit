@@ -954,13 +954,23 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      patients still followed included) or Discharged, or it has no Feed Patients row at all (removed: a pid Gemini
      mistyped also counts as removed and closes); a run item names exactly one pid, read without the run's reply, and
      is a dispute only by its own side (the run's reply never makes one). A dispute closed because its patient was gone
-     comes back while the patient is back on the census or Active. It also closes when a spec rule settles it and it was raised on 3 runs (`recon.AUTOCLOSE_RULES`,
+     comes back while the feed and the census, both read, show the patient not Off service or Discharged (on the
+     census, Active, Watch or mixed); closed again, it writes no new row (counted under CHECKED, its first reason
+     stands). It also closes when a spec rule settles it and it was raised on 3 runs (`recon.AUTOCLOSE_RULES`,
      one table: `updates_nonid` spec 6.4, `abx_line_grammar` spec 6.2, `as_list_wins` spec 2), matched against
      Gemini's statement only (a review row's Statement; a run item's point without its header and the run's reply),
-     and only in the run's favour: every word group matching, a "toward" pattern (Gemini asks for what the rule
-     forbids), no "against" pattern (Gemini says the run broke the rule: stays open), no deny word (clinical words
-     such as dose, dosage, renal, trough, CDI, AKI, switch; for as_list_wins a drug's start, stop or since date, and any
-     date in a statement that does not speak of the admission).
+     and only when Gemini's own statement plainly affirms the run's choice: every word group matching, a "toward"
+     pattern (updates_nonid: Gemini asks for the event in updates, with should be, belongs, go or move, never a
+     describing verb such as placed or put; abx_line_grammar: Gemini says the line follows the grammar; as_list_wins:
+     Gemini says the run used the AS list), no "against" pattern (Gemini says the run broke the rule or missed
+     something: wrong, disagree, omitted, missing, requires; for as_list_wins any value per, from or taken from a
+     handoff or ward doc), no "unless" word (for as_list_wins a drug's start, stop or since date, and any date in a
+     statement that does not speak of the admission). The deny list reads the whole item text, the run's reply
+     included: clinical words (dose, dosage, units, renal, creatinine, eGFR, HD, trough, CDI, AKI, switch, escalation,
+     ESBL, MRSA, VRE, CRE, anaphylaxis and the like) and, for the two format rules, a drug name keep it open. The run's
+     reply is cut at "; Claude", ". Claude:", " Claude:", a dash before Claude, any "Claude:" token, "(our reply",
+     "; our", "; run" or "; we". Unclear stays open; fewer closures is fine. The closed item text in the rows, the run
+     log and recon.json carries no dose and no dash.
      recon writes each closure to out/autoclose_rows.json, an Answered Items row with "Applied as" `auto-closed:
      patient off service|discharged|removed after N runs` or `auto-closed: rule <name> after N runs (<cite>)`; post
      appends it after out/answered_rows.json in the one answered_rows op (never a key the tab or that file holds).
