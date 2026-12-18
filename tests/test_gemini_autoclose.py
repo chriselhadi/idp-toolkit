@@ -69,14 +69,35 @@ def section(text, head, nxt):
 # ======================================================================= G1 classifier and off service set
 RULE_CASES = [   # Gemini's statement alone
     ("The ICU transfer (a non-ID event) should be in updates", "updates_nonid"),
-    ("The IM events belong in updates, not updates_nonid", "updates_nonid"),
-    ("The antimicrobial line reads oddly though it follows the antimicrobial line grammar", "abx_line_grammar"),
-    ("abx notation looks odd, though it matches the notation", "abx_line_grammar"),
+    ("The IM events belong in updates", "updates_nonid"),
+    ("The antimicrobial line reads oddly; it follows the antimicrobial line grammar", "abx_line_grammar"),
+    ("abx notation looks odd; it matches the notation", "abx_line_grammar"),
     ("The run used the AS list admission date 02/12; the ICU handoff says 01/12", "as_list_wins"),
-    ("The run kept the AS list's restricted status; the Floors doc says it is not restricted", "as_list_wins"),
-    ("The run used the AS list for restricted Mero; the ICU handoff says it is not restricted", "as_list_wins"),   # a drug name: not denied here
+    ("The run kept the AS list's restricted status; the Floors doc says it is unrestricted", "as_list_wins"),
+    ("The run used the AS list for restricted Mero; the ICU handoff says it is unrestricted", "as_list_wins"),   # a drug name: not denied here
 ]
 NEAR_MISSES = [
+    # negation or contrast words (fourth review): Gemini may be right
+    "The IM events belong in updates, not updates_nonid",
+    "The antimicrobial line reads oddly though it follows the antimicrobial line grammar",
+    "The antimicrobial line follows the grammar; however it reads oddly",
+    "The run used the AS list admission date 02/12; the ICU handoff says 01/12, a typo",
+    "The run used the AS list admission date 02/12; the ICU handoff date is outdated",
+    "The ICU transfer (a non-ID event) should be in updates, fever since 10/12",
+    "The ICU transfer (a non-ID event) should be in updates, it is ID",
+    "The run used the AS list for restricted Mero, rather than the ICU handoff",
+    # more clinical words and units, and the toolkit's drug list
+    "The ICU transfer (a non-ID event) should be in updates, 500mg",
+    "The ICU transfer (a non-ID event) should be in updates, 15mg/kg",
+    "The ICU transfer (a non-ID event) should be in updates, q 8h",
+    "The ICU transfer (a non-ID event) should be in updates, TDS",
+    "The ICU transfer (a non-ID event) should be in updates, CKD",
+    "The ICU transfer (a non-ID event) should be in updates, Cr 2.1",
+    "The ICU transfer (a non-ID event) should be in updates, KPC",
+    "The ICU transfer (a non-ID event) should be in updates, IV to PO",
+    "The ICU transfer (a non-ID event) should be in updates, step down",
+    "The insulin start (a non-ID event) should be in updates",
+    "The antimicrobial line follows the grammar, CRAB",
     "updates_nonid misses the ICU transfer",
     "the IM consult is not documented",
     "Gemini reads Mero as continuous",
@@ -143,6 +164,8 @@ NEAR_MISSES = [
     "restricted Mero per the ICU handoff 01.12, the AS list says 03.12",
     "The run used the AS list for restricted Mero; the ICU handoff dated 01/12 says not restricted",
     "The run used the AS list for restricted Mero; the ICU handoff dated 2026-12-01 says not restricted",
+    "The run used the AS list for restricted Mero; the ICU handoff dated 01/12 says unrestricted",
+    "The run used the AS list for restricted Mero; the ICU handoff dated 2026-12-01 says unrestricted",
 ]
 got = [recon.autoclose_rule(t) for t, _ in RULE_CASES]
 ok("g1_each_rule", got == [r for _, r in RULE_CASES], list(zip(got, [r for _, r in RULE_CASES])))
@@ -157,13 +180,18 @@ RI = ("Run: Gemini review row 4, P9001 Alpha Example updates (rejected): ICU tra
 W1 = "Run: Gemini review row 3, P9001 Alpha Example abx (partly): the abx line does not show the route, Claude: the line follows the grammar"
 W2 = "Run: Gemini review row 3, P9001 Alpha Example abx (partly): the abx line has no route (our reply: per the grammar the route is optional)"
 W3 = "Run: Gemini review row 3, P9001 Alpha Example abx (partly): the abx line reads oddly. Claude: it follows the abx line grammar"
-W4 = "Run: Gemini review row 3, P9001 Alpha Example updates (partly): IM event belongs in updates not updates_nonid; run had wrong dose ; Claude: no"
-W5 = "Run: Gemini point P0003 trough level: IM event belongs in updates not updates_nonid"
+W4 = "Run: Gemini review row 3, P9001 Alpha Example updates (partly): IM event belongs in updates; run had wrong dose ; Claude: no"
+W5 = "Run: Gemini point P0003 trough level: IM event belongs in updates"
+W6 = "Run: Gemini review row 3, P9001 Alpha Example abx (partly): the abx line reads oddly, Claude's reply: it follows the abx line grammar"
+W7 = "Run: Gemini review row 3, P9001 Alpha Example abx (partly): the abx line reads oddly, our reason: it follows the abx line grammar"
+W8 = "Run: Gemini review row 3, P9001 Alpha Example abx (partly): the abx line reads oddly. we checked: it follows the abx line grammar"
+ok("g1_reply_cut_more_markers", [recon.dispute_statement("run_item", x) for x in (W6, W7, W8)] == ["the abx line reads oddly,"] * 2
+   + ["the abx line reads oddly"], [recon.dispute_statement("run_item", x) for x in (W6, W7, W8)])
 ok("g1_reply_cut_everywhere", [recon.dispute_statement("run_item", x) for x in (W1, W2, W3)]
    == ["the abx line does not show the route", "the abx line has no route", "the abx line reads oddly"]
    and all(recon.autoclose_rule(recon.dispute_statement("run_item", x), x) is None for x in (W1, W2, W3)),
    [recon.dispute_statement("run_item", x) for x in (W1, W2, W3)])
-ok("g1_deny_reads_whole_item", recon.dispute_statement("run_item", W4) == "IM event belongs in updates not updates_nonid"
+ok("g1_deny_reads_whole_item", recon.dispute_statement("run_item", W4) == "IM event belongs in updates"
    and recon.autoclose_rule(recon.dispute_statement("run_item", W4)) == "updates_nonid"
    and recon.autoclose_rule(recon.dispute_statement("run_item", W4), W4) is None
    and recon.autoclose_rule(recon.dispute_statement("run_item", W5)) == "updates_nonid"
@@ -186,6 +214,18 @@ ok("g1_gone_state", [GS(x) for x in ("P9001", "P9002", "P9003", "P9004", "P9005"
 ok("g1_no_feed_or_census_nothing_gone", recon.gone_state([], CEN)("P9008") is None and recon.gone_state(FP, None)("P9002") is None
    and recon.gone_state(FP, {"patients": []})("P9002") is None)
 
+# --resolved: post passes the Answered Items tab form ({"values": ...}); a list of {key, until} also works, an entry
+# with "applied" (or "applied_as") starting "auto-closed: " is an auto-closure, one without it is one of Chris's answers
+J(P("res_list.json"), [{"key": "k11111111", "until": "", "applied": "auto-closed: patient removed after 2 runs"},
+                       {"key": "k22222222", "until": ""}, {"key": "k33333333", "until": "", "applied_as": "Auto-closed: rule x"}])
+J(P("res_tab.json"), {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"],
+                                 ["k11111111", "18/12/26", "x", "", "auto-closed: patient removed after 2 runs", ""],
+                                 ["k22222222", "18/12/26", "x", "yes", "applied", ""]]})
+ok("g1_resolved_forms", recon.load_autoclosed(P("res_list.json")) == {"k11111111": "auto-closed: patient removed after 2 runs",
+                                                                      "k33333333": "auto-closed: rule x"}
+   and recon.load_autoclosed(P("res_tab.json")) == {"k11111111": "auto-closed: patient removed after 2 runs"}
+   and recon.load_resolved(P("res_list.json"), "2026-12-18") == {"k11111111", "k22222222", "k33333333"})
+
 # ======================================================================= G2..G4 four runs
 FEED = P("feed")
 J(os.path.join(FEED, "patients.json"), {"values": [["pid", "MRN", "Name", "Status"]] + FP})
@@ -197,7 +237,7 @@ ROWS = {
     "C": ["09/12/26", "P9004", "Delta Example", "issues", "disagree", "Fever resolved", "note", "rejected", "Febrile 10/12", "", "Y"],
     "D": ["09/12/26", "P9001", "Alpha Example", "updates", "disagree", "The ICU transfer (a non-ID event) should be in updates", "note", "rejected",
           "A non-ID event, it belongs in updates_nonid", "", "Y"],
-    "E": ["09/12/26", "P9005", "Echo Example", "courses", "disagree", "The antimicrobial line reads oddly though it follows the antimicrobial line grammar", "note", "rejected",
+    "E": ["09/12/26", "P9005", "Echo Example", "courses", "disagree", "The antimicrobial line reads oddly; it follows the antimicrobial line grammar", "note", "rejected",
           "The antimicrobial line grammar of the spec", "", "Y"],
     "F": ["09/12/26", "P9005", "Echo Example", "admission", "disagree", "The run used the AS list admission date 02/12; the ICU handoff says 01/12", "note", "rejected",
           "The pharmacy AS list wins over a handoff for admission dates", "", "Y"],
@@ -221,7 +261,7 @@ ANS = P("answered.json")
 J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
 
 
-def day(d, rows, items, tag, state="st.json", stale=False, feed=None, census=None):
+def day(d, rows, items, tag, state="st.json", stale=False, feed=None, census=None, tk=None):
     """One run of recon; post's part done by hand: today's out/autoclose_rows.json appended to the Answered Items tab."""
     od = P("d_" + tag)
     os.makedirs(od, exist_ok=True)
@@ -230,7 +270,7 @@ def day(d, rows, items, tag, state="st.json", stale=False, feed=None, census=Non
     J(os.path.join(od, "cards_rendered.json"), {"date": d, "cards": {}})
     if stale:   # an earlier recon run's file: never left for post to append
         J(os.path.join(od, "autoclose_rows.json"), [["kffffffff", "'01/12/26", "stale", "", "auto-closed: x", ""]])
-    r = subprocess.run([PY, os.path.join(I, "recon.py"), "--date", d, "--out", os.path.join(od, "recon.txt"), "--state", P(state),
+    r = subprocess.run([PY, os.path.join(tk or I, "recon.py"), "--date", d, "--out", os.path.join(od, "recon.txt"), "--state", P(state),
                         "--keep-state", "--review", os.path.join(od, "review.json"), "--items", os.path.join(od, "items.txt"),
                         "--feed-dir", feed or FEED, "--census", census or P("census.json"), "--resolved", ANS], capture_output=True, text=True)
     ok("g_run_" + tag, r.returncode == 0 and "RECON OK" in r.stdout, r.stdout + r.stderr)
@@ -255,10 +295,25 @@ def rk(c):   # hold id of review row c
 
 rows = [ROWS[c] for c in ORDER]
 its = [ITEM_OFF, ITEM_OTHER, ITEM_TWO]
-t1, j1, s1, ac1, o1, l1 = day("2026-12-10", rows, its, "1", stale=True)
+# rule closures ship switched off (fourth review): the toolkit as shipped closes no dispute by a rule, the off service,
+# discharged and removed closures stay on; the rule scenarios below run on a copy with the switch on
+ok("g0_rules_off_by_default", recon.AUTOCLOSE_RULES_ON is False)
+J(P("st_off.json"), {"date": "2026-12-09", "patients": {}})
+for i, dd in enumerate(("2026-12-10", "2026-12-11", "2026-12-12"), 1):
+    to, jo, _, aco, _, lo = day(dd, rows, its, "off%d" % i, state="st_off.json")
+ok("g0_off_no_rule_closure", not any("rule" in (x[4] if x else "") for x in (aco or []))
+   and "rule " not in section(to, "SETTLED BY THE RUN", "CHECKED") and "rule " not in section(lo, "AUTO-CLOSED", "\n\n")
+   and all(any(rk(c) == x["key"] for x in jo["need"]) for c in "DEF"), (aco, to))
+ON = P("tk_on", "idp", "idp")
+shutil.copytree(I, ON)
+_src = open(os.path.join(ON, "recon.py")).read()
+assert _src.count("AUTOCLOSE_RULES_ON = False") == 1
+open(os.path.join(ON, "recon.py"), "w").write(_src.replace("AUTOCLOSE_RULES_ON = False", "AUTOCLOSE_RULES_ON = True"))
+J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
+t1, j1, s1, ac1, o1, l1 = day("2026-12-10", rows, its, "1", stale=True, tk=ON)
 ok("g2_run1_nothing_closed", ac1 is None and "auto_closed" not in j1 and "auto-closed" not in o1 and "SETTLED BY THE RUN (0)" in t1
    and not j1["need"] and len(held_text(j1)) == 14 and "AUTO-CLOSED" not in l1, (t1, o1))
-t2, j2, s2, ac2, o2, l2 = day("2026-12-11", rows, its, "2")
+t2, j2, s2, ac2, o2, l2 = day("2026-12-11", rows, its, "2", tk=ON)
 def ick(it):   # closure key of a run item: its text without the reply, "row N" masked, pids and dates kept
     return recon.run_item_close_key("Run: " + it[len("[gemini] "):])
 
@@ -277,8 +332,8 @@ ok("g2_run2_rule_not_yet_and_census_kept", not j2["need"] and sum("P9004" in x f
    and any("both called Active" in x for x in held_text(j2)), held_text(j2))
 settled = section(t2, "SETTLED BY THE RUN", "CHECKED, IN AGREEMENT")
 ok("g3_settled_one_counted_line", "SETTLED BY THE RUN (1)" in t2 and settled.count("\n- ") == 1
-   and "- Gemini disputes auto-closed today: 4 (patient discharged after 2 runs 1, patient off service (signed off patients "
-   "still followed included) after 2 runs 2, patient removed after 2 runs 1); each written to Answered Items"
+   and "- Gemini disputes auto-closed today: 4 (patient discharged 1, patient off service (signed off patients "
+   "still followed included) 2, patient removed 1); each written to Answered Items"
    in settled and not re.search(r"Bravo|Charlie|Hotel|P900", settled), settled)
 ok("g6_first_run_note", "FIRST RUN: [note] auto-close: 4 held disputes closed on the first run" in l2
    and "AUTOCLOSE FIRST RUN: [note] auto-close: 4 held disputes closed on the first run" in o2 and s2.get("autoclose_since") == "2026-12-11"
@@ -293,7 +348,7 @@ ok("g3_closed_not_needs_you_nor_held", not any("Still Active" in x["text"] or "P
 r = subprocess.run([PY, os.path.join(I, "checks_R.py"), "text", P("d_2", "recon.txt")], capture_output=True, text=True)
 ok("g3_checks_R", r.returncode == 0, r.stdout)
 
-t3, j3, s3, ac3, o3, l3 = day("2026-12-12", rows, its, "3")
+t3, j3, s3, ac3, o3, l3 = day("2026-12-12", rows, its, "3", tk=ON)
 ok("g2_run3_rule_close", sorted(x[0] for x in ac3) == sorted([rk("D"), rk("E"), rk("F")])
    and {x[0]: x[4] for x in ac3} == {
        rk("D"): "auto-closed: rule updates_nonid after 3 runs (spec 6.4: IM and non-ID events go in updates_nonid, not updates)",
@@ -308,8 +363,8 @@ ok("g2_run3_others_surface", sorted(x["key"] for x in j3["need"]) == sorted([rk(
    and not re.search(r"Still Active|Pneumonia|should be in updates|reads oddly|AS list admission date 02/12|calls the patient", need3)
    and "ICU transfer missing" in need3 and "renal" in need3 and "Late culture" in need3, need3)
 ok("g3_closed_before_not_chris", "4 Gemini dispute(s) auto-closed on an earlier run, not repeated (no new fact since)" in t3
-   and "already answered by Chris" not in t3 and "3 (rule abx_line_grammar after 3 runs 1, rule as_list_wins after 3 runs 1, "
-   "rule updates_nonid after 3 runs 1)" in t3 and "FIRST RUN" not in l3 and "AUTOCLOSE FIRST RUN" not in o3, t3)
+   and "already answered by Chris" not in t3 and "3 (rule abx_line_grammar 1, rule as_list_wins 1, "
+   "rule updates_nonid 1)" in t3 and "FIRST RUN" not in l3 and "AUTOCLOSE FIRST RUN" not in o3, t3)
 ok("g3_closed_items_leave_the_counter", not any(v["key"] in (item_off_key,) or "Still Active" in v["text"] for v in s3["held"].values()), s3["held"])
 
 # G4 a new fact reopens; the run's reason alone does not
@@ -317,13 +372,13 @@ rows4 = [list(ROWS[c]) for c in ORDER]
 rows4[0][5] = "Still Active in the register, seen on the ward 12/12"     # A: Gemini's statement changed
 rows4[3][8] = "Non-ID event: updates_nonid (reworded reply)"            # D: only the run's reason changed
 it4 = [ITEM_OFF + ", seen on the AS list 12/12", ITEM_OTHER, ITEM_TWO]             # the run item's text changed
-t4, j4, s4, ac4, o4, l4 = day("2026-12-13", rows4, it4, "4")
+t4, j4, s4, ac4, o4, l4 = day("2026-12-13", rows4, it4, "4", tk=ON)
 ok("g4_new_fact_reopens_from_1", any(x["text"].endswith("seen on the ward 12/12 ; Claude rejected: Off service 10/12 [escalated]") and x["runs"] == 1
                                      for x in j4["routed"])
    and any("seen on the AS list 12/12" in x["text"] and x["runs"] == 1 for x in j4["routed"]) and ac4 is None, j4["routed"])
 ok("g4_reason_only_stays_closed", not any("should be in updates" in x["text"] for x in j4["routed"] + j4["need"])
    and "5 Gemini dispute(s) auto-closed on an earlier run" in t4, t4)
-t5, j5, s5, ac5, o5, l5 = day("2026-12-14", rows4, it4, "5")
+t5, j5, s5, ac5, o5, l5 = day("2026-12-14", rows4, it4, "5", tk=ON)
 ok("g4_reopened_closes_again_on_its_own_count", ac5 is not None and len(ac5) == 2 and all("after 2 runs" in x[4] for x in ac5), ac5)
 # a run item closed on day 2 whose text changes on day 3 counts from 1 (its hold is still in the state); a count only
 # change of the closed text writes no new Answered Items row
@@ -369,11 +424,11 @@ ok("g4_c_feed_not_read_stays_closed", acc6 is None and not jc6["routed"] and not
 RD = "[gemini] Gemini review row 40, P9002 Bravo Example updates (rejected): the ICU transfer (a non-ID event) should be in updates"
 J(P("st_d.json"), {"date": "2026-12-09", "patients": {}})
 J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
-day("2026-12-10", [], [RD], "d1", state="st_d.json")
-_, _, _, acd2, _, _ = day("2026-12-11", [], [RD], "d2", state="st_d.json")
+day("2026-12-10", [], [RD], "d1", state="st_d.json", tk=ON)
+_, _, _, acd2, _, _ = day("2026-12-11", [], [RD], "d2", state="st_d.json", tk=ON)
 ok("g4_d_closed_off_service", acd2 is not None and "off service" in acd2[0][4], acd2)
 for i, dd in enumerate(("2026-12-12", "2026-12-13", "2026-12-14"), 3):
-    td, jd, sd, acd, od_, ld = day(dd, [], [RD], "d%d" % i, state="st_d.json", feed=FEED2, census=P("census2.json"))
+    td, jd, sd, acd, od_, ld = day(dd, [], [RD], "d%d" % i, state="st_d.json", feed=FEED2, census=P("census2.json"), tk=ON)
 ok("g4_d_reclosed_no_new_row", acd is None and "auto-closed today" not in td and "1 Gemini dispute(s) auto-closed on an earlier run" in td
    and not jd["need"] and not jd["routed"] and [r[4] for r in jl(ANS)["values"][1:]] == [acd2[0][4]], (td, jd))
 # the deny list reads the whole item: a clinical word only in the run's reply keeps a rule dispute open (an escalated
@@ -384,7 +439,7 @@ RF = [["08/12/26", "P9001", "Alpha Example", "updates", "disagree", "The ICU tra
       ["08/12/26", "P9005", "Echo Example", "updates", "disagree", "The ICU transfer (a non-ID event) should be in updates",
        "note", "rejected", "Belongs in updates_nonid", "", "Y"]]
 for i, dd in enumerate(("2026-12-10", "2026-12-11", "2026-12-12"), 1):
-    _, jf, _, acf, _, _ = day(dd, RF, [], "f%d" % i, state="st_f.json")
+    _, jf, _, acf, _, _ = day(dd, RF, [], "f%d" % i, state="st_f.json", tk=ON)
 ok("g1_deny_whole_item_in_recon", acf is not None and [x[0] for x in acf] == [recon.hold_id("Gemini review", "review", "08/12/26|P9005|" + RF[1][5])]
    and any("Vanco" in x["text"] for x in jf["need"]), (acf, jf["need"]))
 # no dose and no dash in the closed item text of the run log and recon.json (as in autoclose_rows.json)
@@ -432,9 +487,9 @@ else:
     J(P("st_old.json"), st)
 J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
 t6, j6, s6, ac6, o6, l6 = day("2026-12-10", rows, its, "old", state="st_old.json")
-ok("g5_old_state_closes_on_first_run", sorted(x[0] for x in ac6) == sorted([rk("A"), rk("B"), rk("I"), item_off_key, rk("D"), rk("E"), rk("F")])
-   and all("after 6 runs" in x[4] for x in ac6) and "auto-close: 7 held disputes closed on the first run" in o6
-   and sorted(x["key"] for x in j6["need"]) == sorted([rk("C"), rk("G"), rk("H"), rk("K"), rk("L"),
+ok("g5_old_state_closes_on_first_run", sorted(x[0] for x in ac6) == sorted([rk("A"), rk("B"), rk("I"), item_off_key])
+   and all("after 6 runs" in x[4] for x in ac6) and "auto-close: 4 held disputes closed on the first run" in o6
+   and sorted(x["key"] for x in j6["need"]) == sorted([rk("C"), rk("D"), rk("E"), rk("F"), rk("G"), rk("H"), rk("K"), rk("L"),
    recon.hold_id("Run", "run_item", ITEM_OTHER[9:]), recon.hold_id("Run", "run_item", ITEM_TWO[9:])]) and all("for 6 runs" in x["text"] for x in j6["need"]), (ac6, j6["need"]))
 
 # ======================================================================= G6 run.py post on the stage
@@ -467,13 +522,17 @@ SP_ROW = None
 
 
 def plant(dd, answered_key=False):
-    """A rule dispute on a census patient, raised on the two runs before 07/09 (the state's recon block) and today."""
+    """A dispute on a removed pid (no Feed Patients row, not on the census), raised on the two runs before 07/09 (the
+    state's recon block) and today: it closes with the toolkit as shipped (rule closures off)."""
     global SP_ROW
-    cen = jl(os.path.join(dd, "out", "census.json"))
-    p = cen["patients"][0]
-    SP_ROW = ["05/09/26", p["pid"], "Golf Example", "updates", "disagree", "The ICU transfer (a non-ID event) should be in updates",
-              "note", "rejected", "IM events go in updates_nonid, not updates", "", "Y"]
+    SP_ROW = ["05/09/26", "P9999", "Golf Example", "issues", "disagree", "Still on the list",
+              "note", "rejected", "Removed in the app", "", "Y"]
     J(os.path.join(dd, "in", "feed_now", "review.json"), {"values": [HDR, SP_ROW]})
+    fb = os.path.join(dd, "in", "feed_before", "patients.json")   # the feed Gemini had: read, with a row (P9999 has none)
+    v = jl(fb)
+    if len(v["values"]) < 2:
+        v["values"].append(["P9998", "", "Kilo Example", "Discharged 01/09/26"] + [""] * (len(v["values"][0]) - 4))
+        J(fb, v)
     st = jl(os.path.join(dd, "out", "state_new.json"))
     hid = recon.hold_id("Gemini review", "review", "%s|%s|%s" % (SP_ROW[0], SP_ROW[1], SP_ROW[5]))
     blk = st.get("recon") or {}
@@ -498,10 +557,10 @@ idx = out["out/post_ops/INDEX.txt"].decode()
 arf = [k for k in out if re.match(r"out/post_ops/\d\d_answered_rows\.json$", k)]
 ops = json.loads(out[arf[0]]) if arf else []
 vals = [r for o in ops for r in o["values"]]
-ok("g6_closed_and_appended_after_answered_rows", [x[0] for x in acr] == HID and acr[0][4].startswith("auto-closed: rule updates_nonid after 3 runs")
+ok("g6_closed_and_appended_after_answered_rows", [x[0] for x in acr] == HID and acr[0][4] == "auto-closed: patient removed after 3 runs"
    and [r[0] for r in vals] == ["kaaaaaaaa", HID[0]] and len(ops) == 1 and ops[0]["range"].startswith("'Answered Items'!A2:F3")
    and "1 Gemini dispute(s) auto-closed by recon, appended to Answered Items" in res["post"][2]
-   and "Gemini disputes auto-closed today: 1 (rule updates_nonid after 3 runs 1)" in out["out/recon.txt"].decode(), (vals, ops, res["post"][2][-800:]))
+   and "Gemini disputes auto-closed today: 1 (patient removed 1)" in out["out/recon.txt"].decode(), (vals, ops, res["post"][2][-800:]))
 HID.clear()
 res2 = run_stage(I, P("stage_ac2"), lambda dd: HID.append(plant(dd, answered_key=True)))
 out2 = res2["post"][1]

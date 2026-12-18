@@ -73,7 +73,8 @@ Auto-close of Gemini disputes (Chris 17.12.2026, go 18.12.2026): a Gemini disput
 left with Gemini that reads as a disputed point, R_DISPUTE) is closed by the run instead of surfacing when (1) its
 patient is gone (gone_state(): not on today's --census, no Active or Watch Feed Patients row in --feed-dir, and its
 rows Off service or Discharged, or no row at all: removed, a pid Gemini mistyped included) and its hold counter is at
-AUTOCLOSE_OFF_RUNS (2) or more, or (2) a spec rule of AUTOCLOSE_RULES settles it in the run's favour (read from
+AUTOCLOSE_OFF_RUNS (2) or more, or (2) (only with AUTOCLOSE_RULES_ON, which ships False: free text keyword matching cannot yet tell whether Gemini
+or the run is right) a spec rule of AUTOCLOSE_RULES settles it in the run's favour (read from
 Gemini's statement only, never the run's reply or the item header: every word group matches, a "toward" pattern shows
 Gemini's own statement plainly affirming the run's choice, no "against" pattern says the run broke the rule or missed
 something, no "unless" word (drug dates); the deny list, clinical words and for the format rules drug names, reads the
@@ -195,6 +196,12 @@ SRC_OF_KIND = {"coverage": "coverage", "register_gap": "register", "queue_held":
 # Auto-close of Gemini disputes (Chris 17.12.2026, go 18.12.2026): see the module docstring.
 AUTOCLOSE_OFF_RUNS = 2
 AUTOCLOSE_RULE_RUNS = 3
+# Rule closures (updates_nonid, abx_line_grammar, as_list_wins) ship switched off (fourth review, 18.12.2026): free text
+# keyword matching cannot yet tell whether Gemini or the run is right. Off service, discharged and removed closures stay on.
+AUTOCLOSE_RULES_ON = False
+# the class labels of the SETTLED BY THE RUN line, as the spec writes them (a rule class: "rule <name>")
+AUTOCLOSE_LABELS = {"off service": "patient off service (signed off patients still followed included)",
+                    "discharged": "patient discharged", "removed": "patient removed"}
 AUTOCLOSE_APPLIED = "auto-closed: "   # the 'Applied as' prefix that marks an auto-closed row of Answered Items
 R_DISPUTE = re.compile(r"\bgemini('s)? (review|point|dispute)|\b(rejected|partly|disagrees?|disputed?)\b", re.I)
 R_PID = re.compile(r"\bP\d{4,6}\b")   # a pid-shaped token: P followed by digits
@@ -205,12 +212,24 @@ DENY_CLINICAL = [r"\bdos(e|es|ed|ing)\b", r"\bmg\b", r"\bq\d+h\b", r"\brenal\b",
                  r"\binteraction", r"\bcontraindicat", r"\bside effect", r"\badverse\b", r"\bdosag", r"\btroughs?\b",
                  r"\bCDI\b", r"\bAKI\b", r"\bswitch(ed|es|ing)?\b", r"\b\d+ ?(g|gm|mcg|ug|units?|IU|MIU)\b",
                  r"\bcreatinine\b", r"\beGFR\b", r"\bHD\b", r"\bescalat", r"\bESBL\b", r"\bMRSA\b", r"\bVRE\b",
-                 r"\bCRE\b", r"\banaphyla"]
+                 r"\bCRE\b", r"\banaphyla", r"\b\d+(\.\d+)? ?(mg|g|gm|mcg|ug|units?|IU|MIU)(/kg)?\b", r"\bmcg\b",
+                 r"\bunits?\b", r"\bper kg\b", r"\bq ?\d+ ?h\b", r"\bhourly\b", r"\bBID\b", r"\bTDS\b", r"\bTID\b",
+                 r"\bkidney", r"\bCKD\b", r"\bCr\b", r"\bKPC\b", r"\bCRAB\b", r"\bcarbapenemase", r"\bNDM\b",
+                 r"\bIV to PO\b", r"\bstep.?down\b"]
+# negation, contrast or clinical words: Gemini may be right, never a rule closure (every rule's "against")
+NEG_CONTRAST = [r"\bnot\b", r"\bno\b", r"\bnever\b", r"\bno longer\b", r"\bbut\b", r"\byet\b", r"\bhowever\b",
+                r"\bthough\b", r"\bexcept", r"\brather than\b", r"\bmistake", r"\boutdated\b", r"\bstale\b", r"\btypo",
+                r"\bprevious", r"\banother\b", r"\bdifferent\b", r"\bis ID\b", r"\binfection", r"\bfever", r"\bsepsis\b",
+                r"\bseptic", r"\bbacter[ae]mi"]
+try:   # the toolkit's own drug list (common._DRUGS) for drug names, with DENY_DRUGS
+    from common import _DRUGS as _TOOLKIT_DRUGS
+except Exception:
+    _TOOLKIT_DRUGS = r"mero\w*|vanco\w*"
 # a bare antimicrobial name keeps an updates_nonid or abx_line_grammar dispute open (as_list_wins has its own guard)
 DENY_DRUGS = [r"\bcef\w+", r"\bmero\w*", r"\bvanco\w*", r"\bpip\w*", r"\btazo\w*", r"\bcolisti\w*", r"\blinezolid\b",
               r"\bamikacin\b", r"\bgentamicin\b", r"\bgenta\w*", r"\bcipro\w*", r"\blevo\w*", r"\bfluconazole\b",
               r"\bcaspofungin\b", r"\bampho\w*", r"\bclinda\w*", r"\bmetronidazole\b", r"\bazithro\w*", r"\bdoxy\w*",
-              r"\btige\w*", r"\bcotrim\w*"]
+              r"\btige\w*", r"\bcotrim\w*", r"\b(?:%s)\b" % _TOOLKIT_DRUGS]
 _FIELD = r"(?:the )?updates"
 _ASK = r"(?:should be|should go|should move|belongs?|go(?:es)?|move) (?:in|to|under|into)"   # Gemini asks: never describes
 _PUT = r"(?:should be|belongs?|go(?:es)?|move[sd]?|moving|put|placed?|kept|keep|listed) (?:in|to|under|into)"
@@ -232,7 +251,7 @@ AUTOCLOSE_RULES = {
                    [r"\bbelongs?\b", r"\bnot (in )?updates\b", r"\binstead of updates\b", r"\bwrong field\b", r"\bplaced?\b",
                     r"\bgo(es)? (in|to|under)\b", r"\bshould be (in|under)\b"]],
         "toward": [r"\b%s %s\b(?!_)" % (_ASK, _FIELD)],
-        "against": [r"\b%s (the )?updates_nonid\b" % _PUT, r"\bmissing (from|in) (the )?updates_nonid\b",
+        "against": NEG_CONTRAST + [r"\b%s (the )?updates_nonid\b" % _PUT, r"\bmissing (from|in) (the )?updates_nonid\b",
                     r"\bnot (in )?updates\b(?!_)", r"\binstead of %s\b(?!_)" % _FIELD, r"\bwrong", r"\bdisagree",
                     r"\bincorrect", r"\bmisplaced\b"],
         "deny": DENY_CLINICAL + DENY_DRUGS},
@@ -241,7 +260,7 @@ AUTOCLOSE_RULES = {
         "groups": [[r"\bantimicrobials?\b", r"\babx\b", r"\bantibiotics?\b", r"\bcourses?\b"],
                    [r"\bgrammar\b", r"\bsyntax\b", r"\bnotation\b"]],
         "toward": [r"\b(follows?|meets?|matches|fits?|in line with) the (antimicrobial |abx )?(line )?(grammar|syntax|notation)\b"],
-        "against": [r"\b(breaks?|violates?|ignores?|outside|against|wrong|incorrect|invalid|not (in|per)|does ?n.t|"
+        "against": NEG_CONTRAST + [r"\b(breaks?|violates?|ignores?|outside|against|wrong|incorrect|invalid|not (in|per)|does ?n.t|"
                     r"not following|fails?|omit|missing|lacks?|absent|without|not shown|requires?|needs?|should|must|"
                     r"printed|misses|no route|no day)"],
         "deny": DENY_CLINICAL + DENY_DRUGS},
@@ -254,7 +273,7 @@ AUTOCLOSE_RULES = {
         # Gemini says the run took the AS list's value (and argues for the handoff's): the run's choice, affirmed
         "toward": [r"\b(run|we|claude|recap|notes?|synthesis|line|card)\b[^.;]*\b(used|uses|took|takes|kept|keeps|followed|"
                    r"follows|chose|has|shows?) the (pharmacy )?AS list\b"],
-        "against": [r"\bAS list (wins|is right|is dogma|rules|should win|prevails|takes precedence)\b",
+        "against": NEG_CONTRAST + [r"\bAS list (wins|is right|is dogma|rules|should win|prevails|takes precedence)\b",
                     r"\b(should|must) (use|follow|take|have used) the (pharmacy )?AS list\b",
                     r"\b(used|took|followed|taken|take|use|uses|takes|follows)\b[^.;]*\bfrom the %s" % _DOC,
                     r"\b(used|took|followed|taken) the %s" % _DOC, r"\b(per|from|according to|as per|by) the %s" % _DOC,
@@ -270,12 +289,14 @@ AUTOCLOSE_RULES = {
 
 
 R_REPLY = re.compile(r"\s*[;.,\-\u2013\u2014]?\s*\bClaude\b\s*(?::|reply|replied|rejected|accepted|partly|says)|"
-                     r"\s*[;.\-\u2013\u2014]\s*Claude\b|\s*\(\s*our reply|\s*;\s*(?:our|run|we)\b", re.I)
+                     r"\s*[;.\-\u2013\u2014]\s*Claude\b|\s*\bClaude's\b|\s*\(?\s*\bour (?:reply|reason)\b|"
+                     r"\s*;\s*(?:our|run|we)\b|\s*[.;]\s*(?:we|reply|reason)\b", re.I)
 
 
 def without_reply(text):
     """A run item's text without "Run: " and without the run's reply: cut at the first of "; Claude", ". Claude:",
-    " Claude:", a dash before Claude, any "Claude:" token, "(our reply", "; our", "; run", "; we"."""
+    " Claude:", a dash before Claude, any "Claude:" token, "Claude's", "our reply", "our reason", "; our", "; run",
+    "; we", ". we", ". reply", ". reason"."""
     t = re.sub(r"^Run:\s*", "", text or "")
     m = R_REPLY.search(t)
     return (t[:m.start()] if m else t).strip()
@@ -348,12 +369,18 @@ def gone_state(feed_patients, census):
 
 
 def load_autoclosed(p):
-    """{key: 'Applied as'} of the Answered Items rows the run auto-closed ('Applied as' starting AUTOCLOSE_APPLIED)."""
-    out = {}
-    for r in tab_rows(load_any(p), "Key") or []:
-        r = r + [""] * 6
-        if r[0] and r[4].lower().startswith(AUTOCLOSE_APPLIED):
-            out[r[0].strip().strip("[]")] = r[4].lower()
+    """{key: 'Applied as'} of the Answered Items rows the run auto-closed ('Applied as' starting AUTOCLOSE_APPLIED).
+    --resolved is the 'Answered Items' tab (post passes out/answered_merged.json, {"values": ...}) or a list of
+    {key, until}, optionally with "applied" (or "applied_as"); a list entry without it is one of Chris's answers."""
+    o, out = load_any(p), {}
+    if isinstance(o, list) and all(isinstance(x, dict) for x in o):
+        rows = [[x.get("key", ""), "", "", "", x.get("applied") or x.get("applied_as") or "", x.get("until", "")] for x in o]
+    else:
+        rows = tab_rows(o, "Key") or []
+    for r in rows:
+        r = [("" if c is None else str(c)) for c in r] + [""] * 6
+        if r[0] and r[4].strip().lower().startswith(AUTOCLOSE_APPLIED):
+            out[r[0].strip().strip("[]")] = r[4].strip().lower()
     return out
 
 
@@ -864,7 +891,7 @@ def main():
         gs = gone(dsp["pid"]) if dsp else None
         if gs and n >= AUTOCLOSE_OFF_RUNS:
             why = ("patient %s after %d runs" % (gs, n), gs)
-        elif dsp and n >= AUTOCLOSE_RULE_RUNS and autoclose_rule(dsp["statement"], h["text"]):
+        elif AUTOCLOSE_RULES_ON and dsp and n >= AUTOCLOSE_RULE_RUNS and autoclose_rule(dsp["statement"], h["text"]):
             rn = autoclose_rule(dsp["statement"], h["text"])
             why = ("rule %s after %d runs (%s)" % (rn, n, AUTOCLOSE_RULES[rn]["cite"]), "rule " + rn)
         if why:
@@ -892,9 +919,7 @@ def main():
     if closed:   # one counted line under SETTLED BY THE RUN, no patient names; each closure is an Answered Items row
         by = {}
         for c in closed:
-            lab = ("%s after %d runs" % (c["class"], AUTOCLOSE_RULE_RUNS) if c["class"].startswith("rule ")
-                   else "patient %s%s after %d runs" % (c["class"], " (signed off patients still followed included)"
-                                                        if c["class"] == "off service" else "", AUTOCLOSE_OFF_RUNS))
+            lab = AUTOCLOSE_LABELS.get(c["class"], c["class"])   # the spec's labels, word for word
             by[lab] = by.get(lab, 0) + 1
         fixed.append("Gemini disputes auto-closed today: %d (%s); each written to Answered Items, back only on a new fact from Gemini"
                      % (len(closed), ", ".join("%s %d" % (k, v) for k, v in sorted(by.items()))))
