@@ -70,8 +70,8 @@ def section(text, head, nxt):
 RULE_CASES = [   # Gemini's statement alone
     ("The ICU transfer (a non-ID event) should be in updates", "updates_nonid"),
     ("The IM events belong in updates, not updates_nonid", "updates_nonid"),
-    ("Mero line breaks the antimicrobial line grammar", "abx_line_grammar"),
-    ("abx notation of Vanco is wrong", "abx_line_grammar"),
+    ("Mero line reads oddly though it follows the antimicrobial line grammar", "abx_line_grammar"),
+    ("abx notation of Vanco looks odd, though it is per the notation", "abx_line_grammar"),
     ("Admission date 02/12 per the ICU handoff, not the AS list date", "as_list_wins"),
     ("The Floors doc says Mero is not restricted, the AS list lists it", "as_list_wins"),
 ]
@@ -95,6 +95,27 @@ NEAR_MISSES = [
     "wrong drug in the abx line, the grammar hides it",
     "the C diff course grammar, Vanco PO",
     "IM events in updates: the allergy belongs in updates, a non-ID event",
+    # direction: Gemini says the run broke the rule (Gemini right): stays open
+    "The IM event was placed in updates, it should be in updates_nonid",
+    "The run used the ICU handoff admission date, the AS list wins for admission dates",
+    "Mero line breaks the antimicrobial line grammar",
+    "abx notation of Vanco is wrong",
+    "The ICU transfer, a non-ID event, is missing from updates_nonid",
+    # direction not plain (neither side): stays open
+    "updates and updates_nonid both carry the non-ID ICU transfer, placed twice",
+    "the AS list and the ICU handoff differ on restricted Mero",
+    "a question on the Mero abx line grammar",
+    # more clinical words
+    "Mero dosage wrong in the abx line grammar",
+    "Mero dosage shown, the abx line follows the grammar",
+    "Vanco trough not shown, the course follows the grammar",
+    "Vanco course grammar, should be PO for CDI, though it follows the grammar",
+    "abx grammar hides the switch to Tazo, the line follows the grammar",
+    "the IM update about AKI belongs in updates not updates_nonid",
+    # a date in an AS list dispute that is not the admission's
+    "restricted Mero per the ICU handoff dated 01/12, the AS list says 03/12",
+    "restricted Mero per the ICU handoff dated 2026-12-01, the AS list says 2026-12-03",
+    "restricted Mero per the ICU handoff 01.12, the AS list says 03.12",
 ]
 got = [recon.autoclose_rule(t) for t, _ in RULE_CASES]
 ok("g1_each_rule", got == [r for _, r in RULE_CASES], list(zip(got, [r for _, r in RULE_CASES])))
@@ -135,7 +156,7 @@ ROWS = {
     "C": ["09/12/26", "P9004", "Delta Example", "issues", "disagree", "Fever resolved", "note", "rejected", "Febrile 10/12", "", "Y"],
     "D": ["09/12/26", "P9001", "Alpha Example", "updates", "disagree", "The ICU transfer (a non-ID event) should be in updates", "note", "rejected",
           "A non-ID event, it belongs in updates_nonid", "", "Y"],
-    "E": ["09/12/26", "P9005", "Echo Example", "courses", "disagree", "Mero line breaks the antimicrobial line grammar", "note", "rejected",
+    "E": ["09/12/26", "P9005", "Echo Example", "courses", "disagree", "Mero line reads oddly though it follows the antimicrobial line grammar", "note", "rejected",
           "The antimicrobial line grammar of the spec", "", "Y"],
     "F": ["09/12/26", "P9005", "Echo Example", "admission", "disagree", "Admission date 02/12 per the ICU handoff, not the AS list date", "note", "rejected",
           "The pharmacy AS list wins over a handoff for admission dates", "", "Y"],
@@ -159,7 +180,7 @@ ANS = P("answered.json")
 J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
 
 
-def day(d, rows, items, tag, state="st.json", stale=False):
+def day(d, rows, items, tag, state="st.json", stale=False, feed=None, census=None):
     """One run of recon; post's part done by hand: today's out/autoclose_rows.json appended to the Answered Items tab."""
     od = P("d_" + tag)
     os.makedirs(od, exist_ok=True)
@@ -170,7 +191,7 @@ def day(d, rows, items, tag, state="st.json", stale=False):
         J(os.path.join(od, "autoclose_rows.json"), [["kffffffff", "'01/12/26", "stale", "", "auto-closed: x", ""]])
     r = subprocess.run([PY, os.path.join(I, "recon.py"), "--date", d, "--out", os.path.join(od, "recon.txt"), "--state", P(state),
                         "--keep-state", "--review", os.path.join(od, "review.json"), "--items", os.path.join(od, "items.txt"),
-                        "--feed-dir", FEED, "--census", P("census.json"), "--resolved", ANS], capture_output=True, text=True)
+                        "--feed-dir", feed or FEED, "--census", census or P("census.json"), "--resolved", ANS], capture_output=True, text=True)
     ok("g_run_" + tag, r.returncode == 0 and "RECON OK" in r.stdout, r.stdout + r.stderr)
     acp = os.path.join(od, "autoclose_rows.json")
     ac = jl(acp) if os.path.exists(acp) else None
@@ -197,8 +218,8 @@ t1, j1, s1, ac1, o1, l1 = day("2026-12-10", rows, its, "1", stale=True)
 ok("g2_run1_nothing_closed", ac1 is None and "auto_closed" not in j1 and "auto-closed" not in o1 and "SETTLED BY THE RUN (0)" in t1
    and not j1["need"] and len(held_text(j1)) == 14 and "AUTO-CLOSED" not in l1, (t1, o1))
 t2, j2, s2, ac2, o2, l2 = day("2026-12-11", rows, its, "2")
-def ick(it):   # closure key of a run item: its text with digits masked
-    return recon.item_key("Run", "run_item@close", re.sub(r"\d+", "#", "Run: " + it[len("[gemini] "):]))
+def ick(it):   # closure key of a run item: its text without the reply, "row N" masked, pids and dates kept
+    return recon.run_item_close_key("Run: " + it[len("[gemini] "):])
 
 
 item_off_key = ick(ITEM_OFF)
@@ -277,6 +298,36 @@ CNT = ITEM_OFF.replace("row 12", "row 14")
 _, jb4, _, acb4, _, _ = day("2026-12-13", [], [CNT], "b4", state="st_b.json")
 ok("g4_b_count_only_change_no_new_row", acb4 is None and not jb4["routed"] and not jb4["need"]
    and ick(CNT) == item_off_key, (acb4, jb4))
+ok("g4_close_key_keeps_pids_and_dates", ick(ITEM_OFF) != ick(ITEM_OFF.replace("P9002", "P9003"))
+   and recon.run_item_close_key("Run: Gemini review row 1, P9002 x (rejected): Active since 10/12")
+   != recon.run_item_close_key("Run: Gemini review row 1, P9002 x (rejected): Active since 22/12")
+   and recon.run_item_close_key("Run: a (rejected): b ; Claude: c") == recon.run_item_close_key("Run: a (rejected): b ; Claude: d"))
+# a readmission: closed while off service ("Active since 10/12"); the patient is back on the census and Active, Gemini's
+# new item ("Active since 22/12") is a new fact counted from 1, and the old closed item comes back while the patient is back
+RA = "[gemini] Gemini review row 20, P9002 Bravo Example status (rejected): Active since 10/12"
+RB = RA.replace("10/12", "22/12")
+J(P("st_c.json"), {"date": "2026-12-09", "patients": {}})
+J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
+day("2026-12-10", [], [RA], "c1", state="st_c.json")
+_, _, _, acc2, _, _ = day("2026-12-11", [], [RA], "c2", state="st_c.json")
+ok("g4_c_closed_off_service", acc2 is not None and [x[0] for x in acc2] == [ick(RA)] and "off service" in acc2[0][4], acc2)
+FEED2 = P("feed2")
+J(os.path.join(FEED2, "patients.json"), {"values": [["pid", "MRN", "Name", "Status"]] + [r if r[0] != "P9002" else r[:3] + ["Active"] for r in FP]})
+J(P("census2.json"), {"patients": CEN["patients"] + [{"pid": "P9002", "name": "Bravo Example"}]})
+_, jc3, _, acc3, _, _ = day("2026-12-12", [], [RB], "c3", state="st_c.json", feed=FEED2, census=P("census2.json"))
+ok("g4_c_readmission_new_fact_from_1", acc3 is None and [(x["text"][-11:], x.get("runs")) for x in jc3["routed"]] == [("since 22/12", 1)], jc3["routed"])
+_, jc4, _, acc4, _, _ = day("2026-12-13", [], [RA], "c4", state="st_c.json", feed=FEED2, census=P("census2.json"))
+ok("g4_c_census_before_resolved", acc4 is None and [x["text"][-11:] for x in jc4["routed"]] == ["since 10/12"]
+   and "auto-closed on an earlier run" not in open(P("d_c4", "recon.txt")).read(), jc4["routed"])
+_, jc5, _, acc5, _, _ = day("2026-12-14", [], [RA], "c5", state="st_c.json")
+ok("g4_c_gone_again_stays_closed", acc5 is None and not jc5["routed"] and not jc5["need"], jc5)
+# a dispute is read on Gemini's side only: "partly" in the run's reply makes no dispute (a discharged pid, never closed)
+QI = "[gemini] Gemini queue order 123 for P9003 held ; Claude: Gemini partly right"
+J(P("st_q.json"), {"date": "2026-12-09", "patients": {}})
+J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
+day("2026-12-10", [], [QI], "q1", state="st_q.json")
+_, jq2, _, acq2, _, _ = day("2026-12-11", [], [QI], "q2", state="st_q.json")
+ok("g4_dispute_gemini_side_only", acq2 is None and [x.get("runs") for x in jq2["routed"]] == [2], (acq2, jq2["routed"]))
 
 # ======================================================================= G5 old state loading
 J(P("st_old.json"), {"date": "2026-12-09", "patients": {}})

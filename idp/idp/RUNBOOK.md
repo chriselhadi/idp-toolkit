@@ -951,16 +951,21 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      point: "Gemini review", "Gemini's point", rejected, partly, disagree, dispute) closes instead of surfacing when
      its patient is gone and it was raised on 2 runs: the pid is not on today's census, has no Active and no Watch
      Feed Patients row (Watch: a final block with late cultures arriving), and its rows are Off service (signed off
-     patients still followed included) or Discharged, or it has no Feed Patients row at all (removed); a run item names
-     exactly one pid. It also closes when a spec rule settles it and it was raised on 3 runs (`recon.AUTOCLOSE_RULES`,
+     patients still followed included) or Discharged, or it has no Feed Patients row at all (removed: a pid Gemini
+     mistyped also counts as removed and closes); a run item names exactly one pid, read without the run's reply, and
+     is a dispute only by its own side (the run's reply never makes one). A dispute closed because its patient was gone
+     comes back while the patient is back on the census or Active. It also closes when a spec rule settles it and it was raised on 3 runs (`recon.AUTOCLOSE_RULES`,
      one table: `updates_nonid` spec 6.4, `abx_line_grammar` spec 6.2, `as_list_wins` spec 2), matched against
      Gemini's statement only (a review row's Statement; a run item's point without its header and the run's reply),
-     every word group matching and no deny word (clinical words; a drug's start, stop or since date for as_list_wins).
+     and only in the run's favour: every word group matching, a "toward" pattern (Gemini asks for what the rule
+     forbids), no "against" pattern (Gemini says the run broke the rule: stays open), no deny word (clinical words
+     such as dose, dosage, renal, trough, CDI, AKI, switch; for as_list_wins a drug's start, stop or since date, and any
+     date in a statement that does not speak of the admission).
      recon writes each closure to out/autoclose_rows.json, an Answered Items row with "Applied as" `auto-closed:
      patient off service|discharged|removed after N runs` or `auto-closed: rule <name> after N runs (<cite>)`; post
      appends it after out/answered_rows.json in the one answered_rows op (never a key the tab or that file holds).
      Its key is the dispute's fact: a review row's hold id (Gemini's date, pid and statement) or a run item's text
-     with digits masked. The point is then skipped ("N Gemini dispute(s) auto-closed on an earlier run" under CHECKED)
+     without the run's reply, "row N" counts masked, pids and dates kept. The point is then skipped ("N Gemini dispute(s) auto-closed on an earlier run" under CHECKED)
      until Gemini states a new fact, a new key counted from 1 (the held entry keeps "closed_key", so a hold closed on
      another fact restarts). Today's closures are one counted line under SETTLED BY THE RUN (no patient names), the
      run log section AUTO-CLOSED WITH GEMINI and "auto_closed" in out/recon.json; the first day with closures also
