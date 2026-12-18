@@ -196,7 +196,8 @@ AUTOCLOSE_APPLIED = "auto-closed: "   # the 'Applied as' prefix that marks an au
 R_DISPUTE = re.compile(r"\bgemini('s)? (review|point|dispute)|\b(rejected|partly|disagrees?|disputed?)\b", re.I)
 R_PID = re.compile(r"\bP\d{4}\b")
 # name: the spec rule that settles the dispute; "cite" goes into "Applied as"; "groups": every group must match the
-# item text (any pattern of a group). Conservative on purpose: a dispute that names no field and no rule word stays open.
+# item text (any pattern of a group), and no pattern of "unless" may match. Conservative on purpose: a dispute that names
+# no field and no rule word stays open. The item text holds Gemini's point and the run's reply (its reason names the rule).
 AUTOCLOSE_RULES = {
     "updates_nonid": {
         "cite": "spec 6.4: IM and non-ID events go in updates_nonid, not updates",
@@ -207,20 +208,23 @@ AUTOCLOSE_RULES = {
     "abx_line_grammar": {
         "cite": "spec 6.2: the antimicrobial line grammar",
         "groups": [[r"\bantimicrobials?\b", r"\babx\b", r"\bantibiotics?\b", r"\bcourses?\b"],
-                   [r"\bgrammar\b", r"\bformat(ted|ting)?\b", r"\bsyntax\b", r"\bnotation\b"]]},
+                   [r"\bgrammar\b", r"\bsyntax\b", r"\bnotation\b"]]},
     "as_list_wins": {
         "cite": "spec 2: the pharmacy AS list wins over a handoff for restricted and broad spectrum drugs and admission dates",
         "groups": [[r"\bAS list\b", r"\bpharmacy (AS )?list\b", r"\bAS sheet\b"],
                    [r"\bhand.?offs?\b", r"\bhandovers?\b", r"\bward docs?\b", r"\bfloors docs?\b", r"\bICU docs?\b"],
                    [r"\brestricted\b", r"\bbroad.?spectrum\b", r"\badmission dates?\b", r"\badm(itted)? dates?\b",
-                    r"\bdate of admission\b"]]},
+                    r"\bdate of admission\b"]],
+        # drug dates are not the AS list's (spec 2: an AS date never beats a ward doc or email date): never closed here
+        "unless": [r"\bstart(ed|s)?\b", r"\bstop(ped|s)?\b", r"\bdrug dates?\b", r"\bcourse dates?\b"]},
 }
 
 
 def autoclose_rule(text):
     """The name of the first AUTOCLOSE_RULES entry whose every group matches the text, else None."""
     for name, r in AUTOCLOSE_RULES.items():
-        if all(any(re.search(p, text or "", re.I) for p in g) for g in r["groups"]):
+        if all(any(re.search(p, text or "", re.I) for p in g) for g in r["groups"]) \
+                and not any(re.search(p, text or "", re.I) for p in r.get("unless", [])):
             return name
     return None
 

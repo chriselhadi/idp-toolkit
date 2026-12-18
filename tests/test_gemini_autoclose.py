@@ -73,7 +73,7 @@ RULE_CASES = [
     ("Gemini: the IM events should be in updates ; Claude: IM events go in updates_nonid, not updates", "updates_nonid"),
     ("Gemini review row 5 (P9002 Bravo Example, courses, disagree): Mero line reads oddly ; Claude rejected: the "
      "antimicrobial line grammar of the spec", "abx_line_grammar"),
-    ("Gemini: abx format of Vanco wrong ; Claude: course written in the spec format", "abx_line_grammar"),
+    ("Gemini: abx notation of Vanco wrong ; Claude: course written in the spec syntax", "abx_line_grammar"),
     ("Gemini review row 6 (P9003 Charlie Example, admission, disagree): admitted 02/12 per the ICU handoff ; Claude "
      "rejected: the pharmacy AS list wins over a handoff for admission dates", "as_list_wins"),
     ("Gemini: the Floors doc says Mero is restricted since 01/12 ; Claude: the AS list wins for restricted drugs", "as_list_wins"),
@@ -85,6 +85,8 @@ NEAR_MISSES = [
     "Gemini: the AS list shows Mero since 01/12 ; Claude: started 01/12 as the AS list shows",
     "Gemini: the ICU handoff says admitted 02/12 ; Claude: admitted 02/12",
     "Gemini: format of the patient name ; Claude: as the service list writes it",
+    "Gemini: Mero course formatted as ongoing ; Claude rejected: stopped 03/12, the course format is right",
+    "Gemini: restricted Mero started 01/12 per the ICU handoff ; Claude: the AS list wins for restricted drugs",
 ]
 got = [recon.autoclose_rule(t) for t, _ in RULE_CASES]
 ok("g1_each_rule", got == [r for _, r in RULE_CASES], list(zip(got, [r for _, r in RULE_CASES])))
