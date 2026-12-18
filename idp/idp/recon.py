@@ -71,16 +71,19 @@ suppresses it on later days whatever its text. "recon" also keeps "log", today's
 audit; post runs recon before the state patch so the block travels with tomorrow's state.
 Auto-close of Gemini disputes (Chris 17.12.2026, go 18.12.2026): a Gemini dispute (a Gemini Review row, or a run item
 left with Gemini that reads as a disputed point, R_DISPUTE) is closed by the run instead of surfacing when (1) its
-patient is off service (every Feed Patients row of the pid in --feed-dir not Active: Off service, Discharged; and the
-pid not in today's --census) and its hold counter is at AUTOCLOSE_OFF_RUNS (2) or more, or (2) a spec rule of
-AUTOCLOSE_RULES settles it (every word group of the rule matches the item text) and its counter is at
-AUTOCLOSE_RULE_RUNS (3) or more. Each closure is one Answered Items row in out/autoclose_rows.json (next to --out;
-post appends it after out/answered_rows.json), "Applied as" "auto-closed: patient off service after N runs" or
+patient is gone (gone_state(): not on today's --census, no Active or Watch Feed Patients row in --feed-dir, and its
+rows Off service or Discharged, or no row at all: removed) and its hold counter is at AUTOCLOSE_OFF_RUNS (2) or more,
+or (2) a spec rule of AUTOCLOSE_RULES settles it (every word group of the rule matches Gemini's statement, never the
+run's reply or the item header; no "unless" word, clinical words included) and its counter is at AUTOCLOSE_RULE_RUNS
+(3) or more. Each closure is one Answered Items row in out/autoclose_rows.json (next to --out; post appends it after
+out/answered_rows.json), "Applied as" "auto-closed: patient off service|discharged|removed after N runs" or
 "auto-closed: rule <name> after N runs (<cite>)", keyed by the dispute's fact (a review row's hold id: Gemini's date,
-pid and statement; a run item's item key: its whole text), so the same point is skipped from then on (counted under
-CHECKED, never as one of Chris's answers) and a new fact from Gemini is a new key that starts its own count. Today's
-closures are one counted line under SETTLED BY THE RUN, a run log section and "auto_closed" in the JSON summary; with
-no closure every output is as before.
+pid and statement; a run item's text with digits masked), so the same point is skipped from then on (counted under
+CHECKED, never as one of Chris's answers) and a new fact from Gemini is a new key that counts from 1 (the held entry
+keeps "closed_key"). Today's closures are one counted line under SETTLED BY THE RUN, a run log section and
+"auto_closed" in the JSON summary; on the first day with closures the run log and stdout carry "[note] auto-close: <n>
+held disputes closed on the first run" (the state's recon block then keeps "autoclose_since"). With no closure every
+output is as before.
 
 Every NEEDS YOU line ends with a stable key, e.g. "3. ... [k3f9a21c0]": "k" + the first 8 hex of
 sha1(scope | kind | text without dates and times). The body ends with the HOW TO ANSWER footer; recon_reply.py
@@ -183,32 +186,34 @@ def run_item_route(t):
 SRC_OF_KIND = {"coverage": "coverage", "register_gap": "register", "queue_held": "queue", "glog_backup": "glog",
                "glog_frozen": "glog", "verification": "vqueue", "review": "review", "run_item": "items"}
 
-# Auto-close of Gemini disputes (Chris 17.12.2026, go 18.12.2026). A dispute is a Gemini Review row (kind "review") or
-# a run item left with Gemini that reads as a disputed point (R_DISPUTE). It closes, instead of reaching NEEDS YOU,
-# when its hold counter reaches AUTOCLOSE_OFF_RUNS and its patient is off service (the Feed Patients row of --feed-dir
-# is not Active and the pid is not in today's --census), or AUTOCLOSE_RULE_RUNS and a spec rule settles it (every word
-# group of one AUTOCLOSE_RULES entry matches the item text). The closure is an Answered Items row (out/autoclose_rows.json,
-# appended by post) keyed by the dispute's own fact: a review row by its hold id (Gemini's date, pid and statement),
-# a run item by its item key (its whole text). The same point is then skipped as answered; a new fact is a new key.
+# Auto-close of Gemini disputes (Chris 17.12.2026, go 18.12.2026): see the module docstring.
 AUTOCLOSE_OFF_RUNS = 2
 AUTOCLOSE_RULE_RUNS = 3
 AUTOCLOSE_APPLIED = "auto-closed: "   # the 'Applied as' prefix that marks an auto-closed row of Answered Items
 R_DISPUTE = re.compile(r"\bgemini('s)? (review|point|dispute)|\b(rejected|partly|disagrees?|disputed?)\b", re.I)
-R_PID = re.compile(r"\bP\d{4}\b")
-# name: the spec rule that settles the dispute; "cite" goes into "Applied as"; "groups": every group must match the
-# item text (any pattern of a group), and no pattern of "unless" may match. Conservative on purpose: a dispute that names
-# no field and no rule word stays open. The item text holds Gemini's point and the run's reply (its reason names the rule).
+R_PID = re.compile(r"\bP\d{4,6}\b")   # a pid-shaped token: P followed by digits
+# clinical words: a dispute that carries one is clinical, never settled by a format rule
+DENY_CLINICAL = [r"\bdos(e|es|ed|ing)\b", r"\bmg\b", r"\bq\d+h\b", r"\brenal\b", r"\blevels?\b", r"\ballerg",
+                 r"\bresist", r"\bMIC\b", r"\bwrong drug\b", r"\bC\.? ?diff", r"\bcultures?\b", r"\bsensitiv",
+                 r"\bsusceptib", r"\btoxic", r"\bCrCl\b", r"\bdialys", r"\bduration\b", r"\bindication\b",
+                 r"\binteraction", r"\bcontraindicat", r"\bside effect", r"\badverse\b"]
+# name: the spec rule that settles the dispute; "cite" goes into "Applied as"; "groups": every group must match
+# GEMINI'S STATEMENT (dispute_statement(): a review row's Statement, a run item's point without its header and without
+# the run's reply), any pattern of a group; no pattern of "unless" may match it. The run's own words never close a
+# dispute. Conservative on purpose: a statement that names no field and no rule word stays open.
 AUTOCLOSE_RULES = {
     "updates_nonid": {
         "cite": "spec 6.4: IM and non-ID events go in updates_nonid, not updates",
         "groups": [[r"\bupdates(_nonid)?\b"],
                    [r"\bupdates_nonid\b", r"\bnon.?ID\b", r"\bIM (events?|issues?|updates?)\b", r"\binternal medicine\b"],
                    [r"\bbelongs?\b", r"\bnot (in )?updates\b", r"\binstead of updates\b", r"\bwrong field\b", r"\bplaced?\b",
-                    r"\bgo(es)? (in|to|under)\b", r"\bshould be (in|under)\b"]]},
+                    r"\bgo(es)? (in|to|under)\b", r"\bshould be (in|under)\b"]],
+        "unless": DENY_CLINICAL},
     "abx_line_grammar": {
         "cite": "spec 6.2: the antimicrobial line grammar",
         "groups": [[r"\bantimicrobials?\b", r"\babx\b", r"\bantibiotics?\b", r"\bcourses?\b"],
-                   [r"\bgrammar\b", r"\bsyntax\b", r"\bnotation\b"]]},
+                   [r"\bgrammar\b", r"\bsyntax\b", r"\bnotation\b"]],
+        "unless": DENY_CLINICAL},
     "as_list_wins": {
         "cite": "spec 2: the pharmacy AS list wins over a handoff for restricted and broad spectrum drugs and admission dates",
         "groups": [[r"\bAS list\b", r"\bpharmacy (AS )?list\b", r"\bAS sheet\b"],
@@ -216,12 +221,26 @@ AUTOCLOSE_RULES = {
                    [r"\brestricted\b", r"\bbroad.?spectrum\b", r"\badmission dates?\b", r"\badm(itted)? dates?\b",
                     r"\bdate of admission\b"]],
         # drug dates are not the AS list's (spec 2: an AS date never beats a ward doc or email date): never closed here
-        "unless": [r"\bstart(ed|s)?\b", r"\bstop(ped|s)?\b", r"\bdrug dates?\b", r"\bcourse dates?\b"]},
+        "unless": [r"start", r"stop", r"discontinu", r"\bbe(gun|gan)\b", r"\bceas", r"\bresum", r"\bheld\b",
+                   r"\b(from|since) \d{1,2}[/.]\d", r"\bdrug dates?\b", r"\bcourse dates?\b"]},
 }
 
 
+def dispute_statement(kind, text, statement=None):
+    """Gemini's own point of a dispute: a review row's Statement (column F); a run item's text without "Run: ", without
+    the run's reply (from " ; Claude", " ; our", " ; run" on) and without its header (the text before the first colon
+    when that has 3 words or more, as hold_id() reads it)."""
+    if kind == "review":
+        return statement or ""
+    t = re.sub(r"^Run:\s*", "", text or "")
+    t = re.split(r"\s;\s*(?:Claude|our|run|we)\b", t, maxsplit=1, flags=re.I)[0]
+    if ":" in t and len(t.split(":", 1)[0].split()) >= 3:
+        t = t.split(":", 1)[1]
+    return t.strip()
+
+
 def autoclose_rule(text):
-    """The name of the first AUTOCLOSE_RULES entry whose every group matches the text, else None."""
+    """The name of the first AUTOCLOSE_RULES entry whose every group matches the text (Gemini's statement), else None."""
     for name, r in AUTOCLOSE_RULES.items():
         if all(any(re.search(p, text or "", re.I) for p in g) for g in r["groups"]) \
                 and not any(re.search(p, text or "", re.I) for p in r.get("unless", [])):
@@ -229,17 +248,34 @@ def autoclose_rule(text):
     return None
 
 
-def off_service_pids(feed_patients, census):
-    """{pid: status} of the pids whose Feed Patients rows are all not Active and that are not in today's census.
-    Empty when either was not read (nothing closes on an off service patient then)."""
+def gone_state(feed_patients, census):
+    """A function pid -> "off service" | "discharged" | "removed" | None for the off service rule. None when the feed
+    or the census was not read, for a pid on today's census, a pid with an Active or Watch row (Watch: a final block
+    with late cultures arriving), or a status of another form. "off service": every row Off service dd/mm/yy (signed
+    off patients still followed included); "discharged": Discharged dd/mm/yy; "removed": no Feed Patients row at all
+    (removed in the app, or a pid unknown everywhere)."""
     if not feed_patients or not isinstance(census, dict) or not census.get("patients"):
-        return {}
+        return lambda pid: None
     listed = {p.get("pid") for p in census.get("patients") or []}
     st = {}
     for r in feed_patients:
         if len(r) > 3 and r[0]:
             st.setdefault(r[0].strip(), []).append((r[3] or "").strip())
-    return {pid: v[0] for pid, v in st.items() if pid not in listed and v and not any(x == "Active" for x in v)}
+
+    def one(pid):
+        if not pid or pid in listed:
+            return None
+        v = st.get(pid)
+        if not v:
+            return "removed"
+        if any(x == "Active" or x.startswith("Watch") for x in v):
+            return None
+        if all(x.startswith("Off service") for x in v):
+            return "off service"
+        if all(x.startswith(("Off service", "Discharged")) for x in v):
+            return "discharged"
+        return None
+    return one
 
 
 def load_autoclosed(p):
@@ -407,15 +443,22 @@ def main():
     seen, skipped, closed_before = set(), [0], [0]
     routed, gem = [], []
 
-    def add(kind, scope, text, route=None, hold=None, pid=None):
+    def close_key(kind, h, text):
+        """The key of a dispute's fact: a review row's hold id (Gemini's date, pid and statement); a run item's text
+        with digits masked (a count only change is no new fact)."""
+        return h if kind == "review" else item_key("Run", "run_item@close", re.sub(r"\d+", "#", text))
+
+    def add(kind, scope, text, route=None, hold=None, pid=None, statement=None):
         k = item_key(scope, kind, text)
         while k in seen:  # two identical items on one day: the second gets its own key
             k = item_key(scope, kind + "#", text + k)
         seen.add(k)
         route = route or ROUTE_OF_KIND.get(kind, "need")
         h = hold_id(scope, kind, hold if hold is not None else text) if route == "gemini" else None
-        if k in resolved or (h and h in resolved):   # an answer to a surfaced Gemini item holds by its hold id
-            if (k in autoclosed or (h and h in autoclosed)):
+        dispute = route == "gemini" and (kind == "review" or (kind == "run_item" and R_DISPUTE.search(text)))
+        ck = close_key(kind, h, text) if dispute else None
+        if k in resolved or (h and h in resolved) or (ck and ck in resolved):   # an answer holds by its hold id too
+            if (k in autoclosed or (h and h in autoclosed) or (ck and ck in autoclosed)):
                 closed_before[0] += 1   # auto-closed on an earlier run, no new fact since (not one of Chris's answers)
             else:
                 skipped[0] += 1
@@ -424,9 +467,10 @@ def main():
             need.append({"n": len(need) + 1, "key": k, "text": text})
         elif route == "gemini":
             g = {"key": k, "text": text, "hold": h, "src": SRC_OF_KIND.get(kind, kind)}
-            if kind == "review" or (kind == "run_item" and R_DISPUTE.search(text)):   # a Gemini dispute (auto-close)
-                pids = sorted(set([pid] if pid else R_PID.findall(text)))
-                g["dispute"] = {"kind": kind, "pid": pids[0] if len(pids) == 1 else None}
+            if dispute:   # a Gemini dispute (auto-close)
+                pids = sorted(set([pid] if pid is not None else R_PID.findall(text)))
+                g["dispute"] = {"kind": kind, "pid": pids[0] if len(pids) == 1 and R_PID.fullmatch(pids[0]) else None,
+                                "ck": ck, "statement": dispute_statement(kind, text, statement)}
             gem.append(g)
         else:
             routed.append({"route": route, "key": k, "text": text})
@@ -679,7 +723,7 @@ def main():
                 add("review", "Gemini review", "Gemini review row %d (%s %s, %s, %s): %s%s%s" % (
                     n, r[1], r[2], r[3], r[4], r[5][:160], " ; Claude %s: %s" % (r[7], r[8][:160]) if r[7] else " ; no reply yet",
                     " [escalated]" if esc else ""), hold="%s|%s|%s" % (r[0].strip(), r[1].strip(), r[5].strip()[:160]),
-                    pid=r[1].strip())
+                    pid=r[1].strip(), statement=r[5].strip())
         ok.append("Gemini review: %d point(s), %d escalated, %d rejected" % (npts, nesc, nrej))
     else:
         notchk.append("Gemini review")
@@ -708,7 +752,7 @@ def main():
         read[src] = sorted(set(read.get(src, []) + [today]))[-15:]
     prev_held = blk.get("held") or {}
     new_held = {}
-    offp = off_service_pids((fd or {}).get("Feed Patients"), cen)
+    gone = gone_state((fd or {}).get("Feed Patients"), cen)
     closed = []   # Gemini disputes the run closed today (auto-close, Chris 18.12.2026)
     for h in gem:
         base = h["hold"]
@@ -720,7 +764,11 @@ def main():
                 else:
                     skipped[0] += 1
                 continue
-        dates = sorted(set(((prev_held.get(h["hold"]) or {}).get("dates") or []) + [today]))[-15:]
+        dsp, why = h.get("dispute"), None
+        pv = prev_held.get(h["hold"]) or {}
+        if dsp and pv.get("closed_key") and pv["closed_key"] != dsp["ck"]:
+            pv = {}   # its hold closed on another fact: a new fact counts from 1
+        dates = sorted(set((pv.get("dates") or []) + [today]))[-15:]
         n = 0
         for r in reversed([x for x in read.get(h["src"], [today]) if x <= today]):
             if r not in dates:
@@ -728,16 +776,15 @@ def main():
             n += 1
         h["runs"] = n
         new_held[h["hold"]] = {"dates": dates, "key": h["key"], "text": h["text"][:300], "src": h["src"]}
-        dsp, why = h.get("dispute"), None
-        if dsp and dsp["pid"] in offp and n >= AUTOCLOSE_OFF_RUNS:
-            st = offp[dsp["pid"]]
-            why = ("patient %s after %d runs" % ("discharged" if st.startswith("Discharged") else "off service", n), "off")
-        elif dsp and n >= AUTOCLOSE_RULE_RUNS and autoclose_rule(h["text"]):
-            rn = autoclose_rule(h["text"])
-            why = ("rule %s after %d runs (%s)" % (rn, n, AUTOCLOSE_RULES[rn]["cite"]), rn)
+        gs = gone(dsp["pid"]) if dsp else None
+        if gs and n >= AUTOCLOSE_OFF_RUNS:
+            why = ("patient %s after %d runs" % (gs, n), gs)
+        elif dsp and n >= AUTOCLOSE_RULE_RUNS and autoclose_rule(dsp["statement"]):
+            rn = autoclose_rule(dsp["statement"])
+            why = ("rule %s after %d runs (%s)" % (rn, n, AUTOCLOSE_RULES[rn]["cite"]), "rule " + rn)
         if why:
-            # the key of the dispute's fact: a review row's hold id (Gemini's columns only), a run item's whole text
-            ck = h["hold"] if dsp["kind"] == "review" else h["key"]
+            ck = dsp["ck"] if h["hold"] == base else h["hold"]   # a shared hold id: its own rehashed id
+            new_held[h["hold"]]["closed_key"] = ck
             closed.append({"key": ck, "text": h["text"], "runs": n, "applied": AUTOCLOSE_APPLIED + why[0], "class": why[1]})
             continue
         if n >= HOLD_RUNS:
@@ -757,8 +804,9 @@ def main():
     if closed:   # one counted line under SETTLED BY THE RUN, no patient names; each closure is an Answered Items row
         by = {}
         for c in closed:
-            lab = ("patient off service or discharged after %d runs" % AUTOCLOSE_OFF_RUNS if c["class"] == "off"
-                   else "rule %s after %d runs" % (c["class"], AUTOCLOSE_RULE_RUNS))
+            lab = ("%s after %d runs" % (c["class"], AUTOCLOSE_RULE_RUNS) if c["class"].startswith("rule ")
+                   else "patient %s%s after %d runs" % (c["class"], " (signed off patients still followed included)"
+                                                        if c["class"] == "off service" else "", AUTOCLOSE_OFF_RUNS))
             by[lab] = by.get(lab, 0) + 1
         fixed.append("Gemini disputes auto-closed today: %d (%s); each written to Answered Items, back only on a new fact from Gemini"
                      % (len(closed), ", ".join("%s %d" % (k, v) for k, v in sorted(by.items()))))
@@ -820,8 +868,12 @@ def main():
         log += ["", "%s (%d)" % (title, len(xs))]
         log += ["- %s [%s]%s" % (x["text"], x["key"], " (raised %d of the last %d runs)" % (x["runs"], HOLD_RUNS)
                                  if "runs" in x else "") for x in xs] or ["none"]
+    first_note = ("[note] auto-close: %d held disputes closed on the first run" % len(closed)
+                  if closed and blk.get("autoclose_since", today) == today else "")
     if closed:
         log += ["", "AUTO-CLOSED WITH GEMINI (Chris 18.12.2026: written to Answered Items) (%d)" % len(closed)]
+        if first_note:   # the first run with auto-close: the run carries this line as a late run item
+            log += ["FIRST RUN: " + first_note]
         log += ["- %s [%s] (%s)" % (x["text"], x["key"], x["applied"]) for x in closed]
     if late:
         log += ["", "WARNING"] + ["- " + x for x in late]
@@ -856,11 +908,15 @@ def main():
     if a.keep_state and isinstance(stt, dict) and a.state:
         stt["recon"] = {"date": today, "runs": runs, "read": read, "held": new_held, "log": routed + [
             {"route": "need", "key": x["key"], "text": x["text"]} for x in need]}
+        if blk.get("autoclose_since") or closed:   # the first day the run auto-closed (absent until then: state as before)
+            stt["recon"]["autoclose_since"] = blk.get("autoclose_since") or today
         json.dump(stt, open(a.state, "w", encoding="utf-8"), ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     print("RECON OK: %d need Chris, %d settled, %d checks in agreement, %d not checked, %d already answered; "
           "routed out: %d cards clinical, %d culture alerts (run log), %d held with Gemini, %d run notes"
           % (len(need), len(fixed), len(ok), len(notchk), skipped[0], by_route["cards_clinical"], by_route["cards_culture"],
              by_route["gemini"], by_route["note"]) + ("; %d Gemini dispute(s) auto-closed" % len(closed) if closed else ""))
+    if first_note:
+        print("AUTOCLOSE FIRST RUN: " + first_note)
     if vit:
         print("VITAL CULTURES: " + ("%d in the email (%d seen, %d on record)" % (len(vit["lines"]), vit["seen"], vit["on_record"])
                                     if vit["checked"] else "not checked, " + vit["why"]))
