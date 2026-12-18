@@ -86,7 +86,8 @@ post (after the sends, out/feed/replies.json, out/review_replies.json and out/an
   ams_blocks, idp11 final, idp10 watch, backfill key, idp11 feed (pre-write state in/feed_before), schema, checkreg,
   vwrite, reviewreply, recon.py (every input; --items out/run_items_all.txt when present; --run-log out/run_log.txt
   --keep-state: routes items out of the email, hold counters into out/state_new.json; --archive in/cx_archive.json
-  for the VITAL CULTURES section, Chris 13.12.2026), checks_R text out/recon.txt,
+  for the VITAL CULTURES section, Chris 13.12.2026; Gemini disputes it auto-closed, Chris 18.12.2026, in
+  out/autoclose_rows.json, appended to Answered Items after out/answered_rows.json), checks_R text out/recon.txt,
   drive_state patch or full base; short_points.py ops (the same check; in/feed_now/short_points.json, the optional
   read of 'Short Points'!A1:E5000) -> out/feed/short_points_ops.json, the tab rewritten whole; then
   IDP Feed schema 8 (Chris 17.12.2026): idp11 feed also gives the Feed WA, Feed Off List and Feed AS List ops
@@ -1185,6 +1186,14 @@ def write_post_ops(a, S):
     if any(not (r[4] if len(r) > 4 else "") for r in arows):
         print("  post ops: WARN %d answered row(s) without 'Applied as' (fill out/answered_rows.json, rerun post)"
               % sum(1 for r in arows if not (r[4] if len(r) > 4 else "")))
+    # Gemini disputes recon auto-closed today (Chris 18.12.2026): after the answered rows, in the same append (one start
+    # row), never a key the tab or out/answered_rows.json already holds
+    acr = jload(S.p("out", "autoclose_rows.json"), []) or [] if S.has("out", "autoclose_rows.json") else []
+    if acr:
+        have = {(r[0] if r else "").strip().lstrip("'") for r in (tab_values(S.p("in", "feed_now", "answered.json")) or []) + arows}
+        acr = [r for r in acr if r and r[0] not in have]
+        arows = arows + acr
+        print("  post ops: %d Gemini dispute(s) auto-closed by recon, appended to Answered Items" % len(acr))
     add("answered_rows", "feed", append_ops("Answered Items", tab_values(S.p("in", "feed_now", "answered.json")), arows, ANSWERED_HDR), chk)
     add("rule_rows", "feed", append_ops("Learned Rules", tab_values(S.p("in", "feed_now", "rules.json")),
                                         jload(S.p("out", "rule_rows.json"), []) or [], RULES_HDR), chk)

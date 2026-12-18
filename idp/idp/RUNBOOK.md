@@ -947,6 +947,20 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      Gemini; in NEEDS YOU as "Unsolved with Gemini for N runs: ..." only when raised on each of the last 3 days its
      source was read (an absent item on a day its source was read is solved; a day the source was not read leaves
      the count alone); the surfaced line carries the item's hold id as its key, so an answer sticks;
+     auto-close (Chris 18.12.2026): a Gemini dispute (a Gemini Review row, or a held run item that reads as a disputed
+     point: "Gemini review", "Gemini's point", rejected, partly, disagree, dispute) closes instead of surfacing when
+     its patient is off service (every Feed Patients row of the pid in the feed Gemini had is not Active: Off service
+     or Discharged; and the pid is not on today's census; a run item names exactly one pid) and it was raised on 2
+     runs, or when a spec rule settles it (`recon.AUTOCLOSE_RULES`, one table: `updates_nonid` spec 6.4,
+     `abx_line_grammar` spec 6.2, `as_list_wins` spec 2; every word group of the rule must match the item text)
+     and it was raised on 3 runs. recon writes each closure to out/autoclose_rows.json, an Answered Items row with
+     "Applied as" `auto-closed: patient off service after N runs` (or discharged) or `auto-closed: rule <name>
+     after N runs (<cite>)`; post appends it after out/answered_rows.json in the one answered_rows op (never a key
+     the tab or that file holds). Its key is the dispute's fact: a review row's hold id (Gemini's date, pid and
+     statement; the run's reply does not count) or a run item's item key (its whole text). The point is then skipped
+     ("N Gemini dispute(s) auto-closed on an earlier run" under CHECKED) until Gemini states a new fact, which is a
+     new key counted from 1. Today's closures are one counted line under SETTLED BY THE RUN (no patient names), the
+     run log section AUTO-CLOSED WITH GEMINI and "auto_closed" in out/recon.json; with no closure nothing changes.
   4. technical run notes (toolkit behaviour, handoff reads, display quirks, orphans needing no decision): run log only.
 - Culture line matching (`cards.assign`): a missing_cultures line names exactly one patient. Its room (ICU4 = ICU4B)
   must hold the patient its name picks; a room only head needs a room with one patient; with no room, or a room
