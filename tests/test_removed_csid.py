@@ -10,7 +10,9 @@ Usage: test_removed_csid.py <toolkit idp/idp dir> <workdir> [<e2e day-1 dir> <e2
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "REMOVED CSID TESTS OK".
 
   C   the cases on this toolkit (adult same stay alone, with an AS order, with an email; with a roster line; a new
-      admission row; a UC ID row; Pediatrics by MRN, same stay and new admission; an unknown Pediatrics MRN; re-run)
+      admission row; a same-stay row and a new admission row in two docs; a UC ID row; Pediatrics by MRN, same stay,
+      new admission (also through the real parser) and with a roster line; an unknown Pediatrics MRN; a plan note
+      saying discharged; re-run and the next day)
   M   mutants of match.py, one per new branch: each one fails at least one case
   D   differential against the code before this change (pinned_tree.BEFORE_REMOVED_CSID): on days with no removed
       patient carrying a Cs ID row every output file of match.py is byte-identical (cases, 3 chained days, e2e day 2)
@@ -83,7 +85,7 @@ def RM():   # P0004 removed in the app on an earlier run (the state), off the li
                                  archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3, 18)))
 
 
-def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email=""):
+def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email="", edits=None):
     d = os.path.join(W, tag)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
@@ -97,10 +99,14 @@ def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email=""):
     open(os.path.join(d, "roster.txt"), "w").write(roster)
     open(os.path.join(d, "email.txt"), "w").write(email)
     J(os.path.join(d, "svc.json"), {"last_edit_at": at(day - 1, 16), "patients": [], "removed": []})
+    ex = []
+    if edits is not None:
+        J(os.path.join(d, "edits.json"), edits)
+        ex = ["--edits", os.path.join(d, "edits.json")]
     r = subprocess.run([PY, os.path.join(tree, "match.py"), *(os.path.join(d, f) for f in ("state.json", "as.json", "wards.json", "ams.json")),
                         os.path.join(d, "o"), "--date", arg(day), "--roster", os.path.join(d, "roster.txt"), "--as-yday",
                         os.path.join(d, "as_yday.json"), "--allow-orphans", "--update-text", os.path.join(d, "email.txt"),
-                        os.path.join(d, "svc.json")], capture_output=True, text=True)
+                        os.path.join(d, "svc.json"), *ex], capture_output=True, text=True)
     if r.returncode:
         return {"rc": r.returncode, "err": r.stdout + r.stderr}
     o = os.path.join(d, "o")
@@ -108,6 +114,7 @@ def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email=""):
     cen = J(os.path.join(o, "census.json"))
     return {"rc": 0, "dir": o, "census": sorted(p["pid"] for p in cen["patients"]), "off": cen.get("cs_id_offlist") or [],
             "q": [q for q in (J(qp) if os.path.exists(qp) else []) if q.get("pid") == "P0004"],
+            "allq": J(qp) if os.path.exists(qp) else [],
             "peds": J(pp) if os.path.exists(pp) else None,
             "flags": open(os.path.join(o, "flags.txt")).read().splitlines()}
 
@@ -115,6 +122,10 @@ def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email=""):
 SAME = lambda day=0, **k: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), **k)   # no DOA after the removal
 NEWADM = lambda day=0: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), doa=dm(day))   # own DOA after the removal
 PEDS = lambda day=0, mrn="800004", **k: ward("Mike Member", "NICU7", "Cs ID / stable (%s)" % dm(day), doc="Pediatrics", mrn=mrn, **k)
+sys.path.insert(0, I)
+import parse_wards  # noqa: E402
+PARSED = parse_wards.parse_peds_rows("| NICU 7Mike MemberDr Foo BarCs ID DOB: 03/09/2020DOA: %s/2026MRN: 800004 | hx | stable (%s) | x | y |"
+                                     % (dm(0), dm(0)))[0]
 FLAG = "not re-entered: P0004 removed in the app %s, still tagged %s: settled, no question, not on the ID list (Chris 19.12.2026)"
 EM = "=== %sT07:00:00Z\nMike Member back with fever, ID consulted again\n" % iso(0)
 CASES = {   # name -> (state, day, kwargs)
@@ -127,6 +138,15 @@ CASES = {   # name -> (state, day, kwargs)
     "peds_same_stay": (RM, 0, {"wards": [PEDS()]}),
     "peds_new_admission": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
     "peds_unknown_mrn": (RM, 0, {"wards": [PEDS(mrn="800099")]}),
+    # a same-stay row in one doc and a new admission row in another: the new admission asks
+    "two_rows": (RM, 0, {"wards": [SAME(), dict(NEWADM(), doc="icu", room="ICU3")]}),
+    # settled by a Pediatrics tag but asked for a roster line: the question, no settled line beside it
+    "peds_with_roster": (RM, 0, {"wards": [PEDS()], "roster": RO + "704 Mike Member CH\n"}),
+    # a plan note saying discharged in the window: no plan note question for a settled patient
+    "same_stay_plan_note": (RM, 0, {"wards": [SAME()], "edits": {"edits": [{"pid": "P0004", "kind": "plan", "at": at(0, 7),
+                                                                            "fields": {"Plan": "Discharged home today."}}]}}),
+    # the real Pediatrics parser (its DOA field), a DOA after the removal: asks
+    "peds_parsed_new_admission": (RM, 0, {"wards": [dict(PARSED, cells=dict(PARSED.get("cells") or {}))]}),
 }
 
 
@@ -137,7 +157,7 @@ def cases(tree, pre):
 
 def verdicts(R):
     """{check: bool}: what this change promises, case by case."""
-    g = lambda k: R[k] if R[k]["rc"] == 0 else {"census": ["P0004"], "q": ["crash"], "flags": [], "off": [], "peds": None}
+    g = lambda k: R[k] if R[k]["rc"] == 0 else {"census": ["P0004"], "q": ["crash"], "allq": ["crash"], "flags": [], "off": [], "peds": None}
     s = g("same_stay")
     so = [o for o in s["off"] if o.get("pid") == "P0004"]
     return {
@@ -154,6 +174,12 @@ def verdicts(R):
         "uc_id_flag": not g("uc_id")["q"] and FLAG % (dm(-3), "UC ID (floors handoff)") in g("uc_id")["flags"],
         "peds_same_stay_silent": g("peds_same_stay")["peds"] == [] and FLAG % (dm(-3), "Cs ID (Pediatrics handoff)") in g("peds_same_stay")["flags"],
         "peds_new_admission_asks": [x.get("mrn") for x in g("peds_new_admission")["peds"] or []] == ["800004"],
+        "two_rows_asks": [q["evidence"] for q in g("two_rows")["q"]] == ["handoff"],
+        "peds_with_roster_no_settled_line": [q["evidence"] for q in g("peds_with_roster")["q"]] == ["roster"]
+        and not any(f.startswith("not re-entered: P0004 removed") for f in g("peds_with_roster")["flags"]),
+        "plan_note_not_asked": not [q for q in g("same_stay_plan_note")["allq"] if q.get("pid") == "P0004"]
+        and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("same_stay_plan_note")["flags"],
+        "peds_parsed_new_admission_asks": PARSED.get("doa") and [x.get("mrn") for x in g("peds_parsed_new_admission")["peds"] or []] == ["800004"],
         "peds_unknown_mrn_asks": [x.get("mrn") for x in g("peds_unknown_mrn")["peds"] or []] == ["800099"]
         and not any(f.startswith("not re-entered:") for f in g("peds_unknown_mrn")["flags"]),
     }
@@ -186,6 +212,9 @@ MUTANTS = [   # (name, snippet, replacement, a check it must fail)
     ("as_email_still_asked", 'if any(e.get("same_stay") for e in evs) and', 'if all(e.get("same_stay") for e in evs) and', "same_stay_as_silent"),
     ("peds_state_removals_off", "        if rm in app_rm and not", "        if False and not", "peds_same_stay_silent"),
     ("peds_doa_ignored", " and not row_doa_iso(row, today) > app_rm[rm][1]:", ":", "peds_new_admission_asks"),
+    ("new_admission_row_ignored", ' or (e["kind"] == "handoff" and not e.get("same_stay"))', "", "two_rows_asks"),
+    ("settled_line_beside_question", "            continue   # asked today", "            pass   # asked today", "peds_with_roster_no_settled_line"),
+    ("plan_note_asked", "removed_today or pid in settled or", "removed_today or", "plan_note_not_asked"),
     ("flag_missing", "    for pid in sorted(settled):", "    for pid in sorted(settled)[:0]:", "same_stay_flag"),
 ]
 for name, a, b, must in MUTANTS:

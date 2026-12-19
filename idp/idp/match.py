@@ -1694,6 +1694,8 @@ def main():
                          "lines": sorted(shown)})
         flags.append(one_line("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), member_q[-1]["detail"])))
     for pid in sorted(settled):   # one settled line per patient, a membership fact only (out/fixed.txt)
+        if any(q.get("pid") == pid for q in member_q):
+            continue   # asked today (a roster line, a new admission): no settled line beside the question
         flags.append("not re-entered: %s removed in the app %s, still tagged %s: settled, no question, not on the ID list "
                      "(Chris 19.12.2026)" % (pid, ddmm(removal_date(reg.p[pid])), ", ".join(sorted(settled[pid]))))
     # an app plan note that says discharged or signed off without the final-note start: one question, never a removal
@@ -1703,7 +1705,7 @@ def main():
             pdc[n["pid"]] = n
     for pid in sorted(pdc):
         rec, n = reg.p[pid], pdc[pid]
-        if pid in removed_today or any(q.get("pid") == pid for q in member_q) or (pre_run.get(pid) or {}).get("asked_plan") == n["at"]:
+        if pid in removed_today or pid in settled or any(q.get("pid") == pid for q in member_q) or (pre_run.get(pid) or {}).get("asked_plan") == n["at"]:
             continue
         member_q.append({"kind": "plan_note", "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "", "at": n["at"],
                          "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
