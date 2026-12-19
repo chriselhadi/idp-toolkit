@@ -1048,17 +1048,18 @@ def row_doa_iso(row, today, need_year=False):
     Blanks around the separators are read ('18/ 12/2026'), and a four-digit year after a blank ('18/12 2026'); with
     need_year a date without its year is unknown ('')."""
     m = re.match(r"\s*(\d{1,2})\s*[./-]\s*(\d{1,2})(?:\s*[./-]\s*(\d{2,4})|\s+(\d{4}))?", str(row.get("doa") or ""))
-    yr = m and (m.group(3) or m.group(4))
+    t0 = dt.date.fromisoformat(today)
+    # a year after a blank only when it reads 20dd within a year of today ('18/12 2130' is a time: yearless 18/12)
+    yr = m and (m.group(3) or (m.group(4) if m.group(4) and m.group(4).startswith("20") and abs(int(m.group(4)) - t0.year) <= 1 else None))
     if not m or (need_year and not yr):
         return ""
-    t0 = dt.date.fromisoformat(today)
     try:
         y = int(yr) if yr else t0.year
         x = dt.date(y + 2000 if y < 100 else y, int(m.group(2)), int(m.group(1)))
+        if not yr and x > t0 + dt.timedelta(days=2):
+            x = x.replace(year=x.year - 1)   # 29/02 has no day last year: unknown
     except ValueError:
         return ""
-    if not yr and x > t0 + dt.timedelta(days=2):
-        x = x.replace(year=x.year - 1)
     return x.isoformat() if x <= t0 + dt.timedelta(days=2) else ""
 
 
@@ -1071,7 +1072,7 @@ def same_stay(row, rem, today):
     DOA (with its year) before the removal day; with no known DOA, only when the removal is at most SAME_STAY_UNKNOWN_DAYS
     days old. A DOA on or after the removal day is a new admission, its year read or inferred (row_doa_iso: this year,
     last year when ahead); a yearless DOA before the removal, or one over SAME_STAY_MAX_GAP_DAYS before it, is unknown."""
-    if row_doa_iso(row, today) >= str(rem)[:10] > "":
+    if (row_doa_iso(row, today) or row_doa_iso({"doa": row.get("doa_noyear")}, today)) >= str(rem)[:10] > "":
         return False
     doa = row_doa_iso(row, today, need_year=True)
     try:

@@ -327,8 +327,11 @@ email evidence of the same patient is not asked either (Chris's call: an email l
 Today's question stays when a roster line names them, or on a new admission: a handoff row's own DOA, or the admission
 date of the patient's row on today's AS list (by MRN, or the record the AS step matched by name when the record has
 no MRN yet; for a Pediatrics row, the AS row with the row's MRN), on or after the removal day (a DOA on the removal day is a new
-admission). The DOA's year is read (also after a blank: `18/12 2026`) or, when
-missing, inferred (this year, last year when the date would be more than 2 days ahead): a DOA on or after the removal
+admission). The DOA's year is read (also after a blank: `18/12 2026`, but only a
+20dd year within a year of today; `18/12 2130` is a time, read as yearless 18/12) or, when missing, inferred (this
+year, last year when the date would be more than 2 days ahead; a 29/02 with no day last year is unknown). A yearless
+`DOA: 18/12` in a handoff (adult or Pediatrics) is kept by parse_wards in its own row field `doa_noyear` (the `doa`
+field is unchanged), read only by this rule: a DOA on or after the removal
 day either way is a new admission. A row with no known DOA (none, unreadable, or a yearless DOA that falls before the
 removal) is the same stay only when the removal is at most `SAME_STAY_UNKNOWN_DAYS` (7) days old; after that it gets today's single question. A DOA more than
 `SAME_STAY_MAX_GAP_DAYS` (150) days before the removal day is read as unknown (a new-year slip such as `10/01/2026`

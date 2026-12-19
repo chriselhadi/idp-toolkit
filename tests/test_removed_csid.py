@@ -17,7 +17,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "REMOVED CSID T
       and for a Pediatrics row; another MRN under the same name; two rows for one record); a settled record whose
       Pediatrics row is asked; an absence drop, a superseded record and a conflicting name with a Pediatrics row; a DOA
       over SAME_STAY_MAX_GAP_DAYS before the removal; a DOA with its year after a blank and a yearless DOA, after the
-      removal (adult and Pediatrics) and before a recent removal;
+      removal (adult and Pediatrics) and before a recent removal; 'DOA: dd/mm' through the real parsers (adult and
+      Pediatrics, its own doa_noyear field); a time after the date ('dd/mm 2130'); 29/02 with no day last year;
       re-run and the next day)
   M   mutants of match.py, one per new branch: each one fails at least one case
   D   differential against the code before this change (pinned_tree.BEFORE_REMOVED_CSID): on days with no removed
@@ -150,6 +151,13 @@ sys.path.insert(0, I)
 import parse_wards  # noqa: E402
 PARSED = parse_wards.parse_peds_rows("| NICU 7Mike MemberDr Foo BarCs ID DOB: 03/09/2020DOA: %s/2026MRN: 800004 | hx | stable (%s) | x | y |"
                                      % (dm(0), dm(0)))[0]
+# rows THROUGH the real parsers: a DOA as the handoff writes it (a yearless one goes to its own field, doa_noyear)
+PW = [parse_wards]   # the parser the parsed cases go through (a mutant swaps it)
+APARSE = lambda doa, day=0: PW[0].parse_rows(
+    "| \\# \\*\\*Mike Member\\*\\* Room 712 \\*\\*Cs ID\\*\\* \\# \\*\\*DOA: %s\\*\\* MRN: 800004 | hx | 1) Fever (%s) | "
+    "Anti-microb: Vanco | pend | febrile (%s) |" % (doa, dm(day), dm(day)), "floors")[0]
+PPARSE = lambda doa, day=0: PW[0].parse_peds_rows(
+    "| NICU 7Mike MemberDr Foo BarCs ID DOB: 03/09/2020DOA: %sMRN: 800004 | hx | stable (%s) | x | y |" % (doa, dm(day)))[0]
 FLAG = "not re-entered: P0004 removed in the app %s, still tagged %s: settled, no question, not on the ID list (Chris 19.12.2026)"
 EM = "=== %sT07:00:00Z\nMike Member back with fever, ID consulted again\n" % iso(0)
 CASES = {   # name -> (state, day, kwargs)
@@ -197,6 +205,15 @@ CASES = {   # name -> (state, day, kwargs)
     "yearless_before_recent": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(-10))]}),
     "peds_space_year_new": (RM, 0, {"wards": [PEDS(doa=SPY(0))]}),
     "peds_yearless_new": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
+    # a yearless DOA ('DOA: 10/09') through the real parsers: after the removal asks; before a recent removal settled;
+    # before an old removal unknown (asks)
+    "parsed_yearless_new": (RM, 0, {"wards": lambda: [APARSE(dm(0))]}),
+    "parsed_yearless_before_recent": (RM, 0, {"wards": lambda: [APARSE(dm(-10))]}),
+    "parsed_yearless_before_old": (OLDRM, 0, {"wards": lambda: [APARSE(dm(-25))]}),
+    "peds_parsed_yearless_new": (RM, 0, {"wards": lambda: [PPARSE(dm(0))]}),
+    "peds_parsed_yearless_before_old": (OLDRM, 0, {"wards": lambda: [PPARSE(dm(-25))]}),
+    # a time after the date ('10/09 2130') is no year: yearless 10/09, after the removal: asks
+    "time_not_year": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(0) + " 2130")]}),
     # a DOA over SAME_STAY_MAX_GAP_DAYS before the removal (a new-year slip) is unknown: on an old removal it asks
     "year_slip_old": (OLDRM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=Y(-220))]}),
     # a Pediatrics row with the record's MRN but clearly another name: not settled, asked
@@ -215,16 +232,31 @@ CASES = {   # name -> (state, day, kwargs)
 
 
 def cases(tree, pre):
-    """{case: result} of every case on this toolkit."""
-    return {k: run_match(tree, pre + k, v[0](), v[1], **v[2]) for k, v in CASES.items()}
+    """{case: result} of every case on this toolkit (and its row_doa_iso unit result)."""
+    lazy = lambda kw: {f: (x() if callable(x) else x) for f, x in kw.items()}   # parsed rows: through PW[0] now
+    return dict({k: run_match(tree, pre + k, v[0](), v[1], **lazy(v[2])) for k, v in CASES.items()}, _unit=unit(tree))
+
+
+def unit(tree):
+    """row_doa_iso on this tree: a time after the date is no year; 29/02 with no day last year is unknown, never a crash."""
+    code = ("import sys; sys.path.insert(0, sys.argv[1]); import match as M\n"
+            "try:\n    a = M.row_doa_iso({'doa': '29/02'}, '2028-02-26')\nexcept Exception:\n    a = 'crash'\n"
+            "print(repr((a, M.row_doa_iso({'doa': '18/12 2130'}, '2026-12-19'), M.row_doa_iso({'doa': '18/12 2130'}, '2026-12-19', need_year=True),"
+            " M.row_doa_iso({'doa': '18/12 2026'}, '2026-12-19', need_year=True))))")
+    r = subprocess.run([PY, "-c", code, tree], capture_output=True, text=True)
+    return r.stdout.strip()
+
+
+UNIT_OK = repr(("", "2026-12-18", "", "2026-12-18"))
 
 
 def verdicts(R):
     """{check: bool}: what this change promises, case by case."""
-    g = lambda k: R[k] if R[k]["rc"] == 0 else {"census": ["P0004"], "q": ["crash"], "allq": ["crash"], "flags": [], "off": [], "peds": None}
+    g = lambda k: R[k] if R[k]["rc"] == 0 else {"census": ["P0004"], "q": [{"evidence": "crash"}], "allq": [{"pid": "P0004"}], "flags": [], "off": [], "peds": None}
     s = g("same_stay")
     so = [o for o in s["off"] if o.get("pid") == "P0004"]
     return {
+        "unit_doa": R["_unit"] == UNIT_OK,
         "same_stay_silent": not s["q"] and "P0004" not in s["census"],
         "same_stay_flag": FLAG % (dm(-3), "Cs ID (floors handoff)") in s["flags"],
         "same_stay_signed_off_tracking_kept": len(so) == 1 and so[0].get("doc") == "signed off"
@@ -269,6 +301,15 @@ def verdicts(R):
         and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("yearless_before_recent")["flags"],
         "peds_space_year_new_asks": [x.get("mrn") for x in g("peds_space_year_new")["peds"] or []] == ["800004"],
         "peds_yearless_new_asks": [x.get("mrn") for x in g("peds_yearless_new")["peds"] or []] == ["800004"],
+        "parsed_yearless_captured": APARSE(dm(0)).get("doa") is None and APARSE(dm(0)).get("doa_noyear") == dm(0)
+        and PPARSE(dm(0)).get("doa") is None and PPARSE(dm(0)).get("doa_noyear") == dm(0),
+        "parsed_yearless_new_asks": [q["evidence"] for q in g("parsed_yearless_new")["q"]] == ["handoff"],
+        "parsed_yearless_before_recent_settled": not g("parsed_yearless_before_recent")["q"]
+        and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("parsed_yearless_before_recent")["flags"],
+        "parsed_yearless_before_old_asks": [q["evidence"] for q in g("parsed_yearless_before_old")["q"]] == ["handoff"],
+        "peds_parsed_yearless_new_asks": [x.get("mrn") for x in g("peds_parsed_yearless_new")["peds"] or []] == ["800004"],
+        "peds_parsed_yearless_before_old_asks": [x.get("mrn") for x in g("peds_parsed_yearless_before_old")["peds"] or []] == ["800004"],
+        "time_not_year_asks": [q["evidence"] for q in g("time_not_year")["q"]] == ["handoff"],
         "year_slip_asks": [q["evidence"] for q in g("year_slip_old")["q"]] == ["handoff"],
         "peds_name_conflict_asks": [x.get("mrn") for x in g("peds_name_conflict")["peds"] or []] == ["800004"]
         and not any(f.startswith("not re-entered:") for f in g("peds_name_conflict")["flags"]),
@@ -285,9 +326,10 @@ def verdicts(R):
 # ======================================================================= C cases on this toolkit
 NEW = cases(I, "new_")
 for k, v in NEW.items():
-    ok("c_runs_" + k, v["rc"] == 0, v.get("err"))
+    if k != "_unit":
+        ok("c_runs_" + k, v["rc"] == 0, v.get("err"))
 for k, v in verdicts(NEW).items():
-    ok("c_" + k, v, {c: (NEW[c]["q"], NEW[c]["peds"], NEW[c]["flags"][-4:]) for c in NEW})
+    ok("c_" + k, v, {c: (NEW[c]["q"], NEW[c]["peds"], NEW[c]["flags"][-4:]) if c != "_unit" else NEW[c] for c in NEW})
 # a same-day re-run from the run's own state gives the same flags, questions and census
 r0 = NEW["same_stay"]
 st = J(os.path.join(r0["dir"], "state_matched.json"))
@@ -302,7 +344,7 @@ ok("c_next_day_still_silent", d1["rc"] == 0 and not d1["q"] and FLAG % (dm(-3), 
 
 # ======================================================================= M mutants: each new branch is needed
 SRC = open(os.path.join(I, "match.py"), encoding="utf-8").read()
-MUTANTS = [   # (name, snippet, replacement, a check it must fail)
+MUTANTS = [   # (name, snippet, replacement, a check it must fail[, the file: match.py when not given])
     ("same_stay_never", '"same_stay": same_stay(row, removal_date(reg.p[pid]), today),', '"same_stay": False,', "same_stay_silent"),
     ("doa_ignored", '"same_stay": same_stay(row, removal_date(reg.p[pid]), today),', '"same_stay": True,', "new_admission_keeps_question"),
     ("roster_exception_dropped", 'not any(e["kind"] == "roster" or (e["kind"] == "handoff"', 'not any(False or (e["kind"] == "handoff"', "roster_keeps_question"),
@@ -313,8 +355,8 @@ MUTANTS = [   # (name, snippet, replacement, a check it must fail)
     ("new_admission_row_ignored", ' or (e["kind"] == "handoff" and not e.get("same_stay"))', "", "two_rows_asks"),
     ("settled_line_beside_question", "            continue   # asked today", "            pass   # asked today", "peds_with_roster_no_settled_line"),
     ("plan_note_asked", "removed_today or pid in settled or", "removed_today or", "plan_note_not_asked"),
-    ("doa_boundary_gt", 'if row_doa_iso(row, today) >= str(rem)[:10] > "":', 'if row_doa_iso(row, today) > str(rem)[:10] > "":', "doa_removal_day_asks"),
-    ("inferred_doa_ignored", 'if row_doa_iso(row, today) >= str(rem)[:10] > "":', "if False:", "yearless_new_asks"),
+    ("doa_boundary_gt", '"doa_noyear")}, today)) >= str(rem)[:10] > "":', '"doa_noyear")}, today)) > str(rem)[:10] > "":', "doa_removal_day_asks"),
+    ("inferred_doa_ignored", 'if (row_doa_iso(row, today) or row_doa_iso({"doa": row.get("doa_noyear")}, today)) >= str(rem)[:10] > "":', "if False:", "yearless_new_asks"),
     ("space_year_not_read", r"(?:\s*[./-]\s*(\d{2,4})|\s+(\d{4}))?", r"(?:\s*[./-]\s*(\d{2,4})|\s+(\d{4})(?!))?", "space_year_old_settled"),
     ("unknown_always_same_stay", "days <= SAME_STAY_UNKNOWN_DAYS", "days <= 99999", "unknown_doa_old_asks"),
     ("unknown_never_same_stay", "days <= SAME_STAY_UNKNOWN_DAYS", "days < -99999", "same_stay_silent"),
@@ -334,14 +376,35 @@ MUTANTS = [   # (name, snippet, replacement, a check it must fail)
     ("as_mrn_differs_unchecked", 'if pid and not mrn_differs(reg.p[pid].get("mrn"), p.get("mrn")):', "if pid:", "as_other_mrn_silent"),
     ("as_last_row_wins", 'as_adm_pid[pid] = max(as_adm_pid.get(pid, ""), str(p.get("admission_date") or ""))',
      'as_adm_pid[pid] = str(p.get("admission_date") or "")', "two_as_rows_newer_counts"),
+    ("noyear_field_ignored", 'or row_doa_iso({"doa": row.get("doa_noyear")}, today)', "or ''", "parsed_yearless_new_asks"),
+    ("adult_noyear_not_captured", '        mn = None if md else re.search(', '        mn = None if True else re.search(', "parsed_yearless_new_asks", "parse_wards.py"),
+    ("peds_noyear_not_captured", '            if mn:\n                f["doa_noyear"]', '            if False:\n                f["doa_noyear"]', "peds_parsed_yearless_new_asks", "parse_wards.py"),
+    ("any_blank_year", 'm.group(4) if m.group(4) and m.group(4).startswith("20") and abs(int(m.group(4)) - t0.year) <= 1 else None',
+     "m.group(4)", "time_not_year_asks"),
+    ("replace_outside_try", """        if not yr and x > t0 + dt.timedelta(days=2):
+            x = x.replace(year=x.year - 1)   # 29/02 has no day last year: unknown
+    except ValueError:
+        return \"\"
+""", """    except ValueError:
+        return \"\"
+    if not yr and x > t0 + dt.timedelta(days=2):
+        x = x.replace(year=x.year - 1)
+""", "unit_doa"),
     ("flag_missing", "    for pid in sorted(settled):", "    for pid in sorted(settled)[:0]:", "same_stay_flag"),
 ]
-for name, a, b, must in MUTANTS:
-    ok("m_snippet_once_%s" % name, SRC.count(a) == 1, SRC.count(a))
+import importlib.util  # noqa: E402
+for name, a, b, must, *fl in MUTANTS:
+    fn = (fl or ["match.py"])[0]
+    src = open(os.path.join(I, fn), encoding="utf-8").read()
+    ok("m_snippet_once_%s" % name, src.count(a) == 1, src.count(a))
     mt = os.path.join(W, "mut_" + name)
     shutil.copytree(I, mt, ignore=shutil.ignore_patterns("__pycache__"))
-    open(os.path.join(mt, "match.py"), "w", encoding="utf-8").write(SRC.replace(a, b))
+    open(os.path.join(mt, fn), "w", encoding="utf-8").write(src.replace(a, b))
+    if fn == "parse_wards.py":   # the parsed cases go through the mutant parser
+        spec = importlib.util.spec_from_file_location("pw_" + name, os.path.join(mt, fn))
+        PW[0] = importlib.util.module_from_spec(spec); spec.loader.exec_module(PW[0])
     v = verdicts(cases(mt, "mut_%s_" % name))
+    PW[0] = parse_wards
     ok("m_killed_%s" % name, not v[must], v)
 
 # ======================================================================= D differential: nobody removed with a Cs ID row
@@ -375,6 +438,10 @@ if OLD:
         "space_year_new": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=SPY(0))]}),
         "yearless_new": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(0))]}),
         "peds_yearless_new": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
+        "parsed_yearless_new": (RM, 0, {"wards": [APARSE(dm(0))]}),
+        "parsed_yearless_before_old": (OLDRM, 0, {"wards": [APARSE(dm(-25))]}),
+        "peds_parsed_yearless_new": (RM, 0, {"wards": [PPARSE(dm(0))]}),
+        "time_not_year": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(0) + " 2130")]}),
         "peds_name_conflict": (RM, 0, {"wards": [dict(PEDS(), name="Zed Quillon")]}),
         "peds_superseded": (SUP, 0, {"wards": [PEDS()]}),
         "nomrn_two_as_rows": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1)), dict(AS_ADM(iso(-9)), mrn="")]}),
