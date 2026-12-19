@@ -8,7 +8,8 @@ doc 'Pediatrics' and come from parse_peds_rows (a 5-column table with no heading
 Each input is the read_file_content result: JSON with 'fileContent', a Markdown export of the doc. The docs are
 6-column pipe tables: Patient | History | Active points | Medication | Pendings | Synthesis by receiver, under
 floor headings ('# 7th floor', '# New ICU', ...). Cell 0 carries the bold name, the room, DOA, UC and consults.
-Output: list of rows {doc, section, room, group, name, doa, mrn (when cell 0 states one), uc, consults, cells{HDR,ACTIVE,MEDS,ABX,PENDINGS,SYNTHESIS}, text, dated_lines}.
+Output: list of rows {doc, section, room, group, name, doa, doa_noyear (only when a DOA has no year: 'dd/mm',
+read only by match.same_stay), mrn (when cell 0 states one), uc, consults, cells{HDR,ACTIVE,MEDS,ABX,PENDINGS,SYNTHESIS}, text, dated_lines}.
 --probe prints shape statistics only (no patient text). Prints counts only.
 """
 import sys, os, re, json
@@ -192,6 +193,8 @@ def parse_rows(text, doc):
         name = re.sub(r"\s+", " ", name)[:60]
         md = re.search(r"DOA:?\s*(\d{1,2}[./-]\s?\d{1,2}[./-]?\s?\d{2,4})", head)
         doa = md.group(1) if md else None
+        # a DOA without its year ('DOA: 18/12'): its own field, read only by match.same_stay (Chris 19.12.2026)
+        mn = None if md else re.search(r"DOA:?\s*(\d{1,2}\s?[./-]\s?\d{1,2})(?!\s?[./-]?\s?\d)", head)
         rest = unescape(raw[0], keep_bold=True).replace("**", " ").replace(name, " ", 1)
         rest = re.sub(r"(DOA?:?\s*)?\d{1,2}[./-]\s?\d{1,2}[./-]?\s?\d{2,4}", " ", rest)
         room, grp = room_from(rest, sec_group)
@@ -213,7 +216,7 @@ def parse_rows(text, doc):
         rows.append({"doc": doc, "section": cur_sec, "room": room, "group": grp, "name": name, "doa": doa,
                      "mrn": mm.group(1) if mm else None,
                      "uc": uc.group(1).strip() if uc else "", "consults": consults[:6], "id_consult": id_consulted(head, consults), "uc_id": uc_is_id(uc.group(1) if uc else "", head),
-                     "cells": c, "text": text_all[:8000], "dated_lines": dated[-15:]})
+                     "cells": c, "text": text_all[:8000], "dated_lines": dated[-15:], **({"doa_noyear": mn.group(1)} if mn else {})})
     return rows
 
 
@@ -530,6 +533,10 @@ def peds_head(raw0):
         m = re.match(r"(DOB|DOA)\s*[:.]?\s*(\d{1,2}[./-]\d{1,2}[./-]\d{2,4})", s)
         if m:
             f[m.group(1).lower()] = norm_date(m.group(2)); lead = s[m.end():]
+        else:   # a DOA without its year: its own field, read only by match.same_stay (Chris 19.12.2026); nothing else changes
+            mn = re.match(r"DOA\s*[:.]?\s*(\d{1,2}[./-]\d{1,2})(?![./-]?\d)", s)
+            if mn:
+                f["doa_noyear"] = mn.group(1)
         mm = re.match(r"MRN\s*[:#.]?\s*(\d{2,4}(?:[ -]\d{2,4}){1,3}(?![\d/.])|\d+)", s)
         if mm:
             dg = re.sub(r"[ -]", "", mm.group(1))
@@ -656,7 +663,7 @@ def parse_peds_rows(text, doc=PEDS_DOC, stats=None):
                      "attending": att[:80], "uc": att[:80], "consults": [peds_strip_doses(x) for x in consults],
                      "id_consult": peds_id_consulted(sep_head, consults),
                      "uc_id": uc_is_id(re.sub(r"\(.*$", "", f["attending"]), ""),  # the first attending only, never a co-attending
-                     "cells": c, "text": text_all[:8000], "dated_lines": dated})
+                     "cells": c, "text": text_all[:8000], "dated_lines": dated, **({"doa_noyear": f["doa_noyear"]} if f.get("doa_noyear") else {})})
     if stats is not None:
         stats["skipped"] = skipped
     return rows
