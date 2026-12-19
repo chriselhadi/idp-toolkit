@@ -278,9 +278,9 @@ EV = {   # evidence -> the inputs that carry it (each on day 0)
     "roster": {"roster": RO_M},
     "as": {"asl": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)]},
     "email": {"email": "=== %sT07:00:00Z\nMike Member back with fever, ID consulted again\n" % iso(0)},
-    # its own DOA after the removal (a new admission): a same-stay Cs ID tag alone is settled, no question (Chris
+    # its own DOA (with its year) after the removal (a new admission): a same-stay Cs ID tag alone is settled, no question (Chris
     # 19.12.2026, tests/test_removed_csid.py)
-    "handoff": {"wards": FILL + [dict(ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0)), doa=dm(0))]},
+    "handoff": {"wards": FILL + [dict(ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0)), doa="%s/%d" % (dm(0), T0.year))]},
 }
 def inputs(kinds, perm=0):
     """The day-0 inputs carrying these kinds of evidence; `perm` reorders every list (roster lines, AS rows, rows)."""
@@ -357,7 +357,7 @@ ok("days_readded_listing_starts_today", c4[N4].get("listed_since") == iso(4) and
 RM2 = lambda: dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-2),
                                     archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3, 18)))
 HW = lambda day, doa=None: [dict(w, text=w["text"].replace(dm(0), dm(day)), cells={"SYNTHESIS": w["cells"]["SYNTHESIS"].replace(dm(0), dm(day))}) for w in FILL] + \
-    [dict(ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day)), doa=doa)]
+    [dict(ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day)), doa=doa and "%s/%d" % (doa, T0.year))]   # a DOA with its year
 e0 = run_match("ev_date_0", RM2(), 0, wards=HW(0, doa=dm(0)))   # a same-stay tag (no DOA after the removal) asks nothing (19.12.2026)
 e1 = run_match("ev_date_1", "ev_date_0", 1, wards=HW(1, doa=dm(0)))
 e2 = run_match("ev_date_2", "ev_date_1", 2, wards=HW(2, doa=dm(2)))

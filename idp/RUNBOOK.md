@@ -323,9 +323,12 @@ follow-up. No `[membership] ... re-add?` run item and no Pediatrics `[membership
 by us?` item for them, and they stay off the ID list. The run writes one settled flag line per patient instead, a
 membership fact only (for `out/fixed.txt`): `not re-entered: <pid> removed in the app <dd/mm>, still tagged Cs ID
 (<doc> handoff): settled, no question, not on the ID list (Chris 19.12.2026)`. Adult rows: the AS order or update
-email evidence of the same patient is not asked either. Today's question stays when a roster line names them, or
-when a handoff row's own DOA is after the removal (a new admission); a service list `patients[]` entry after the
-removal brings them back as before. A signed-off patient is still followed in the "Not on the ID list" block
+email evidence of the same patient is not asked either (Chris's call: an email line next to a stale tag stays silent).
+Today's question stays when a roster line names them, or on a new admission: a handoff row's own DOA, or the admission
+date of the patient's row on today's AS list (by MRN), on or after the removal day (a DOA on the removal day is a new
+admission). A row with no known DOA (none, unreadable, or without its year) is the same stay only when the removal is
+at most `SAME_STAY_UNKNOWN_DAYS` (7) days old; after that it gets today's single question. Blanks around the DOA
+separators are read (`18/ 12/2026`). A service list `patients[]` entry after the removal brings them back as before. A signed-off patient is still followed in the "Not on the ID list" block
 (`cs_id_offlist`, `signed off: ... still in ...`), unchanged. Pediatrics rows are matched to a removed record by
 MRN only; a person removed from the list who never had a record (no pid, and no MRN in a `removed[]` entry of this
 run) cannot be recognised and is still asked.

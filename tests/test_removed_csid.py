@@ -12,7 +12,9 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "REMOVED CSID T
   C   the cases on this toolkit (adult same stay alone, with an AS order, with an email; with a roster line; a new
       admission row; a same-stay row and a new admission row in two docs; a UC ID row; Pediatrics by MRN, same stay,
       new admission (also through the real parser) and with a roster line; an unknown Pediatrics MRN; a plan note
-      saying discharged; re-run and the next day)
+      saying discharged; a DOA on the removal day; no known DOA on an old and a recent removal; a DOA without its year;
+      blanks in the DOA; an AS admission date after and before the removal; an absence drop with a Pediatrics row;
+      re-run and the next day)
   M   mutants of match.py, one per new branch: each one fails at least one case
   D   differential against the code before this change (pinned_tree.BEFORE_REMOVED_CSID): on days with no removed
       patient carrying a Cs ID row every output file of match.py is byte-identical (cases, 3 chained days, e2e day 2)
@@ -80,12 +82,22 @@ def P0():
     return {"P0001": rec("Alpha Keeper", "900001", "701"), "P0005": rec("Nora Kettle", "800005", "705")}
 
 
-def RM():   # P0004 removed in the app on an earlier run (the state), off the list since
-    return dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-2),
-                                 archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3, 18)))
+def RM(n=-3):   # P0004 removed in the app on an earlier run (the state, day n), off the list since
+    return dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(n + 1),
+                                 archived_reason="removed by a fellow in the service list (%s)" % iso(n), removed_at=at(n, 18)))
 
 
-def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email="", edits=None):
+OLDRM = lambda: RM(-20)   # removed 20 days ago: past SAME_STAY_UNKNOWN_DAYS
+
+
+def ABS():   # P0004 dropped for absence (not removed in the app)
+    return dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-3), archived_reason="absent 2 runs"))
+
+
+AS_ADM = lambda adm: dict(as_pt("Mike Member", "800004", "712", ["Vanco"], -9), admission_date=adm)   # on yesterday's list too
+
+
+def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email="", edits=None, yday=None):
     d = os.path.join(W, tag)
     shutil.rmtree(d, ignore_errors=True)
     os.makedirs(d)
@@ -93,7 +105,7 @@ def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email="", 
         {"version": 2, "date": iso(day - 1), "next_pid": 40, "observations": [], "roster_last": None, "patients": state}
     J(os.path.join(d, "state.json"), st)
     J(os.path.join(d, "as.json"), {"list_date": iso(day), "patients": asl if asl is not None else [AK]})
-    J(os.path.join(d, "as_yday.json"), {"list_date": iso(day - 1), "patients": [AK]})
+    J(os.path.join(d, "as_yday.json"), {"list_date": iso(day - 1), "patients": yday or [AK]})
     J(os.path.join(d, "wards.json"), fill(day) + list(wards or []))
     J(os.path.join(d, "ams.json"), [])
     open(os.path.join(d, "roster.txt"), "w").write(roster)
@@ -120,7 +132,8 @@ def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email="", 
 
 
 SAME = lambda day=0, **k: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), **k)   # no DOA after the removal
-NEWADM = lambda day=0: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), doa=dm(day))   # own DOA after the removal
+Y = lambda n: "%s/%d" % (dm(n), T0.year)   # a DOA with its year
+NEWADM = lambda day=0: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), doa=Y(day))   # own DOA after the removal
 PEDS = lambda day=0, mrn="800004", **k: ward("Mike Member", "NICU7", "Cs ID / stable (%s)" % dm(day), doc="Pediatrics", mrn=mrn, **k)
 sys.path.insert(0, I)
 import parse_wards  # noqa: E402
@@ -136,7 +149,7 @@ CASES = {   # name -> (state, day, kwargs)
     "new_admission": (RM, 0, {"wards": [NEWADM()]}),
     "uc_id": (RM, 0, {"wards": [SAME(consult=False, uc=True)]}),
     "peds_same_stay": (RM, 0, {"wards": [PEDS()]}),
-    "peds_new_admission": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
+    "peds_new_admission": (RM, 0, {"wards": [PEDS(doa=Y(0))]}),
     "peds_unknown_mrn": (RM, 0, {"wards": [PEDS(mrn="800099")]}),
     # a same-stay row in one doc and a new admission row in another: the new admission asks
     "two_rows": (RM, 0, {"wards": [SAME(), dict(NEWADM(), doc="icu", room="ICU3")]}),
@@ -145,6 +158,20 @@ CASES = {   # name -> (state, day, kwargs)
     # a plan note saying discharged in the window: no plan note question for a settled patient
     "same_stay_plan_note": (RM, 0, {"wards": [SAME()], "edits": {"edits": [{"pid": "P0004", "kind": "plan", "at": at(0, 7),
                                                                             "fields": {"Plan": "Discharged home today."}}]}}),
+    # DOA on the removal day: a new admission (>=), adult and Pediatrics
+    "doa_removal_day": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=Y(-3))]}),
+    "peds_doa_removal_day": (RM, 0, {"wards": [PEDS(doa=Y(-3))]}),
+    # no known DOA: the same stay only within SAME_STAY_UNKNOWN_DAYS of the removal (SAME() above: 3 days); 20 days: asks
+    "unknown_doa_old": (OLDRM, 0, {"wards": [SAME()]}),
+    "peds_unknown_doa_old": (OLDRM, 0, {"wards": [PEDS()]}),
+    # a DOA without its year is unknown; blanks around the separators are read
+    "no_year_old": (OLDRM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(-25))]}),
+    "blanks_old": (OLDRM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=Y(-25).replace("/", "/ ", 1))]}),
+    # an AS row whose admission date is after the removal: a new admission, the question stays
+    "as_admission_new": (RM, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
+    "as_admission_old": (RM, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-9))], "yday": [AK, AS_ADM(iso(-9))]}),
+    # dropped for absence (not an app removal) with a Pediatrics Cs ID row: not settled, asked
+    "absent_peds": (ABS, 0, {"wards": [PEDS()]}),
     # the real Pediatrics parser (its DOA field), a DOA after the removal: asks
     "peds_parsed_new_admission": (RM, 0, {"wards": [dict(PARSED, cells=dict(PARSED.get("cells") or {}))]}),
 }
@@ -180,6 +207,17 @@ def verdicts(R):
         "plan_note_not_asked": not [q for q in g("same_stay_plan_note")["allq"] if q.get("pid") == "P0004"]
         and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("same_stay_plan_note")["flags"],
         "peds_parsed_new_admission_asks": PARSED.get("doa") and [x.get("mrn") for x in g("peds_parsed_new_admission")["peds"] or []] == ["800004"],
+        "doa_removal_day_asks": [q["evidence"] for q in g("doa_removal_day")["q"]] == ["handoff"],
+        "peds_doa_removal_day_asks": [x.get("mrn") for x in g("peds_doa_removal_day")["peds"] or []] == ["800004"],
+        "unknown_doa_old_asks": [q["evidence"] for q in g("unknown_doa_old")["q"]] == ["handoff"]
+        and not any(f.startswith("not re-entered: P0004 removed") for f in g("unknown_doa_old")["flags"]),
+        "peds_unknown_doa_old_asks": [x.get("mrn") for x in g("peds_unknown_doa_old")["peds"] or []] == ["800004"],
+        "no_year_is_unknown": [q["evidence"] for q in g("no_year_old")["q"]] == ["handoff"],
+        "blanks_read": not g("blanks_old")["q"] and FLAG % (dm(-20), "Cs ID (floors handoff)") in g("blanks_old")["flags"],
+        "as_admission_new_asks": [q["evidence"] for q in g("as_admission_new")["q"]] == ["handoff"],
+        "as_admission_old_silent": not g("as_admission_old")["q"] and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("as_admission_old")["flags"],
+        "absent_peds_asks": [x.get("mrn") for x in g("absent_peds")["peds"] or []] == ["800004"]
+        and not any(f.startswith("not re-entered:") for f in g("absent_peds")["flags"]),
         "peds_unknown_mrn_asks": [x.get("mrn") for x in g("peds_unknown_mrn")["peds"] or []] == ["800099"]
         and not any(f.startswith("not re-entered:") for f in g("peds_unknown_mrn")["flags"]),
     }
@@ -206,15 +244,23 @@ ok("c_next_day_still_silent", d1["rc"] == 0 and not d1["q"] and FLAG % (dm(-3), 
 # ======================================================================= M mutants: each new branch is needed
 SRC = open(os.path.join(I, "match.py"), encoding="utf-8").read()
 MUTANTS = [   # (name, snippet, replacement, a check it must fail)
-    ("same_stay_never", '"same_stay": not doa0 > removal_date(reg.p[pid]),', '"same_stay": False,', "same_stay_silent"),
-    ("doa_ignored", '"same_stay": not doa0 > removal_date(reg.p[pid]),', '"same_stay": True,', "new_admission_keeps_question"),
+    ("same_stay_never", '"same_stay": same_stay(row_doa_iso(row, today, need_year=True), removal_date(reg.p[pid]), today),', '"same_stay": False,', "same_stay_silent"),
+    ("doa_ignored", '"same_stay": same_stay(row_doa_iso(row, today, need_year=True), removal_date(reg.p[pid]), today),', '"same_stay": True,', "new_admission_keeps_question"),
     ("roster_exception_dropped", 'not any(e["kind"] == "roster" or (e["kind"] == "handoff"', 'not any(False or (e["kind"] == "handoff"', "roster_keeps_question"),
     ("as_email_still_asked", 'if any(e.get("same_stay") for e in evs) and', 'if all(e.get("same_stay") for e in evs) and', "same_stay_as_silent"),
-    ("peds_state_removals_off", "        if rm in app_rm and not", "        if False and not", "peds_same_stay_silent"),
-    ("peds_doa_ignored", " and not row_doa_iso(row, today) > app_rm[rm][1]:", ":", "peds_new_admission_asks"),
+    ("peds_state_removals_off", "        if rm in app_rm and same_stay(", "        if False and same_stay(", "peds_same_stay_silent"),
+    ("peds_doa_ignored", " and same_stay(row_doa_iso(row, today, need_year=True), app_rm[rm][1], today):", ":", "peds_new_admission_asks"),
     ("new_admission_row_ignored", ' or (e["kind"] == "handoff" and not e.get("same_stay"))', "", "two_rows_asks"),
     ("settled_line_beside_question", "            continue   # asked today", "            pass   # asked today", "peds_with_roster_no_settled_line"),
     ("plan_note_asked", "removed_today or pid in settled or", "removed_today or", "plan_note_not_asked"),
+    ("doa_boundary_gt", "        return doa < rem", "        return doa <= rem", "doa_removal_day_asks"),
+    ("unknown_always_same_stay", "days <= SAME_STAY_UNKNOWN_DAYS", "days <= 99999", "unknown_doa_old_asks"),
+    ("unknown_never_same_stay", "days <= SAME_STAY_UNKNOWN_DAYS", "days < -99999", "same_stay_silent"),
+    ("year_not_needed", "    if not m or (need_year and not m.group(3)):", "    if not m:", "no_year_is_unknown"),
+    ("blanks_not_read", r'm = re.match(r"\s*(\d{1,2})\s*[./-]\s*(\d{1,2})(?:\s*[./-]\s*(\d{2,4}))?"',
+     r'm = re.match(r"\s*(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?"', "blanks_read"),
+    ("as_admission_ignored", "        if any(e.get(\"same_stay\") for e in evs) and not as_new \\", "        if any(e.get(\"same_stay\") for e in evs) and True \\", "as_admission_new_asks"),
+    ("app_rm_any_inactive", "for k, r in sorted(reg.p.items()) if app_removed(r) and mrn_norm", "for k, r in sorted(reg.p.items()) if not r.get(\"active\") and mrn_norm", "absent_peds_asks"),
     ("flag_missing", "    for pid in sorted(settled):", "    for pid in sorted(settled)[:0]:", "same_stay_flag"),
 ]
 for name, a, b, must in MUTANTS:
@@ -244,7 +290,12 @@ if OLD:
         "census_cs_id": (RM, 0, {"wards": [ward("Nora Kettle", "705", "Cs ID / (%s) ok" % dm(0))]}),
         "new_consult_off_list": (RM, 0, {"wards": [ward("Oscar Lantern", "709", "Cs ID / (%s) new" % dm(0))]}),
         "peds_unknown_mrn": (RM, 0, {"wards": [PEDS(mrn="800099")]}),
-        "peds_new_admission": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
+        "peds_new_admission": (RM, 0, {"wards": [PEDS(doa=Y(0))]}),
+        "doa_removal_day": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=Y(-3))]}),
+        "unknown_doa_old": (OLDRM, 0, {"wards": [SAME()]}),
+        "peds_unknown_doa_old": (OLDRM, 0, {"wards": [PEDS()]}),
+        "as_admission_new": (RM, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
+        "absent_peds": (ABS, 0, {"wards": [PEDS()]}),
         "stale_row": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(-9))]}),
         "nobody_removed_peds": (P0, 0, {"wards": [PEDS(mrn="800004")]}),
     }
