@@ -13,7 +13,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "REMOVED CSID T
       admission row; a same-stay row and a new admission row in two docs; a UC ID row; Pediatrics by MRN, same stay,
       new admission (also through the real parser) and with a roster line; an unknown Pediatrics MRN; a plan note
       saying discharged; a DOA on the removal day; no known DOA on an old and a recent removal; a DOA without its year;
-      blanks in the DOA; an AS admission date after and before the removal; an absence drop with a Pediatrics row;
+      blanks in the DOA; an AS admission date after and before the removal (by MRN, by name for a record with no MRN,
+      and for a Pediatrics row); a settled record whose Pediatrics row is asked; an absence drop with a Pediatrics row;
       re-run and the next day)
   M   mutants of match.py, one per new branch: each one fails at least one case
   D   differential against the code before this change (pinned_tree.BEFORE_REMOVED_CSID): on days with no removed
@@ -87,7 +88,8 @@ def RM(n=-3):   # P0004 removed in the app on an earlier run (the state, day n),
                                  archived_reason="removed by a fellow in the service list (%s)" % iso(n), removed_at=at(n, 18)))
 
 
-OLDRM = lambda: RM(-20)   # removed 20 days ago: past SAME_STAY_UNKNOWN_DAYS
+OLDRM = lambda: RM(-20)
+NOMRN = lambda: dict(RM(), P0004=dict(RM()["P0004"], mrn=""))   # opened from the roster: no MRN yet   # removed 20 days ago: past SAME_STAY_UNKNOWN_DAYS
 
 
 def ABS():   # P0004 dropped for absence (not removed in the app)
@@ -170,6 +172,15 @@ CASES = {   # name -> (state, day, kwargs)
     # an AS row whose admission date is after the removal: a new admission, the question stays
     "as_admission_new": (RM, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
     "as_admission_old": (RM, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-9))], "yday": [AK, AS_ADM(iso(-9))]}),
+    # a record with no MRN: its AS row (new on today's list, so the record takes no MRN from it) matched by name, as the
+    # AS loop matches it
+    "nomrn_as_admission_new": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))]}),   # new on today's list: its MRN not yet on the record
+    "nomrn_as_admission_old": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-9))]}),   # new on today's list: its MRN not yet on the record
+    # Pediatrics: an AS row with the row's MRN admitted after the removal is a new admission (asks); before: settled
+    "peds_as_admission_new": (RM, 0, {"wards": [PEDS()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
+    "peds_as_admission_old": (RM, 0, {"wards": [PEDS()], "asl": [AK, AS_ADM(iso(-9))], "yday": [AK, AS_ADM(iso(-9))]}),
+    # settled by an adult same-stay tag while its Pediatrics row (a new admission) is asked: no settled line beside it
+    "adult_settled_peds_asked": (RM, 0, {"wards": [SAME(), PEDS(doa=Y(0))]}),
     # dropped for absence (not an app removal) with a Pediatrics Cs ID row: not settled, asked
     "absent_peds": (ABS, 0, {"wards": [PEDS()]}),
     # the real Pediatrics parser (its DOA field), a DOA after the removal: asks
@@ -216,6 +227,15 @@ def verdicts(R):
         "blanks_read": not g("blanks_old")["q"] and FLAG % (dm(-20), "Cs ID (floors handoff)") in g("blanks_old")["flags"],
         "as_admission_new_asks": [q["evidence"] for q in g("as_admission_new")["q"]] == ["handoff"],
         "as_admission_old_silent": not g("as_admission_old")["q"] and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("as_admission_old")["flags"],
+        "nomrn_as_admission_new_asks": [q["evidence"] for q in g("nomrn_as_admission_new")["q"]] == ["handoff"],
+        "nomrn_as_admission_old_silent": not g("nomrn_as_admission_old")["q"]
+        and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("nomrn_as_admission_old")["flags"],
+        "peds_as_admission_new_asks": [x.get("mrn") for x in g("peds_as_admission_new")["peds"] or []] == ["800004"],
+        "peds_as_admission_old_silent": g("peds_as_admission_old")["peds"] == []
+        and FLAG % (dm(-3), "Cs ID (Pediatrics handoff)") in g("peds_as_admission_old")["flags"],
+        "no_settled_line_beside_peds_item": [x.get("mrn") for x in g("adult_settled_peds_asked")["peds"] or []] == ["800004"]
+        and not g("adult_settled_peds_asked")["q"]
+        and not any(f.startswith("not re-entered: P0004 removed") for f in g("adult_settled_peds_asked")["flags"]),
         "absent_peds_asks": [x.get("mrn") for x in g("absent_peds")["peds"] or []] == ["800004"]
         and not any(f.startswith("not re-entered:") for f in g("absent_peds")["flags"]),
         "peds_unknown_mrn_asks": [x.get("mrn") for x in g("peds_unknown_mrn")["peds"] or []] == ["800099"]
@@ -249,7 +269,8 @@ MUTANTS = [   # (name, snippet, replacement, a check it must fail)
     ("roster_exception_dropped", 'not any(e["kind"] == "roster" or (e["kind"] == "handoff"', 'not any(False or (e["kind"] == "handoff"', "roster_keeps_question"),
     ("as_email_still_asked", 'if any(e.get("same_stay") for e in evs) and', 'if all(e.get("same_stay") for e in evs) and', "same_stay_as_silent"),
     ("peds_state_removals_off", "        if rm in app_rm and same_stay(", "        if False and same_stay(", "peds_same_stay_silent"),
-    ("peds_doa_ignored", " and same_stay(row_doa_iso(row, today, need_year=True), app_rm[rm][1], today):", ":", "peds_new_admission_asks"),
+    ("peds_doa_ignored", "if rm in app_rm and same_stay(row_doa_iso(row, today, need_year=True), app_rm[rm][1], today) \\",
+     "if rm in app_rm and True \\", "peds_new_admission_asks"),
     ("new_admission_row_ignored", ' or (e["kind"] == "handoff" and not e.get("same_stay"))', "", "two_rows_asks"),
     ("settled_line_beside_question", "            continue   # asked today", "            pass   # asked today", "peds_with_roster_no_settled_line"),
     ("plan_note_asked", "removed_today or pid in settled or", "removed_today or", "plan_note_not_asked"),
@@ -261,6 +282,11 @@ MUTANTS = [   # (name, snippet, replacement, a check it must fail)
      r'm = re.match(r"\s*(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?"', "blanks_read"),
     ("as_admission_ignored", "        if any(e.get(\"same_stay\") for e in evs) and not as_new \\", "        if any(e.get(\"same_stay\") for e in evs) and True \\", "as_admission_new_asks"),
     ("app_rm_any_inactive", "for k, r in sorted(reg.p.items()) if app_removed(r) and mrn_norm", "for k, r in sorted(reg.p.items()) if not r.get(\"active\") and mrn_norm", "absent_peds_asks"),
+    ("as_admission_by_mrn_only", 'as_new = max(as_adm.get(mrn_norm(rec.get("mrn")) or "-", ""), as_adm_pid.get(pid, ""))',
+     'as_new = max(as_adm.get(mrn_norm(rec.get("mrn")) or "-", ""), "")', "nomrn_as_admission_new_asks"),
+    ("peds_as_admission_ignored", 'and not as_adm.get(rm, "") >= app_rm[rm][1] > "":', 'and True:', "peds_as_admission_new_asks"),
+    ("settled_line_beside_peds_item", ' or (mrn_norm(reg.p[pid].get("mrn")) or "-") in {mrn_norm(x.get("mrn")) for x in peds_cs}:', ':',
+     "no_settled_line_beside_peds_item"),
     ("flag_missing", "    for pid in sorted(settled):", "    for pid in sorted(settled)[:0]:", "same_stay_flag"),
 ]
 for name, a, b, must in MUTANTS:
@@ -296,6 +322,8 @@ if OLD:
         "peds_unknown_doa_old": (OLDRM, 0, {"wards": [PEDS()]}),
         "as_admission_new": (RM, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
         "absent_peds": (ABS, 0, {"wards": [PEDS()]}),
+        "nomrn_as_admission_new": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))]}),   # new on today's list: its MRN not yet on the record
+        "peds_as_admission_new": (RM, 0, {"wards": [PEDS()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
         "stale_row": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(-9))]}),
         "nobody_removed_peds": (P0, 0, {"wards": [PEDS(mrn="800004")]}),
     }

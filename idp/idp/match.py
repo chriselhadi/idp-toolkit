@@ -1469,6 +1469,7 @@ def main():
     as_offlist = []  # OVERLAY_8 D8
     Y_MRNS = {q.get("mrn") for q in ((as_yday or {}).get("patients") or []) if not q.get("once_only")}  # 11.11.2026: once-only yesterday = new today
     reentered = {}
+    as_adm_pid = {}   # pid -> the admission date of its row on today's AS list (as the AS loop matches it), Chris 19.12.2026
     Y_ALL = {q.get("mrn"): q for q in ((as_yday or {}).get("patients") or []) if isinstance(q, dict) and q.get("mrn")}
     as_added = set()   # MRNs added today as new on the AS list (repeated orders), for the census (new) rule below
     if a.as_missing:
@@ -1487,6 +1488,8 @@ def main():
     elif as_today:
         for p in as_today["patients"]:
             pid, how = reg.find(p["name"], p["mrn"], p.get("age"))
+            if pid and not mrn_differs(reg.p[pid].get("mrn"), p.get("mrn")):
+                as_adm_pid[pid] = max(as_adm_pid.get(pid, ""), str(p.get("admission_date") or ""))
             newly = bool(Y_MRNS) and bool(p.get("mrn")) and p["mrn"] not in Y_MRNS
             rep = as_repeated(p, Y_ALL.get(p.get("mrn")))   # Chris 16.12.2026: repeated within 48h, never a single dose
             if newly and rep and pid in removed_today:
@@ -1632,6 +1635,10 @@ def main():
     rem_mrns = {mrn_norm(q.get("mrn")) for q in ((svc or {}).get("removed") or []) + (extra.get("removed") or []) if isinstance(q, dict)} - {""}
     # Chris 19.12.2026: removed in the app on any run (a record still off the list): by MRN, its pid and removal day
     app_rm = {mrn_norm(r.get("mrn")): (k, removal_date(r)) for k, r in sorted(reg.p.items()) if app_removed(r) and mrn_norm(r.get("mrn"))}
+    # an AS row whose admission date is on or after the removal day is a new admission, like a row's own DOA (by MRN;
+    # the adult re-add loop also by the record the AS loop matched)
+    as_adm = {mrn_norm(q.get("mrn")): str(q.get("admission_date") or "") for q in ((as_today or {}).get("patients") or [])
+              if isinstance(q, dict) and mrn_norm(q.get("mrn"))}
     peds_cs, settled = [], {}
     for row in (wards or []):
         if row.get("doc") != PEDS_DOC or not (row.get("id_consult") or row.get("uc_id")) or not row_is_fresh(row, today):
@@ -1639,7 +1646,8 @@ def main():
         rm = mrn_norm(row.get("mrn"))
         if rm and (rm in cen_mrns or rm in rem_mrns or rm in {mrn_norm(x.get("mrn")) for x in peds_cs}):
             continue  # on the census, removed, or already asked (one question per MRN)
-        if rm in app_rm and same_stay(row_doa_iso(row, today, need_year=True), app_rm[rm][1], today):
+        if rm in app_rm and same_stay(row_doa_iso(row, today, need_year=True), app_rm[rm][1], today) \
+                and not as_adm.get(rm, "") >= app_rm[rm][1] > "":   # an AS admission on or after the removal: a new admission
             # removed in the app on an earlier run, tagged in the same stay: ID gave the plan, no question (Chris 19.12.2026)
             settled.setdefault(app_rm[rm][0], set()).add("%s (%s handoff)" % ("UC ID" if row.get("uc_id") and not row.get("id_consult") else "Cs ID", PEDS_DOC))
             continue
@@ -1659,9 +1667,6 @@ def main():
     # A kind of evidence is asked again for the same removal only when it carries a newer date than the one last asked
     # (a readmission weeks later is a new question; the same tag or roster line every day is not)
     member_q = []
-    # an AS row whose admission date is on or after the removal day is a new admission, like a row's own DOA (by MRN)
-    as_adm = {mrn_norm(q.get("mrn")): str(q.get("admission_date") or "") for q in ((as_today or {}).get("patients") or [])
-              if isinstance(q, dict) and mrn_norm(q.get("mrn"))}
     for pid in sorted(evidence):
         rec, rem, sn = reg.p[pid], removal_date(reg.p[pid]), pre_run.get(pid) or {}
         evs = sorted(evidence[pid], key=_ev_key)
@@ -1669,7 +1674,7 @@ def main():
         # plan, no follow-up. No question (whatever else names them), unless a roster line or a new admission (a row's own
         # DOA, or an AS admission date, on or after the removal day; a row with no known DOA after SAME_STAY_UNKNOWN_DAYS)
         # does: then today's question
-        as_new = as_adm.get(mrn_norm(rec.get("mrn")) or "-", "") >= rem > ""
+        as_new = max(as_adm.get(mrn_norm(rec.get("mrn")) or "-", ""), as_adm_pid.get(pid, "")) >= rem > ""
         if any(e.get("same_stay") for e in evs) and not as_new \
                 and not any(e["kind"] == "roster" or (e["kind"] == "handoff" and not e.get("same_stay")) for e in evs):
             settled.setdefault(pid, set()).update("%s (%s handoff)" % (e["tag"], e["doc"]) for e in evs if e.get("same_stay"))
@@ -1717,7 +1722,7 @@ def main():
                          "lines": sorted(shown)})
         flags.append(one_line("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), member_q[-1]["detail"])))
     for pid in sorted(settled):   # one settled line per patient, a membership fact only (out/fixed.txt)
-        if any(q.get("pid") == pid for q in member_q):
+        if any(q.get("pid") == pid for q in member_q) or (mrn_norm(reg.p[pid].get("mrn")) or "-") in {mrn_norm(x.get("mrn")) for x in peds_cs}:
             continue   # asked today (a roster line, a new admission): no settled line beside the question
         flags.append("not re-entered: %s removed in the app %s, still tagged %s: settled, no question, not on the ID list "
                      "(Chris 19.12.2026)" % (pid, ddmm(removal_date(reg.p[pid])), ", ".join(sorted(settled[pid]))))
