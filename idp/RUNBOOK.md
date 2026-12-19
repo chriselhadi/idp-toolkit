@@ -328,7 +328,12 @@ Today's question stays when a roster line names them, or on a new admission: a h
 date of the patient's row on today's AS list (by MRN, or the record the AS step matched by name when the record has
 no MRN yet; for a Pediatrics row, the AS row with the row's MRN), on or after the removal day (a DOA on the removal day is a new
 admission). A row with no known DOA (none, unreadable, or without its year) is the same stay only when the removal is
-at most `SAME_STAY_UNKNOWN_DAYS` (7) days old; after that it gets today's single question. Blanks around the DOA
+at most `SAME_STAY_UNKNOWN_DAYS` (7) days old; after that it gets today's single question. A DOA more than
+`SAME_STAY_MAX_GAP_DAYS` (150) days before the removal day is read as unknown (a new-year slip such as `10/01/2026`
+typed for `10/01/2027`). A row copied over from an old stay with its old DOA cannot be detected unless the AS list
+shows the new admission. A Pediatrics row whose name clearly is not the record's (name similarity under 0.34, the
+Registry.find threshold) is never settled by its MRN, and neither is a record closed by a readmission
+(`superseded_by`). Blanks around the DOA
 separators are read (`18/ 12/2026`). No settled line is written beside a question or a Pediatrics `followed by us?`
 item for the same record. Known limits: a DOA typed with a future year, or a December DOA typed with the new year in
 January, is a date in the future and reads as unknown: the same stay within 7 days of the removal, today's question

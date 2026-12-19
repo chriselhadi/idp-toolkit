@@ -1057,19 +1057,26 @@ def row_doa_iso(row, today, need_year=False):
     return x.isoformat() if x <= t0 + dt.timedelta(days=2) else ""
 
 
+SAME_STAY_MAX_GAP_DAYS = 150   # a DOA further before the removal is read as unknown (a new-year slip: 10/01/2026 for 10/01/2027)
 SAME_STAY_UNKNOWN_DAYS = 7   # Chris 19.12.2026 review: a tag with no known DOA is the same stay only this soon after the removal
 
 
 def same_stay(doa, rem, today):
     """True when a Cs ID / UC ID row of a record removed in the app on `rem` (YYYY-MM-DD) is from the same stay: its own
     DOA (with its year) before the removal day; with no known DOA, only when the removal is at most SAME_STAY_UNKNOWN_DAYS
-    days old. A DOA on or after the removal day is a new admission."""
-    if doa:
-        return doa < rem
+    days old. A DOA on or after the removal day is a new admission; one over SAME_STAY_MAX_GAP_DAYS before it is unknown."""
     try:
+        if doa and (dt.date.fromisoformat(str(rem)[:10]) - dt.date.fromisoformat(doa)).days <= SAME_STAY_MAX_GAP_DAYS:
+            return doa < rem
         return (dt.date.fromisoformat(today) - dt.date.fromisoformat(str(rem)[:10])).days <= SAME_STAY_UNKNOWN_DAYS
     except ValueError:
         return False
+
+
+def name_conflict(name, rec):
+    """True when a name of two words or more is clearly not the record's (name_sim under 0.34 against its name and aliases,
+    the threshold Registry.find uses for an MRN match)."""
+    return len(name_tokens(name)) >= 2 and max(name_sim(name, a) for a in [rec.get("name") or ""] + (rec.get("aliases") or [])) < 0.34
 
 
 EMAIL_LINE_MAX = 950   # a quoted email line is cut past this many characters (marked "[cut]"): 4 always fit in a question
@@ -1634,7 +1641,7 @@ def main():
     cen_mrns = {mrn_norm(c.get("mrn")) for c in census.values()} - {""}
     rem_mrns = {mrn_norm(q.get("mrn")) for q in ((svc or {}).get("removed") or []) + (extra.get("removed") or []) if isinstance(q, dict)} - {""}
     # Chris 19.12.2026: removed in the app on any run (a record still off the list): by MRN, its pid and removal day
-    app_rm = {mrn_norm(r.get("mrn")): (k, removal_date(r)) for k, r in sorted(reg.p.items()) if app_removed(r) and mrn_norm(r.get("mrn"))}
+    app_rm = {mrn_norm(r.get("mrn")): (k, removal_date(r)) for k, r in sorted(reg.p.items()) if app_removed(r) and not r.get("superseded_by") and mrn_norm(r.get("mrn"))}
     # an AS row whose admission date is on or after the removal day is a new admission, like a row's own DOA (by MRN;
     # the adult re-add loop also by the record the AS loop matched)
     as_adm = {mrn_norm(q.get("mrn")): str(q.get("admission_date") or "") for q in ((as_today or {}).get("patients") or [])
@@ -1647,7 +1654,8 @@ def main():
         if rm and (rm in cen_mrns or rm in rem_mrns or rm in {mrn_norm(x.get("mrn")) for x in peds_cs}):
             continue  # on the census, removed, or already asked (one question per MRN)
         if rm in app_rm and same_stay(row_doa_iso(row, today, need_year=True), app_rm[rm][1], today) \
-                and not as_adm.get(rm, "") >= app_rm[rm][1] > "":   # an AS admission on or after the removal: a new admission
+                and not as_adm.get(rm, "") >= app_rm[rm][1] > "" \
+                and not name_conflict(row_name(row.get("name") or ""), reg.p[app_rm[rm][0]]):   # an AS admission on or after the removal: a new admission
             # removed in the app on an earlier run, tagged in the same stay: ID gave the plan, no question (Chris 19.12.2026)
             settled.setdefault(app_rm[rm][0], set()).add("%s (%s handoff)" % ("UC ID" if row.get("uc_id") and not row.get("id_consult") else "Cs ID", PEDS_DOC))
             continue
