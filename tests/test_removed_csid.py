@@ -16,7 +16,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "REMOVED CSID T
       blanks in the DOA; an AS admission date after and before the removal (by MRN, by name for a record with no MRN,
       and for a Pediatrics row; another MRN under the same name; two rows for one record); a settled record whose
       Pediatrics row is asked; an absence drop, a superseded record and a conflicting name with a Pediatrics row; a DOA
-      over SAME_STAY_MAX_GAP_DAYS before the removal;
+      over SAME_STAY_MAX_GAP_DAYS before the removal; a DOA with its year after a blank and a yearless DOA, after the
+      removal (adult and Pediatrics) and before a recent removal;
       re-run and the next day)
   M   mutants of match.py, one per new branch: each one fails at least one case
   D   differential against the code before this change (pinned_tree.BEFORE_REMOVED_CSID): on days with no removed
@@ -142,6 +143,7 @@ def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email="", 
 
 SAME = lambda day=0, **k: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), **k)   # no DOA after the removal
 Y = lambda n: "%s/%d" % (dm(n), T0.year)   # a DOA with its year
+SPY = lambda n: "%s %d" % (dm(n), T0.year)   # its year after a blank
 NEWADM = lambda day=0: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), doa=Y(day))   # own DOA after the removal
 PEDS = lambda day=0, mrn="800004", **k: ward("Mike Member", "NICU7", "Cs ID / stable (%s)" % dm(day), doc="Pediatrics", mrn=mrn, **k)
 sys.path.insert(0, I)
@@ -188,6 +190,13 @@ CASES = {   # name -> (state, day, kwargs)
     "peds_as_admission_old": (RM, 0, {"wards": [PEDS()], "asl": [AK, AS_ADM(iso(-9))], "yday": [AK, AS_ADM(iso(-9))]}),
     # settled by an adult same-stay tag while its Pediatrics row (a new admission) is asked: no settled line beside it
     "adult_settled_peds_asked": (RM, 0, {"wards": [SAME(), PEDS(doa=Y(0))]}),
+    # the year after a blank ('dd/mm yyyy') and a yearless DOA: on or after the removal (year inferred) a new admission
+    "space_year_new": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=SPY(0))]}),
+    "space_year_old": (OLDRM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=SPY(-25))]}),
+    "yearless_new": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(0))]}),
+    "yearless_before_recent": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(-10))]}),
+    "peds_space_year_new": (RM, 0, {"wards": [PEDS(doa=SPY(0))]}),
+    "peds_yearless_new": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
     # a DOA over SAME_STAY_MAX_GAP_DAYS before the removal (a new-year slip) is unknown: on an old removal it asks
     "year_slip_old": (OLDRM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=Y(-220))]}),
     # a Pediatrics row with the record's MRN but clearly another name: not settled, asked
@@ -253,6 +262,13 @@ def verdicts(R):
         "no_settled_line_beside_peds_item": [x.get("mrn") for x in g("adult_settled_peds_asked")["peds"] or []] == ["800004"]
         and not g("adult_settled_peds_asked")["q"]
         and not any(f.startswith("not re-entered: P0004 removed") for f in g("adult_settled_peds_asked")["flags"]),
+        "space_year_new_asks": [q["evidence"] for q in g("space_year_new")["q"]] == ["handoff"],
+        "space_year_old_settled": not g("space_year_old")["q"] and FLAG % (dm(-20), "Cs ID (floors handoff)") in g("space_year_old")["flags"],
+        "yearless_new_asks": [q["evidence"] for q in g("yearless_new")["q"]] == ["handoff"],
+        "yearless_before_recent_settled": not g("yearless_before_recent")["q"]
+        and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("yearless_before_recent")["flags"],
+        "peds_space_year_new_asks": [x.get("mrn") for x in g("peds_space_year_new")["peds"] or []] == ["800004"],
+        "peds_yearless_new_asks": [x.get("mrn") for x in g("peds_yearless_new")["peds"] or []] == ["800004"],
         "year_slip_asks": [q["evidence"] for q in g("year_slip_old")["q"]] == ["handoff"],
         "peds_name_conflict_asks": [x.get("mrn") for x in g("peds_name_conflict")["peds"] or []] == ["800004"]
         and not any(f.startswith("not re-entered:") for f in g("peds_name_conflict")["flags"]),
@@ -287,22 +303,24 @@ ok("c_next_day_still_silent", d1["rc"] == 0 and not d1["q"] and FLAG % (dm(-3), 
 # ======================================================================= M mutants: each new branch is needed
 SRC = open(os.path.join(I, "match.py"), encoding="utf-8").read()
 MUTANTS = [   # (name, snippet, replacement, a check it must fail)
-    ("same_stay_never", '"same_stay": same_stay(row_doa_iso(row, today, need_year=True), removal_date(reg.p[pid]), today),', '"same_stay": False,', "same_stay_silent"),
-    ("doa_ignored", '"same_stay": same_stay(row_doa_iso(row, today, need_year=True), removal_date(reg.p[pid]), today),', '"same_stay": True,', "new_admission_keeps_question"),
+    ("same_stay_never", '"same_stay": same_stay(row, removal_date(reg.p[pid]), today),', '"same_stay": False,', "same_stay_silent"),
+    ("doa_ignored", '"same_stay": same_stay(row, removal_date(reg.p[pid]), today),', '"same_stay": True,', "new_admission_keeps_question"),
     ("roster_exception_dropped", 'not any(e["kind"] == "roster" or (e["kind"] == "handoff"', 'not any(False or (e["kind"] == "handoff"', "roster_keeps_question"),
     ("as_email_still_asked", 'if any(e.get("same_stay") for e in evs) and', 'if all(e.get("same_stay") for e in evs) and', "same_stay_as_silent"),
     ("peds_state_removals_off", "        if rm in app_rm and same_stay(", "        if False and same_stay(", "peds_same_stay_silent"),
-    ("peds_doa_ignored", "if rm in app_rm and same_stay(row_doa_iso(row, today, need_year=True), app_rm[rm][1], today) \\",
+    ("peds_doa_ignored", "if rm in app_rm and same_stay(row, app_rm[rm][1], today) \\",
      "if rm in app_rm and True \\", "peds_new_admission_asks"),
     ("new_admission_row_ignored", ' or (e["kind"] == "handoff" and not e.get("same_stay"))', "", "two_rows_asks"),
     ("settled_line_beside_question", "            continue   # asked today", "            pass   # asked today", "peds_with_roster_no_settled_line"),
     ("plan_note_asked", "removed_today or pid in settled or", "removed_today or", "plan_note_not_asked"),
-    ("doa_boundary_gt", "        return doa < rem", "        return doa <= rem", "doa_removal_day_asks"),
+    ("doa_boundary_gt", 'if row_doa_iso(row, today) >= str(rem)[:10] > "":', 'if row_doa_iso(row, today) > str(rem)[:10] > "":', "doa_removal_day_asks"),
+    ("inferred_doa_ignored", 'if row_doa_iso(row, today) >= str(rem)[:10] > "":', "if False:", "yearless_new_asks"),
+    ("space_year_not_read", r"(?:\s*[./-]\s*(\d{2,4})|\s+(\d{4}))?", r"(?:\s*[./-]\s*(\d{2,4})|\s+(\d{4})(?!))?", "space_year_old_settled"),
     ("unknown_always_same_stay", "days <= SAME_STAY_UNKNOWN_DAYS", "days <= 99999", "unknown_doa_old_asks"),
     ("unknown_never_same_stay", "days <= SAME_STAY_UNKNOWN_DAYS", "days < -99999", "same_stay_silent"),
-    ("year_not_needed", "    if not m or (need_year and not m.group(3)):", "    if not m:", "no_year_is_unknown"),
-    ("blanks_not_read", r'm = re.match(r"\s*(\d{1,2})\s*[./-]\s*(\d{1,2})(?:\s*[./-]\s*(\d{2,4}))?"',
-     r'm = re.match(r"\s*(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4}))?"', "blanks_read"),
+    ("year_not_needed", "    if not m or (need_year and not yr):", "    if not m:", "no_year_is_unknown"),
+    ("blanks_not_read", r'm = re.match(r"\s*(\d{1,2})\s*[./-]\s*(\d{1,2})(?:\s*[./-]\s*(\d{2,4})|',
+     r'm = re.match(r"\s*(\d{1,2})[./-](\d{1,2})(?:[./-](\d{2,4})|', "blanks_read"),
     ("as_admission_ignored", "        if any(e.get(\"same_stay\") for e in evs) and not as_new \\", "        if any(e.get(\"same_stay\") for e in evs) and True \\", "as_admission_new_asks"),
     ("app_rm_any_inactive", "for k, r in sorted(reg.p.items()) if app_removed(r) and not", "for k, r in sorted(reg.p.items()) if not r.get(\"active\") and not", "absent_peds_asks"),
     ("as_admission_by_mrn_only", 'as_new = max(as_adm.get(mrn_norm(rec.get("mrn")) or "-", ""), as_adm_pid.get(pid, ""))',
@@ -354,6 +372,9 @@ if OLD:
         "nomrn_as_admission_new": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))]}),   # new on today's list: its MRN not yet on the record
         "peds_as_admission_new": (RM, 0, {"wards": [PEDS()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
         "year_slip_old": (OLDRM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=Y(-220))]}),
+        "space_year_new": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=SPY(0))]}),
+        "yearless_new": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(0))]}),
+        "peds_yearless_new": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
         "peds_name_conflict": (RM, 0, {"wards": [dict(PEDS(), name="Zed Quillon")]}),
         "peds_superseded": (SUP, 0, {"wards": [PEDS()]}),
         "nomrn_two_as_rows": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1)), dict(AS_ADM(iso(-9)), mrn="")]}),

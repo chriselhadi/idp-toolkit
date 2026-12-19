@@ -73,6 +73,9 @@ def parse_roster(path):
     return out
 
 
+NAME_MRN_SIM = 0.34   # least name similarity for one patient under one MRN (Registry.find, name_conflict)
+
+
 class Registry:
     def __init__(self, state):
         self.p = state["patients"]
@@ -86,7 +89,7 @@ class Registry:
             for pid, rec in live:
                 if rec.get("mrn") and rec["mrn"] == mrn:
                     # MRN + phonetic name (02.11.2026): a shared MRN under a different name is flagged, not merged
-                    if max(name_sim(name, a) for a in [rec["name"]] + rec.get("aliases", [])) >= 0.34 or len(name_tokens(name)) < 2:
+                    if max(name_sim(name, a) for a in [rec["name"]] + rec.get("aliases", [])) >= NAME_MRN_SIM or len(name_tokens(name)) < 2:
                         return pid, "mrn"
                     self.flags.append("MRN %s carries '%s' but %s is %s: not merged, check the MRN" % (mrn, name, pid, rec["name"]))
                     return None, None
@@ -1042,17 +1045,19 @@ RUN_FIELDS = ("active", "archived", "archived_reason", "removed_at", "asked_plan
 
 def row_doa_iso(row, today, need_year=False):
     """The handoff row's own admission date (DOA, dd/mm[/yy]) as YYYY-MM-DD (at most 2 days ahead of today), else ''.
-    Blanks around the separators are read ('18/ 12/2026'); with need_year a date without its year is unknown ('')."""
-    m = re.match(r"\s*(\d{1,2})\s*[./-]\s*(\d{1,2})(?:\s*[./-]\s*(\d{2,4}))?", str(row.get("doa") or ""))
-    if not m or (need_year and not m.group(3)):
+    Blanks around the separators are read ('18/ 12/2026'), and a four-digit year after a blank ('18/12 2026'); with
+    need_year a date without its year is unknown ('')."""
+    m = re.match(r"\s*(\d{1,2})\s*[./-]\s*(\d{1,2})(?:\s*[./-]\s*(\d{2,4})|\s+(\d{4}))?", str(row.get("doa") or ""))
+    yr = m and (m.group(3) or m.group(4))
+    if not m or (need_year and not yr):
         return ""
     t0 = dt.date.fromisoformat(today)
     try:
-        y = int(m.group(3)) if m.group(3) else t0.year
+        y = int(yr) if yr else t0.year
         x = dt.date(y + 2000 if y < 100 else y, int(m.group(2)), int(m.group(1)))
     except ValueError:
         return ""
-    if not m.group(3) and x > t0 + dt.timedelta(days=2):
+    if not yr and x > t0 + dt.timedelta(days=2):
         x = x.replace(year=x.year - 1)
     return x.isoformat() if x <= t0 + dt.timedelta(days=2) else ""
 
@@ -1061,22 +1066,26 @@ SAME_STAY_MAX_GAP_DAYS = 150   # a DOA further before the removal is read as unk
 SAME_STAY_UNKNOWN_DAYS = 7   # Chris 19.12.2026 review: a tag with no known DOA is the same stay only this soon after the removal
 
 
-def same_stay(doa, rem, today):
+def same_stay(row, rem, today):
     """True when a Cs ID / UC ID row of a record removed in the app on `rem` (YYYY-MM-DD) is from the same stay: its own
     DOA (with its year) before the removal day; with no known DOA, only when the removal is at most SAME_STAY_UNKNOWN_DAYS
-    days old. A DOA on or after the removal day is a new admission; one over SAME_STAY_MAX_GAP_DAYS before it is unknown."""
+    days old. A DOA on or after the removal day is a new admission, its year read or inferred (row_doa_iso: this year,
+    last year when ahead); a yearless DOA before the removal, or one over SAME_STAY_MAX_GAP_DAYS before it, is unknown."""
+    if row_doa_iso(row, today) >= str(rem)[:10] > "":
+        return False
+    doa = row_doa_iso(row, today, need_year=True)
     try:
         if doa and (dt.date.fromisoformat(str(rem)[:10]) - dt.date.fromisoformat(doa)).days <= SAME_STAY_MAX_GAP_DAYS:
-            return doa < rem
+            return True   # before the removal day (on or after it returned above)
         return (dt.date.fromisoformat(today) - dt.date.fromisoformat(str(rem)[:10])).days <= SAME_STAY_UNKNOWN_DAYS
     except ValueError:
         return False
 
 
 def name_conflict(name, rec):
-    """True when a name of two words or more is clearly not the record's (name_sim under 0.34 against its name and aliases,
+    """True when a name of two words or more is clearly not the record's (name_sim under NAME_MRN_SIM against its name and aliases,
     the threshold Registry.find uses for an MRN match)."""
-    return len(name_tokens(name)) >= 2 and max(name_sim(name, a) for a in [rec.get("name") or ""] + (rec.get("aliases") or [])) < 0.34
+    return len(name_tokens(name)) >= 2 and max(name_sim(name, a) for a in [rec.get("name") or ""] + (rec.get("aliases") or [])) < NAME_MRN_SIM
 
 
 EMAIL_LINE_MAX = 950   # a quoted email line is cut past this many characters (marked "[cut]"): 4 always fit in a question
@@ -1608,7 +1617,7 @@ def main():
                 doa0 = row_doa_iso(row, today)
                 evidence.setdefault(pid, []).append({"kind": "handoff", "doc": row.get("doc"), "room": row.get("room") or "?",
                                                      "date": doa0 if doa0 > removal_date(reg.p[pid]) else removal_date(reg.p[pid]),
-                                                     "same_stay": same_stay(row_doa_iso(row, today, need_year=True), removal_date(reg.p[pid]), today),
+                                                     "same_stay": same_stay(row, removal_date(reg.p[pid]), today),
                                                      "tag": "UC ID" if row.get("uc_id") else "Cs ID",
                                                      "detail": "%s handoff %s row of %s" % (row.get("doc"), "UC ID" if row.get("uc_id") else "Cs ID", _dmon(nd.isoformat()))})
             elif pid not in removed_today and arc < today and nd and nd.isoformat() > arc:
@@ -1653,7 +1662,7 @@ def main():
         rm = mrn_norm(row.get("mrn"))
         if rm and (rm in cen_mrns or rm in rem_mrns or rm in {mrn_norm(x.get("mrn")) for x in peds_cs}):
             continue  # on the census, removed, or already asked (one question per MRN)
-        if rm in app_rm and same_stay(row_doa_iso(row, today, need_year=True), app_rm[rm][1], today) \
+        if rm in app_rm and same_stay(row, app_rm[rm][1], today) \
                 and not as_adm.get(rm, "") >= app_rm[rm][1] > "" \
                 and not name_conflict(row_name(row.get("name") or ""), reg.p[app_rm[rm][0]]):   # an AS admission on or after the removal: a new admission
             # removed in the app on an earlier run, tagged in the same stay: ID gave the plan, no question (Chris 19.12.2026)
