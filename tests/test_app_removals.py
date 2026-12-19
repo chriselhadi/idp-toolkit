@@ -278,7 +278,9 @@ EV = {   # evidence -> the inputs that carry it (each on day 0)
     "roster": {"roster": RO_M},
     "as": {"asl": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)]},
     "email": {"email": "=== %sT07:00:00Z\nMike Member back with fever, ID consulted again\n" % iso(0)},
-    "handoff": {"wards": FILL + [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0))]},
+    # its own DOA after the removal (a new admission): a same-stay Cs ID tag alone is settled, no question (Chris
+    # 19.12.2026, tests/test_removed_csid.py)
+    "handoff": {"wards": FILL + [dict(ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0)), doa=dm(0))]},
 }
 def inputs(kinds, perm=0):
     """The day-0 inputs carrying these kinds of evidence; `perm` reorders every list (roster lines, AS rows, rows)."""
@@ -356,8 +358,8 @@ RM2 = lambda: dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), 
                                     archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3, 18)))
 HW = lambda day, doa=None: [dict(w, text=w["text"].replace(dm(0), dm(day)), cells={"SYNTHESIS": w["cells"]["SYNTHESIS"].replace(dm(0), dm(day))}) for w in FILL] + \
     [dict(ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day)), doa=doa)]
-e0 = run_match("ev_date_0", RM2(), 0, wards=HW(0))
-e1 = run_match("ev_date_1", "ev_date_0", 1, wards=HW(1))
+e0 = run_match("ev_date_0", RM2(), 0, wards=HW(0, doa=dm(0)))   # a same-stay tag (no DOA after the removal) asks nothing (19.12.2026)
+e1 = run_match("ev_date_1", "ev_date_0", 1, wards=HW(1, doa=dm(0)))
 e2 = run_match("ev_date_2", "ev_date_1", 2, wards=HW(2, doa=dm(2)))
 e3 = run_match("ev_date_3", "ev_date_2", 3, wards=HW(3, doa=dm(2)))
 ok("ev_new_date_asks_again", [len(o["q"]) for o in (e0, e1, e2, e3)] == [1, 0, 1, 0] and all(memo_inv(o, n) for n, o in enumerate((e0, e1, e2, e3))),
@@ -372,7 +374,7 @@ ok("ev_as_later_start_asks_again", [len(o["q"]) for o in (a0, a1, a2)] == [1, 0,
 # a record removed by a fellow before this version (no removed_at): it sticks too, a question instead of the old re-entry
 OLD = lambda: dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-20),
                                     archived_reason="removed by a fellow in the service list (%s)" % iso(-21)))
-o = run_match("ev_main_era_record", OLD(), 0, wards=HW(0))
+o = run_match("ev_main_era_record", OLD(), 0, wards=HW(0, doa=dm(0)))
 ok("ev_main_era_removal_sticks_asks", "P0004" not in o["census"] and [q["evidence"] for q in o["q"]] == ["handoff"], (o["census"], o["q"]))
 
 # fuzz: removals, re-adds (by pid or a misspelt name with the pid) and later removals across 4 days, with evidence;
@@ -599,8 +601,8 @@ s40 = J(os.path.join(W, prev, "o", "state_matched.json"))["patients"]["P0004"].g
 ok("f_backlog_40_long_lines_within_12_runs", runs40 <= 12 and len(s40) == 40, (runs40, len(s40)))
 # the email lines that only go into 'also' (a handoff question took the run) stay unseen and are asked the next run
 E5 = "".join("Mike Member email line %d\n" % i for i in range(5))
-a0 = run_match("f_also_0", RM2(), 0, email=E5, wards=HW(0))
-a1 = run_match("f_also_1", "f_also_0", 1, email=E5, wards=HW(1))
+a0 = run_match("f_also_0", RM2(), 0, email=E5, wards=HW(0, doa=dm(0)))   # a new admission row (a same-stay tag: settled)
+a1 = run_match("f_also_1", "f_also_0", 1, email=E5, wards=HW(1, doa=dm(0)))
 ok("f_also_lines_stay_unseen", [q["evidence"] for q in a0["q"]] == ["handoff"] and [q["evidence"] for q in a1["q"]] == ["email"]
    and all("email line %d" % i in a1["q"][0]["detail"] for i in range(5)), (a0["q"], a1["q"]))
 

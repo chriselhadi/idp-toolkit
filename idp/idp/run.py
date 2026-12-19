@@ -49,10 +49,12 @@ prep (after the morning gather; inputs under in/):
                  --last-delta-sent $(cat in/last_delta_sent.txt), --as-yday in/as_yday.json (if present),
                  --update-text in/email_today.txt in/service_list.json; --as-missing: yesterday's list for rooms only,
                  no delta, the state records the missed day (rule C); out/peds_cs_id.json -> one [membership] run item per fresh
-                 Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[]; --service-lists
+                 Pediatrics Handoff Cs ID row whose MRN is not on the census or removed[] (nor a record removed in the app,
+                 Chris 19.12.2026); --service-lists
                  in/service_lists/*.json (every other service list file since the last run, when the folder exists) and
                  --edits in/edits.json (app 'Final note on leaving the ID list' edits): app removals stick; out/membership_q.json
-                 -> one [membership] run item per app-removed patient named again today (re-add?) and a [note] for removal
+                 -> one [membership] run item per app-removed patient named again today (re-add?; none for a same-stay Cs ID
+                 tag alone, Chris 19.12.2026) and a [note] for removal
                  entries read as absent (Chris 10.12.2026); a [note] "Dropped from the ID list (settled)" per patient
                  dropped after 2 complete runs absent from every patient source, and a [note] when a short or missing
                  source paused that count (Chris 10.12.2026)

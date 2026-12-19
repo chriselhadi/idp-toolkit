@@ -316,6 +316,20 @@ list matching) and a new pid opens (`readmitted_from`), with `re-entered: <new p
 same-day re-run from the run's own state restores the removal fields first (`run_prev`), so it repeats the
 run (and reuses the record its first run opened).
 
+**Removed with a Cs ID tag: settled (Chris 19.12.2026, match.py).** A patient removed in the app (any removal the
+run knows: `removed[]` of a service list since the last run, an app final note, an app plan note signed off, or an
+earlier removal kept in the state) who still carries a Cs ID / UC ID row in a handoff was given a plan by ID: no
+follow-up. No `[membership] ... re-add?` run item and no Pediatrics `[membership] Pediatrics Handoff row ... followed
+by us?` item for them, and they stay off the ID list. The run writes one settled flag line per patient instead, a
+membership fact only (for `out/fixed.txt`): `not re-entered: <pid> removed in the app <dd/mm>, still tagged Cs ID
+(<doc> handoff): settled, no question, not on the ID list (Chris 19.12.2026)`. Adult rows: the AS order or update
+email evidence of the same patient is not asked either. Today's question stays when a roster line names them, or
+when a handoff row's own DOA is after the removal (a new admission); a service list `patients[]` entry after the
+removal brings them back as before. A signed-off patient is still followed in the "Not on the ID list" block
+(`cs_id_offlist`, `signed off: ... still in ...`), unchanged. Pediatrics rows are matched to a removed record by
+MRN only; a person removed from the list who never had a record (no pid, and no MRN in a `removed[]` entry of this
+run) cannot be recognised and is still asked.
+
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed
   out") said by ID is an app removal on the NEXT run. It does not count under a negation or condition word in its

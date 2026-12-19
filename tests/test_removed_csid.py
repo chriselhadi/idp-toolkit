@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""Removed patients with a Cs ID tag: no question, no ID list (Chris 19.12.2026), fictional data only.
+
+A patient removed in the app (now or on an earlier run) who still carries a Cs ID / UC ID row in a handoff was given a
+plan by ID: no [membership] re-add question, no Pediatrics "followed by us?" item, not on the ID list; one settled
+'not re-entered: ... settled' flag line instead. A roster line or a row whose own DOA is after the removal (a new
+admission) keeps today's question. Signed-off tracking (cs_id_offlist) is unchanged.
+
+Usage: test_removed_csid.py <toolkit idp/idp dir> <workdir> [<e2e day-1 dir> <e2e day-2 dir>]
+Prints "CHECK <name> OK" per check; exit 1 on the first failure; "REMOVED CSID TESTS OK".
+
+  C   the cases on this toolkit (adult same stay alone, with an AS order, with an email; with a roster line; a new
+      admission row; a UC ID row; Pediatrics by MRN, same stay and new admission; an unknown Pediatrics MRN; re-run)
+  M   mutants of match.py, one per new branch: each one fails at least one case
+  D   differential against the code before this change (pinned_tree.BEFORE_REMOVED_CSID): on days with no removed
+      patient carrying a Cs ID row every output file of match.py is byte-identical (cases, 3 chained days, e2e day 2)
+"""
+import datetime as dt, json, os, shutil, subprocess, sys
+
+I, W = os.path.abspath(sys.argv[1]), sys.argv[2]
+D1, D2 = (sys.argv[3:5] + [None, None])[:2]
+_REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+if not os.path.isabs(W) or os.path.abspath(W).startswith(_REPO + os.sep) or os.path.abspath(W) in (_REPO, "/"):
+    sys.exit("refusing workdir %r: give an absolute path outside the repository (it is deleted first)" % W)
+shutil.rmtree(W, ignore_errors=True)
+os.makedirs(W)
+PY = sys.executable
+sys.path.insert(0, os.path.join(_REPO, "tests"))
+import pinned_tree  # noqa: E402
+
+
+def ok(name, cond, detail=""):
+    if not cond:
+        print("CHECK %s FAILED%s" % (name, (": " + str(detail)[-2000:]) if detail else ""))
+        sys.exit(1)
+    print("CHECK %s OK" % name)
+
+
+def J(p, o=None):
+    if o is None:
+        return json.load(open(p, encoding="utf-8"))
+    json.dump(o, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=1)
+
+
+T0 = dt.date(2026, 9, 10)
+def iso(n): return (T0 + dt.timedelta(days=n)).isoformat()
+def dm(n): d = T0 + dt.timedelta(days=n); return "%02d/%02d" % (d.day, d.month)
+def arg(n): return (T0 + dt.timedelta(days=n)).strftime("%d.%m.%Y")
+def at(n, hh=9): return "%sT%02d:00:00+00:00" % (iso(n), hh)
+
+
+def rec(name, mrn, room="704", active=True):
+    return {"name": name, "aliases": [], "mrn": mrn, "first_seen": iso(-30), "last_seen": iso(-1), "active": active,
+            "archived": None, "archived_reason": "", "abx_history": [], "pendings_state": [],
+            "synth": {"_room": room, "_group": "7th floor", "_fellow": "CH", "_tags": [], "one_liner": "60M"}}
+
+
+def as_pt(name, mrn, room, drugs, start):
+    return {"mrn": mrn, "name": name, "room": room, "group": "7th floor", "age": "60", "flags": [], "once_only": False,
+            "drugs": sorted(drugs), "standing_drugs": sorted(drugs),
+            "orders": [{"drug": d, "freq": "q8h", "valid_from": iso(start), "once": False} for d in drugs]}
+
+
+def ward(name, room, text, doc="floors", consult=True, uc=False, mrn=None, doa=None):
+    return {"doc": doc, "section": "", "room": room, "name": name, "doa": doa, "cells": {"SYNTHESIS": text},
+            "text": "SYNTHESIS: " + text, "dated_lines": [], "id_consult": consult, "uc_id": uc, "consults": [], "active": [], "mrn": mrn}
+
+
+AK = as_pt("Alpha Keeper", "900001", "701", ["Mero"], -5)
+RO = "701 Alpha Keeper CH\n705 Nora Kettle CH\n"
+
+
+def fill(day):
+    return [ward("Alpha Keeper", "701", "(%s) ok" % dm(day), consult=False), ward("Nora Kettle", "705", "(%s) ok" % dm(day), consult=False)]
+
+
+def P0():
+    return {"P0001": rec("Alpha Keeper", "900001", "701"), "P0005": rec("Nora Kettle", "800005", "705")}
+
+
+def RM():   # P0004 removed in the app on an earlier run (the state), off the list since
+    return dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-2),
+                                 archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3, 18)))
+
+
+def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email=""):
+    d = os.path.join(W, tag)
+    shutil.rmtree(d, ignore_errors=True)
+    os.makedirs(d)
+    st = J(os.path.join(W, state, "o", "state_matched.json")) if isinstance(state, str) else \
+        {"version": 2, "date": iso(day - 1), "next_pid": 40, "observations": [], "roster_last": None, "patients": state}
+    J(os.path.join(d, "state.json"), st)
+    J(os.path.join(d, "as.json"), {"list_date": iso(day), "patients": asl if asl is not None else [AK]})
+    J(os.path.join(d, "as_yday.json"), {"list_date": iso(day - 1), "patients": [AK]})
+    J(os.path.join(d, "wards.json"), fill(day) + list(wards or []))
+    J(os.path.join(d, "ams.json"), [])
+    open(os.path.join(d, "roster.txt"), "w").write(roster)
+    open(os.path.join(d, "email.txt"), "w").write(email)
+    J(os.path.join(d, "svc.json"), {"last_edit_at": at(day - 1, 16), "patients": [], "removed": []})
+    r = subprocess.run([PY, os.path.join(tree, "match.py"), *(os.path.join(d, f) for f in ("state.json", "as.json", "wards.json", "ams.json")),
+                        os.path.join(d, "o"), "--date", arg(day), "--roster", os.path.join(d, "roster.txt"), "--as-yday",
+                        os.path.join(d, "as_yday.json"), "--allow-orphans", "--update-text", os.path.join(d, "email.txt"),
+                        os.path.join(d, "svc.json")], capture_output=True, text=True)
+    if r.returncode:
+        return {"rc": r.returncode, "err": r.stdout + r.stderr}
+    o = os.path.join(d, "o")
+    qp, pp = os.path.join(o, "membership_q.json"), os.path.join(o, "peds_cs_id.json")
+    cen = J(os.path.join(o, "census.json"))
+    return {"rc": 0, "dir": o, "census": sorted(p["pid"] for p in cen["patients"]), "off": cen.get("cs_id_offlist") or [],
+            "q": [q for q in (J(qp) if os.path.exists(qp) else []) if q.get("pid") == "P0004"],
+            "peds": J(pp) if os.path.exists(pp) else None,
+            "flags": open(os.path.join(o, "flags.txt")).read().splitlines()}
+
+
+SAME = lambda day=0, **k: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), **k)   # no DOA after the removal
+NEWADM = lambda day=0: ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(day), doa=dm(day))   # own DOA after the removal
+PEDS = lambda day=0, mrn="800004", **k: ward("Mike Member", "NICU7", "Cs ID / stable (%s)" % dm(day), doc="Pediatrics", mrn=mrn, **k)
+FLAG = "not re-entered: P0004 removed in the app %s, still tagged %s: settled, no question, not on the ID list (Chris 19.12.2026)"
+EM = "=== %sT07:00:00Z\nMike Member back with fever, ID consulted again\n" % iso(0)
+CASES = {   # name -> (state, day, kwargs)
+    "same_stay": (RM, 0, {"wards": [SAME()]}),
+    "same_stay_as": (RM, 0, {"wards": [SAME()], "asl": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)]}),
+    "same_stay_email": (RM, 0, {"wards": [SAME()], "email": EM}),
+    "same_stay_roster": (RM, 0, {"wards": [SAME()], "roster": RO + "704 Mike Member CH\n"}),
+    "new_admission": (RM, 0, {"wards": [NEWADM()]}),
+    "uc_id": (RM, 0, {"wards": [SAME(consult=False, uc=True)]}),
+    "peds_same_stay": (RM, 0, {"wards": [PEDS()]}),
+    "peds_new_admission": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
+    "peds_unknown_mrn": (RM, 0, {"wards": [PEDS(mrn="800099")]}),
+}
+
+
+def cases(tree, pre):
+    """{case: result} of every case on this toolkit."""
+    return {k: run_match(tree, pre + k, v[0](), v[1], **v[2]) for k, v in CASES.items()}
+
+
+def verdicts(R):
+    """{check: bool}: what this change promises, case by case."""
+    g = lambda k: R[k] if R[k]["rc"] == 0 else {"census": ["P0004"], "q": ["crash"], "flags": [], "off": [], "peds": None}
+    s = g("same_stay")
+    so = [o for o in s["off"] if o.get("pid") == "P0004"]
+    return {
+        "same_stay_silent": not s["q"] and "P0004" not in s["census"],
+        "same_stay_flag": FLAG % (dm(-3), "Cs ID (floors handoff)") in s["flags"],
+        "same_stay_signed_off_tracking_kept": len(so) == 1 and so[0].get("doc") == "signed off"
+        and any(f.startswith("signed off: P0004 removed in the app") for f in s["flags"]),
+        "same_stay_as_silent": not g("same_stay_as")["q"] and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("same_stay_as")["flags"],
+        "same_stay_email_silent": not g("same_stay_email")["q"],
+        "roster_keeps_question": [q["evidence"] for q in g("same_stay_roster")["q"]] == ["handoff"]
+        and not any(f.startswith("not re-entered: P0004 removed") for f in g("same_stay_roster")["flags"]),
+        "new_admission_keeps_question": [q["evidence"] for q in g("new_admission")["q"]] == ["handoff"]
+        and "P0004" not in g("new_admission")["census"],
+        "uc_id_flag": not g("uc_id")["q"] and FLAG % (dm(-3), "UC ID (floors handoff)") in g("uc_id")["flags"],
+        "peds_same_stay_silent": g("peds_same_stay")["peds"] == [] and FLAG % (dm(-3), "Cs ID (Pediatrics handoff)") in g("peds_same_stay")["flags"],
+        "peds_new_admission_asks": [x.get("mrn") for x in g("peds_new_admission")["peds"] or []] == ["800004"],
+        "peds_unknown_mrn_asks": [x.get("mrn") for x in g("peds_unknown_mrn")["peds"] or []] == ["800099"]
+        and not any(f.startswith("not re-entered:") for f in g("peds_unknown_mrn")["flags"]),
+    }
+
+
+# ======================================================================= C cases on this toolkit
+NEW = cases(I, "new_")
+for k, v in NEW.items():
+    ok("c_runs_" + k, v["rc"] == 0, v.get("err"))
+for k, v in verdicts(NEW).items():
+    ok("c_" + k, v, {c: (NEW[c]["q"], NEW[c]["peds"], NEW[c]["flags"][-4:]) for c in NEW})
+# a same-day re-run from the run's own state gives the same flags, questions and census
+r0 = NEW["same_stay"]
+st = J(os.path.join(r0["dir"], "state_matched.json"))
+J(os.path.join(W, "rr_state.json"), st)
+os.makedirs(os.path.join(W, "rr_src", "o"))
+J(os.path.join(W, "rr_src", "o", "state_matched.json"), st)
+rr = run_match(I, "rr", "rr_src", 0, wards=[SAME()])
+ok("c_rerun_same", rr["rc"] == 0 and (rr["flags"], rr["q"], rr["census"]) == (r0["flags"], r0["q"], r0["census"]), (rr.get("flags"), r0["flags"]))
+# the next day the same tag: settled again, never a question
+d1 = run_match(I, "next_day", os.path.relpath(os.path.dirname(r0["dir"]), W), 1, wards=[SAME(1)])
+ok("c_next_day_still_silent", d1["rc"] == 0 and not d1["q"] and FLAG % (dm(-3), "Cs ID (floors handoff)") in d1["flags"], d1.get("flags"))
+
+# ======================================================================= M mutants: each new branch is needed
+SRC = open(os.path.join(I, "match.py"), encoding="utf-8").read()
+MUTANTS = [   # (name, snippet, replacement, a check it must fail)
+    ("same_stay_never", '"same_stay": not doa0 > removal_date(reg.p[pid]),', '"same_stay": False,', "same_stay_silent"),
+    ("doa_ignored", '"same_stay": not doa0 > removal_date(reg.p[pid]),', '"same_stay": True,', "new_admission_keeps_question"),
+    ("roster_exception_dropped", 'not any(e["kind"] == "roster" or (e["kind"] == "handoff"', 'not any(False or (e["kind"] == "handoff"', "roster_keeps_question"),
+    ("as_email_still_asked", 'if any(e.get("same_stay") for e in evs) and', 'if all(e.get("same_stay") for e in evs) and', "same_stay_as_silent"),
+    ("peds_state_removals_off", "        if rm in app_rm and not", "        if False and not", "peds_same_stay_silent"),
+    ("peds_doa_ignored", " and not row_doa_iso(row, today) > app_rm[rm][1]:", ":", "peds_new_admission_asks"),
+    ("flag_missing", "    for pid in sorted(settled):", "    for pid in sorted(settled)[:0]:", "same_stay_flag"),
+]
+for name, a, b, must in MUTANTS:
+    ok("m_snippet_once_%s" % name, SRC.count(a) == 1, SRC.count(a))
+    mt = os.path.join(W, "mut_" + name)
+    shutil.copytree(I, mt, ignore=shutil.ignore_patterns("__pycache__"))
+    open(os.path.join(mt, "match.py"), "w", encoding="utf-8").write(SRC.replace(a, b))
+    v = verdicts(cases(mt, "mut_%s_" % name))
+    ok("m_killed_%s" % name, not v[must], v)
+
+# ======================================================================= D differential: nobody removed with a Cs ID row
+ref = pinned_tree.BEFORE_REMOVED_CSID
+OLD = pinned_tree.extract(_REPO, ref, os.path.join(W, "before_tree"))
+
+
+def tree_outputs(d):
+    return {os.path.relpath(os.path.join(r, f), d): open(os.path.join(r, f), "rb").read() for r, _, fs in os.walk(d) for f in fs}
+
+
+if OLD:
+    DIFF_CASES = {   # no removed patient carries a Cs ID row (or the row is a new admission, which keeps the question)
+        "roster": (RM, 0, {"roster": RO + "704 Mike Member CH\n"}),
+        "as": (RM, 0, {"asl": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)]}),
+        "email": (RM, 0, {"email": EM}),
+        "none": (RM, 0, {}),
+        "new_admission": (RM, 0, {"wards": [NEWADM()]}),
+        "census_cs_id": (RM, 0, {"wards": [ward("Nora Kettle", "705", "Cs ID / (%s) ok" % dm(0))]}),
+        "new_consult_off_list": (RM, 0, {"wards": [ward("Oscar Lantern", "709", "Cs ID / (%s) new" % dm(0))]}),
+        "peds_unknown_mrn": (RM, 0, {"wards": [PEDS(mrn="800099")]}),
+        "peds_new_admission": (RM, 0, {"wards": [PEDS(doa=dm(0))]}),
+        "stale_row": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(-9))]}),
+        "nobody_removed_peds": (P0, 0, {"wards": [PEDS(mrn="800004")]}),
+    }
+    for k, (stf, day, kw) in DIFF_CASES.items():
+        a_, b_ = run_match(OLD, "d_old_" + k, stf(), day, **kw), run_match(I, "d_new_" + k, stf(), day, **kw)
+        ok("d_runs_" + k, a_["rc"] == b_["rc"] == 0, (a_.get("err"), b_.get("err")))
+        o, n = tree_outputs(a_["dir"]), tree_outputs(b_["dir"])
+        dif = sorted(x for x in set(o) | set(n) if o.get(x) != n.get(x))
+        print("DIFF vs %s (%s): %d files compared, %d differences" % (ref[:7], k, len(set(o) | set(n)), len(dif)))
+        ok("d_%s_byte_identical" % k, not dif, dif)
+    # 3 chained days, each tree on its own state: a removal, then the roster and an AS order naming them (no Cs ID row)
+    for t, tree in (("old", OLD), ("new", I)):
+        run_match(tree, "chain_%s_0" % t, RM(), 0)
+        run_match(tree, "chain_%s_1" % t, "chain_%s_0" % t, 1, roster=RO + "704 Mike Member CH\n")
+        run_match(tree, "chain_%s_2" % t, "chain_%s_1" % t, 2, asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], 2)])
+    for n_ in range(3):
+        o, n = tree_outputs(os.path.join(W, "chain_old_%d" % n_, "o")), tree_outputs(os.path.join(W, "chain_new_%d" % n_, "o"))
+        ok("d_chain_day%d_byte_identical" % n_, o and o == n, sorted(x for x in set(o) | set(n) if o.get(x) != n.get(x)))
+    if D1 and D2 and os.path.isdir(D2):
+        outs = {}
+        for t, tree in (("old", OLD), ("new", I)):
+            r = subprocess.run([PY, os.path.join(tree, "match.py"), os.path.join(D1, "out", "state_new.json"), "in/as_today.json",
+                                "in/wards.json", "in/ams.json", os.path.join(W, "e2e_d2_" + t), "--date", "07.09.2026",
+                                "--roster", "in/roster.txt", "--update-text", "in/id_email.txt"], cwd=D2, capture_output=True, text=True)
+            ok("d_e2e_d2_runs_" + t, r.returncode == 0, r.stdout + r.stderr)
+            outs[t] = tree_outputs(os.path.join(W, "e2e_d2_" + t))
+        print("DIFF vs %s (e2e day 2): %d files compared" % (ref[:7], len(set(outs["old"]) | set(outs["new"]))))
+        ok("d_e2e_d2_byte_identical", outs["old"] == outs["new"],
+           sorted(x for x in set(outs["old"]) | set(outs["new"]) if outs["old"].get(x) != outs["new"].get(x)))
+    # and the change is visible where it should be: the old code asked about the same-stay case
+    a_ = run_match(OLD, "d_old_same_stay", RM(), 0, wards=[SAME()])
+    ok("d_old_asked_same_stay", [q["evidence"] for q in a_["q"]] == ["handoff"], a_.get("q"))
+    a_ = run_match(OLD, "d_old_peds_same_stay", RM(), 0, wards=[PEDS()])
+    ok("d_old_asked_peds_same_stay", [x.get("mrn") for x in a_["peds"] or []] == ["800004"], a_.get("peds"))
+else:
+    print(pinned_tree.skip_note(ref, "d"))
+
+print("REMOVED CSID TESTS OK")

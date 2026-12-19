@@ -19,6 +19,9 @@ the removal, and any other source naming them is ONE question per run (outdir/me
 Pediatrics Handoff rows (doc "Pediatrics", 05.12.2026) only enrich: they link to census patients by MRN (else name
 and age) and never add, re-enter or list anyone off-list; a fresh Cs ID row whose MRN is not on the
 census or removed[] goes to outdir/peds_cs_id.json (run.py prep: one [membership] run item).
+Removed with a Cs ID tag (Chris 19.12.2026): a patient removed in the app (now or on an earlier run) who still carries
+a Cs ID / UC ID row in a handoff (adult or Pediatrics, by MRN) is settled: no question, one "not re-entered: ...
+settled" flag; a roster line or a row whose own DOA is after the removal (a new admission) keeps the question.
 Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on the Pediatrics rows, left out when
 --ward-stats (parse_wards --stats) says that doc is missing or failed today, or was on the last run. --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
 keeps as_missing_days for the next delta.
@@ -1578,6 +1581,8 @@ def main():
                 doa0 = row_doa_iso(row, today)
                 evidence.setdefault(pid, []).append({"kind": "handoff", "doc": row.get("doc"), "room": row.get("room") or "?",
                                                      "date": doa0 if doa0 > removal_date(reg.p[pid]) else removal_date(reg.p[pid]),
+                                                     "same_stay": not doa0 > removal_date(reg.p[pid]),   # Chris 19.12.2026: no new admission
+                                                     "tag": "UC ID" if row.get("uc_id") else "Cs ID",
                                                      "detail": "%s handoff %s row of %s" % (row.get("doc"), "UC ID" if row.get("uc_id") else "Cs ID", _dmon(nd.isoformat()))})
             elif pid not in removed_today and arc < today and nd and nd.isoformat() > arc:
                 # rule B: a Cs ID / UC ID row dated after the removal brings the patient back on the service
@@ -1608,13 +1613,19 @@ def main():
     # removed[] becomes one question for Chris (run.py prep: a [membership] run item); it changes nothing here.
     cen_mrns = {mrn_norm(c.get("mrn")) for c in census.values()} - {""}
     rem_mrns = {mrn_norm(q.get("mrn")) for q in ((svc or {}).get("removed") or []) + (extra.get("removed") or []) if isinstance(q, dict)} - {""}
-    peds_cs = []
+    # Chris 19.12.2026: removed in the app on any run (a record still off the list): by MRN, its pid and removal day
+    app_rm = {mrn_norm(r.get("mrn")): (k, removal_date(r)) for k, r in sorted(reg.p.items()) if app_removed(r) and mrn_norm(r.get("mrn"))}
+    peds_cs, settled = [], {}
     for row in (wards or []):
         if row.get("doc") != PEDS_DOC or not (row.get("id_consult") or row.get("uc_id")) or not row_is_fresh(row, today):
             continue
         rm = mrn_norm(row.get("mrn"))
         if rm and (rm in cen_mrns or rm in rem_mrns or rm in {mrn_norm(x.get("mrn")) for x in peds_cs}):
             continue  # on the census, removed, or already asked (one question per MRN)
+        if rm in app_rm and not row_doa_iso(row, today) > app_rm[rm][1]:
+            # removed in the app on an earlier run, tagged in the same stay: ID gave the plan, no question (Chris 19.12.2026)
+            settled.setdefault(app_rm[rm][0], set()).add("%s (%s handoff)" % ("UC ID" if row.get("uc_id") and not row.get("id_consult") else "Cs ID", PEDS_DOC))
+            continue
         if any(ward_lookup([row], c["name"], age=patient_age(c), mrn=c.get("mrn")) for c in census.values()):
             continue  # links to a census patient (one without an MRN too): not 'not on the service'
         peds_cs.append({"name": row_name(row.get("name") or ""), "mrn": row.get("mrn"), "room": row.get("room"),
@@ -1634,6 +1645,12 @@ def main():
     for pid in sorted(evidence):
         rec, rem, sn = reg.p[pid], removal_date(reg.p[pid]), pre_run.get(pid) or {}
         evs = sorted(evidence[pid], key=_ev_key)
+        # Chris 19.12.2026: removed in the app and still tagged Cs ID / UC ID in a handoff in the same stay: ID gave the
+        # plan, no follow-up. No question (whatever else names them), unless a roster line or a new admission (a row's own
+        # DOA after the removal) does: then today's question
+        if any(e.get("same_stay") for e in evs) and not any(e["kind"] == "roster" or (e["kind"] == "handoff" and not e.get("same_stay")) for e in evs):
+            settled.setdefault(pid, set()).update("%s (%s handoff)" % (e["tag"], e["doc"]) for e in evs if e.get("same_stay"))
+            continue
         kinds = sorted({x["kind"] for x in evs}, key=EVIDENCE_ORDER.index)
         newest = {k: max(e.get("date") or "" for e in evs if e["kind"] == k) for k in kinds}
         seen_h = email_seen(sn, rem, today)
@@ -1676,6 +1693,9 @@ def main():
                          "also": [mask_doses(e["detail"]) for k in kinds if k != open_k[0] for e in evs if e["kind"] == k][:3],
                          "lines": sorted(shown)})
         flags.append(one_line("asked: %s (%s) removed in the app %s; %s: re-add?" % (rec["name"], pid, ddmm(rem), member_q[-1]["detail"])))
+    for pid in sorted(settled):   # one settled line per patient, a membership fact only (out/fixed.txt)
+        flags.append("not re-entered: %s removed in the app %s, still tagged %s: settled, no question, not on the ID list "
+                     "(Chris 19.12.2026)" % (pid, ddmm(removal_date(reg.p[pid])), ", ".join(sorted(settled[pid]))))
     # an app plan note that says discharged or signed off without the final-note start: one question, never a removal
     pdc = {}
     for n in extra.get("plan_dc") or []:

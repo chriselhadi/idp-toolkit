@@ -30,6 +30,7 @@ BEFORE_NO_EMAIL_REMOVALS = "4e3d353"                            # before 'an upd
 BEFORE_WA_ON_PER_ISSUE = "6cbd276"                              # before each numbered issue's own On: line (Chris 14.12.2026)
 BEFORE_SHORT_POINTS = "839e02a"                                 # before the IDP Feed tab Short Points (Chris 16.12.2026)
 BEFORE_FEED_TABS = "4979002"                                    # before IDP Feed schema 8: Feed WA, Off List, AS List, AC, AD (17.12.2026)
+BEFORE_REMOVED_CSID = "94a1fde09d18679516d6ec15844962c10eea00fd"  # before removed patients with a Cs ID tag are settled (Chris 19.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
 # block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN
