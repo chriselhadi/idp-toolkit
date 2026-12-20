@@ -2,12 +2,12 @@
 """A patient removed in the app who comes back NEW on the AS list returns without a question (Chris 20.12.2026),
 fictional data only.
 
-A patient removed in the app on an earlier run who is new on today's AS list (absent from yesterday's list: match.py's
-newly, yesterday's once-only rows left out), matched by MRN, by repeated orders (match.as_repeated: a standing order,
-or two once-only orders of one drug on different days at most 2 days apart) that all start AFTER the removal day, is a
+A patient removed in the app on an earlier run who is new on today's AS list (no AS row yesterday, once-only rows
+included), matched by MRN, by repeated orders on today's list (match.as_repeated: a standing order, or two once-only
+orders of one drug on different days at most 2 days apart) that all start AFTER the removal day, is a
 NEW admission: a new pid (readmitted_from), the earlier stay closed (superseded_by), (new) on the ID list when no handoff row names them,
 one 're-entered: <pid> back on the AS list after removal in the app <dd/mm> (Chris 20.12.2026)' line, no [membership]
-question. Unchanged: a roster line alone, a Cs ID row alone (PR 73: settled or asked), a single dose, anyone on
+question. A same-day re-run where the rule no longer fires deletes the record its first run opened. Unchanged: a roster line alone, a Cs ID row alone (PR 73: settled or asked), a single dose, anyone on
 yesterday's list (whatever new order starts), orders started on or before the removal day (lingering orders of the
 earlier stay), a match by name only (a record without an MRN, or another MRN), a removal today, a newer removal read
 this run.
@@ -125,7 +125,7 @@ def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, yday=None,
         {"version": 2, "date": iso(day - 1), "next_pid": 40, "observations": [], "roster_last": None, "patients": state}
     J(os.path.join(d, "state.json"), st)
     J(os.path.join(d, "as.json"), {"list_date": iso(day), "patients": asl if asl is not None else [AK]})
-    J(os.path.join(d, "as_yday.json"), {"list_date": iso(day - 1), "patients": yday or [AK]})
+    J(os.path.join(d, "as_yday.json"), {"list_date": iso(day - 1), "patients": [AK] if yday is None else yday})
     J(os.path.join(d, "wards.json"), fill(day) + list(wards or []))
     J(os.path.join(d, "ams.json"), [])
     open(os.path.join(d, "roster.txt"), "w").write(roster)
@@ -155,13 +155,17 @@ def _run(tree, d, day, ex):
             "back": [p for p in sorted(st) if st[p].get("readmitted_from") == "P0004" and p in [x["pid"] for x in cen["patients"]]]}
 
 
-def rerun(tree, tag, day):
-    """A same-day re-run: the inputs of run `tag`, from its own state_matched.json."""
-    d, d2 = os.path.join(W, tag), os.path.join(W, tag + "_rerun")
+def rerun(tree, tag, day, suffix="_rerun", asl=None, svc=None):
+    """A same-day re-run: the inputs of run `tag` (or a corrected AS list / service list), from its own state_matched.json."""
+    d, d2 = os.path.join(W, tag), os.path.join(W, tag + suffix)
     shutil.rmtree(d2, ignore_errors=True)
     shutil.copytree(d, d2)
     shutil.rmtree(os.path.join(d2, "o"))
     J(os.path.join(d2, "state.json"), J(os.path.join(d, "o", "state_matched.json")))
+    if asl is not None:
+        J(os.path.join(d2, "as.json"), {"list_date": iso(day), "patients": asl})
+    if svc is not None:
+        J(os.path.join(d2, "svc.json"), dict(J(os.path.join(d2, "svc.json")), **svc))
     return _run(tree, d2, day, ["--edits", os.path.join(d2, "edits.json")] if os.path.exists(os.path.join(d2, "edits.json")) else [])
 
 
@@ -170,7 +174,16 @@ CASES = {   # name -> (state, day, kwargs)
     # new on the list (absent from yesterday's) by a standing order: back, a new admission
     "back_standing": (RM, 0, {"asl": [AK, NEWCOMER]}),
     # two once-only orders of one drug on two days (yesterday's row and today's): repeated, back
-    "back_once_repeat": (RM, 0, {"asl": [AK, MM(order("Vanco", 0, once=True, no="B2"))], "yday": [AK, MM(order("Vanco", -1, once=True, no="B1"))]}),
+    # two once-only orders of one drug on two days on today's list, no AS row yesterday: repeated, back
+    "back_once_repeat": (RM, 0, {"asl": [AK, MM(order("Vanco", -1, once=True, no="B1"), order("Vanco", 0, once=True, no="B2"))]}),
+    # a once-only order renewed daily (yesterday's row a once-only dose): an AS row yesterday, not new, the question as before
+    "keep_daily_once": (RM, 0, {"asl": [AK, MM(order("Vanco", -1, once=True, no="B1"), order("Vanco", 0, once=True, no="B2"))],
+                                "yday": [AK, MM(order("Vanco", -1, once=True, no="B1"))]}),
+    # no AS list yesterday: nobody is new, as before
+    "keep_no_yday_list": (RM, 0, {"asl": [AK, NEWCOMER], "yday": []}),
+    # dropped for absence (no app removal) and new on the AS list: re-entered on its own record, as before
+    "keep_absent_newcomer": (lambda: dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-3),
+                                                           archived_reason="absent 2 runs")), 0, {"asl": [AK, NEWCOMER]}),
     # a roster line and an update email read before the AS list: back, no question, no 'kept off' roster line
     "back_with_roster_email": (RM, 0, {"asl": [AK, NEWCOMER], "roster": RO + "704 Mike Member CH\n", "email": EM}),
     # a same-stay Cs ID row (PR 73 settles it alone): the AS newcomer wins, back
@@ -192,11 +205,14 @@ CASES = {   # name -> (state, day, kwargs)
     "keep_fresh_order_on_yday_list": (RM, 0, {"asl": [AK, MM(order("Vanco", -9), order("Mero", -1))], "yday": [AK, MM(order("Vanco", -9))]}),
     # on the AS list throughout, signed off by plan text yesterday, an oral step down ordered today: no re-add
     "keep_plan_signoff_stepdown": (PLAN1, 0, {"asl": [AK, MM(order("Vanco", -9), order("Amoxicillin", 0))], "yday": [AK, MM(order("Vanco", -9))]}),
-    # lingering once-only orders of the earlier stay (days -2 and -1, removal day -1), on both lists: the question as before
-    "keep_lingering_once": (RM1, 0, {"asl": [AK, MM(order("Vanco", -2, once=True, no="L1"), order("Vanco", -1, once=True, no="L2"))],
-                                     "yday": [AK, MM(order("Vanco", -2, once=True, no="L1"), order("Vanco", -1, once=True, no="L2"))]}),
-    # a standing order started before the removal (day -6), yesterday's row only a once-only dose: the question as before
-    "keep_old_standing": (RM1, 0, {"asl": [AK, MM(order("Vanco", -6))], "yday": [AK, MM(order("Vanco", -1, once=True, no="Y1"))]}),
+    # lingering once-only orders of the earlier stay (days -2 and -1, removal day -1): on both lists (an AS row yesterday),
+    # or on today's list only: the question as before
+    "keep_lingering_once_both": (RM1, 0, {"asl": [AK, MM(order("Vanco", -2, once=True, no="L1"), order("Vanco", -1, once=True, no="L2"))],
+                                          "yday": [AK, MM(order("Vanco", -2, once=True, no="L1"), order("Vanco", -1, once=True, no="L2"))]}),
+    "keep_lingering_once": (RM1, 0, {"asl": [AK, MM(order("Vanco", -2, once=True, no="L1"), order("Vanco", -1, once=True, no="L2"))]}),
+    # a standing order started before the removal (day -6), yesterday's row only a once-only dose, or no row: the question as before
+    "keep_old_standing_once_yday": (RM1, 0, {"asl": [AK, MM(order("Vanco", -6))], "yday": [AK, MM(order("Vanco", -1, once=True, no="Y1"))]}),
+    "keep_old_standing": (RM1, 0, {"asl": [AK, MM(order("Vanco", -6))]}),
     # new on the list, a standing order started ON the removal day: no order after the removal, the question as before
     "keep_new_order_on_removal_day": (RM, 0, {"asl": [AK, MM(order("Vanco", -3))]}),
     # a record with no MRN and an AS newcomer of the same name under an MRN: matched by name only, the question as before
@@ -224,6 +240,16 @@ def cases(tree, pre):
     R = {k: run_match(tree, pre + k, v[0](), v[1], **v[2]) for k, v in CASES.items()}
     if R["back_standing"]["rc"] == 0:
         R["_rerun"] = rerun(tree, pre + "back_standing", 0)
+        # re-runs where the rule no longer fires: the AS row gone (a corrected list), a newer removal read, re-added in the app
+        R["_rr_gone"] = rerun(tree, pre + "back_standing", 0, "_rr_gone", asl=[AK])
+        R["_rr_removed"] = rerun(tree, pre + "back_standing", 0, "_rr_removed", svc={"removed": [{"pid": "P0004", "removed_at": at(0, 7)}]})
+        R["_rr_readd"] = rerun(tree, pre + "back_standing", 0, "_rr_readd", svc={"patients": [{"pid": "P0004", "name": "Mike Member", "updated_at": at(0, 6)}]})
+        # then day 2 back on the AS list (a standing order started day 2), day 3 a roster line too: one record
+        tag = os.path.relpath(os.path.dirname(R["_rr_gone"]["dir"]), W) if R["_rr_gone"]["rc"] == 0 else None
+        if tag:
+            R["_d2"] = run_match(tree, pre + "orph_d2", tag, 2, asl=[AK, MM(order("Vanco", 2))])
+            R["_d3"] = run_match(tree, pre + "orph_d3", pre + "orph_d2", 3, asl=[AK, MM(order("Vanco", 2))], yday=[AK, MM(order("Vanco", 2))],
+                                 roster=RO + "704 Mike Member CH\n") if R["_d2"]["rc"] == 0 else R["_d2"]
         R["_next"] = run_match(tree, pre + "next", os.path.relpath(os.path.dirname(R["back_standing"]["dir"]), W), 1,
                                asl=[AK, NEWCOMER], yday=[AK, NEWCOMER])
     return R
@@ -243,14 +269,28 @@ def verdicts(R):
         o = g(k)
         return "P0004" not in o["census"] and not o["back"] and not any(f.startswith("re-entered:") for f in o["flags"])
     s, rr, nx = g("back_standing"), g("_rerun"), g("_next")
+    # the patient's live records on the census / any record opened from the earlier stay left in the state
+    mike = lambda o: [p for p in o["census"] if p not in ("P0001", "P0005")] if o["rc"] == 0 else [1, 2]
+    nobody = lambda k: g(k)["rc"] == 0 and "P0004" not in g(k)["census"] and not mike(g(k)) \
+        and not any(x.get("readmitted_from") for x in g(k)["state"].values()) and not g(k)["state"]["P0004"].get("superseded_by")
     n = (s["back"] or ["?"])[0]
     return {
         "back_standing": back("back_standing") and s["pats"][n]["new"] is True and s["pats"][n].get("readmitted_from") == "P0004"
-        and "NEW ADMISSION after sign-off: earlier stay P0004" in s["packets"],
+        and "NEW ADMISSION after sign-off: earlier stay P0004, signed off %s" % dm(-3) in s["packets"]
+        and s["state"]["P0004"].get("signed_off") == iso(-3) and s["state"]["P0004"].get("so_gone") == iso(0),
+        "keep_daily_once_asks": kept("keep_daily_once") and [q["evidence"] for q in g("keep_daily_once")["q"]] == ["as"],
+        "keep_no_yday_list": kept("keep_no_yday_list"),
+        "keep_absent_newcomer": "P0004" in g("keep_absent_newcomer")["census"] and not g("keep_absent_newcomer")["back"],
+        "rerun_as_gone_no_orphan": nobody("_rr_gone") and [q["evidence"] for q in g("_rr_gone")["q"]] == [],
+        "rerun_newer_removal_no_orphan": nobody("_rr_removed") and [q["evidence"] for q in g("_rr_removed")["q"]] == ["as"],
+        "rerun_readd_one_record": len(mike(g("_rr_readd"))) == 1,
+        "orphan_later_one_record": len(mike(g("_d2"))) == 1 and len(mike(g("_d3"))) == 1,
         "back_once_repeat": back("back_once_repeat"),
         "keep_fresh_order_on_yday_list": kept("keep_fresh_order_on_yday_list"),
         "keep_plan_signoff_stepdown": kept("keep_plan_signoff_stepdown"),
         "keep_lingering_once_asks": kept("keep_lingering_once") and [q["evidence"] for q in g("keep_lingering_once")["q"]] == ["as"],
+        "keep_lingering_once_both_asks": kept("keep_lingering_once_both") and [q["evidence"] for q in g("keep_lingering_once_both")["q"]] == ["as"],
+        "keep_old_standing_once_yday_asks": kept("keep_old_standing_once_yday") and [q["evidence"] for q in g("keep_old_standing_once_yday")["q"]] == ["as"],
         "keep_old_standing_asks": kept("keep_old_standing") and [q["evidence"] for q in g("keep_old_standing")["q"]] == ["as"],
         "keep_new_order_on_removal_day_asks": kept("keep_new_order_on_removal_day")
         and [q["evidence"] for q in g("keep_new_order_on_removal_day")["q"]] == ["as"],
@@ -286,16 +326,21 @@ for k, v in VN.items():
     ok("c_" + k, v, {c: (NEW[c].get("q"), NEW[c].get("back"), NEW[c].get("flags", [])[-4:]) for c in NEW})
 
 # ======================================================================= M mutants: each new branch is needed
-GATE = '            if newly and rep and how == "mrn" and pid not in removed_today and pid not in census and app_removed(reg.p[pid]) \\'
+GATE = '            if newly and rep and how == "mrn" and p["mrn"] not in Y_ALL and app_removed(reg.p[pid]) \\'
 AFTER = 'and str(o.get("valid_from") or "")[:10] > removal_date(reg.p[pid])]}'
 MUTANTS = [   # (name, snippet, replacement, a check it must fail)
     ("rule_off", GATE, GATE.replace("if newly and", "if False and"), "back_standing"),
-    ("yday_list_counts_as_new", GATE, GATE.replace("if newly and rep and", "if rep and"), "keep_fresh_order_on_yday_list"),
+    ("no_yday_list_new", GATE, GATE.replace("if newly and rep and", "if rep and"), "keep_no_yday_list"),
+    ("yday_once_row_new", GATE, GATE.replace(' and p["mrn"] not in Y_ALL', ""), "keep_daily_once_asks"),
+    ("app_removed_unchecked", GATE, GATE.replace(" and app_removed(reg.p[pid])", ""), "keep_absent_newcomer"),
+    ("orphan_kept", "        del reg.p[k]", "        pass", "orphan_later_one_record"),
+    ("orphan_kept_rerun", "        del reg.p[k]", "        pass", "rerun_as_gone_no_orphan"),
+    ("signed_off_unset", '                old["signed_off"] = old.get("signed_off") or rem0', '                pass', "back_standing"),
+    ("so_gone_unset", 'old["so_gone"] = old.get("so_gone") or today\n                old["archived_reason"] = "readmitted as %s: back on the AS list',
+     'old["so_gone"] = None\n                old["archived_reason"] = "readmitted as %s: back on the AS list', "back_standing"),
     ("name_match_back", GATE, GATE.replace(' and how == "mrn"', ""), "keep_nomrn_name_match_asks"),
     ("lingering_orders_count", AFTER, ']}', "keep_lingering_once_asks"),
     ("order_on_removal_day_counts", AFTER, AFTER.replace("] > removal", "] >= removal"), "keep_new_order_on_removal_day_asks"),
-    ("yday_once_orders_ignored", "                                      for q in (p, Y_ALL.get(p.get(\"mrn\"))))):",
-     "                                      for q in (p, None))):", "back_once_repeat"),
     ("newer_removal_ignored", '                    and not _after((latest_removal(pid, extra) or [""])[0]', '                    and not False and _after((latest_removal(pid, extra) or [""])[0]',
      "keep_removed_again_asks"),
     ("rerun_new_record", 'new = next((k for k, x in reg.p.items() if x.get("readmitted_from") == pid and x.get("first_seen") == today), None)\n                if not new:\n                    new = reg.add(old["name"], old.get("mrn") or p["mrn"], today)',
