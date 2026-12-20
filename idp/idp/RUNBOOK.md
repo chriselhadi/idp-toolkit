@@ -328,7 +328,7 @@ by us?` item for them, and they stay off the ID list. The run writes one settled
 membership fact only (for `out/fixed.txt`): `not re-entered: <pid> removed in the app <dd/mm>, still tagged Cs ID
 (<doc> handoff): settled, no question, not on the ID list (Chris 19.12.2026)`. Adult rows: the AS order or update
 email evidence of the same patient is not asked either (Chris's call: an email line next to a stale tag stays silent).
-Today's question stays when a roster line names them, or on a new admission: a handoff row's own DOA, or the admission
+Today's question stays when a roster line names them, or on a new admission (since 20.12.2026 an AS newcomer by repeated orders is back with no question, below): a handoff row's own DOA, or the admission
 date of the patient's row on today's AS list (by MRN, or the record the AS step matched by name when the record has
 no MRN yet; for a Pediatrics row, the AS row with the row's MRN), on or after the removal day (a DOA on the removal day is a new
 admission). The DOA's year is read (also after a blank: `18/12 2026`, but only a
@@ -350,6 +350,25 @@ after that. A service list `patients[]` entry after the removal brings them back
 (`cs_id_offlist`, `signed off: ... still in ...`), unchanged. Pediatrics rows are matched to a removed record by
 MRN only; a person removed from the list who never had a record (no pid, and no MRN in a `removed[]` entry of this
 run) cannot be recognised and is still asked.
+
+**Removed patient new on the AS list: back, no question (Chris 20.12.2026, match.py).** A patient removed in the app
+on an earlier run (any removal the run knows, as above) who comes back NEW on today's AS list by repeated orders
+(`match.as_repeated`: a standing order, or two once-only orders of one drug on different days at most 2 days apart) goes
+back on the ID list with no question. New means absent from yesterday's AS list (match.py's newly: yesterday's once-only
+rows do not count), or on it but with a standing order that starts after the removal day. It is a NEW admission, as for
+a re-add in the app: the earlier record is closed (`superseded_by`, `archived_reason` `readmitted as <new pid>: back on
+the AS list <date> after removal in the app`) and a new pid opens (`readmitted_from`; its packet carries the `NEW
+ADMISSION after sign-off` line), added as any AS newcomer (`new on today's AS list, added (<pid>)`, (new) when no handoff
+row names them: the census (new) rule), with one settled line for `out/fixed.txt`: `re-entered: <new pid> back on the AS
+list after removal in the app <dd/mm> (Chris 20.12.2026)`. No `[membership]` run item: a roster line, an update email or
+a Cs ID row naming them the same day asks nothing (their evidence for the closed stay is dropped, and so is the `not
+re-entered: ... on today's roster` line), nor does an app plan note for the closed stay. A same-day re-run reuses the
+record its first run opened. Unchanged: a roster line alone, a Cs ID row alone (settled or asked, as above), a single
+dose, continuing orders already on yesterday's list (a standing order that started on or before the removal day, or a
+once-only dose), an AS row under another MRN, a removal today (`removed today ... kept off`), and a removal read this
+run that is newer than the record's (removed again: the question as before). Which rule wins: the AS newcomer re-add,
+whenever the repeated orders test passes; the Cs ID tag rule's question for an AS admission date on or after the removal
+day stays only where the orders test fails (a single dose).
 
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed
@@ -389,8 +408,9 @@ run) cannot be recognised and is still asked.
   together; without in/as_yday.json, the state's AS snapshot, which keeps each ONCE-ONLY order's drug, once,
   start and number: standing orders are left out to keep the state small) starting on DIFFERENT calendar dates at most 2 days apart (the same day is one dose event) (distinct: another order number, else another start date
   or description). A single once-only order stays in `census.single_dose` (`match.as_repeated`). Once-only
-  orders given day after day are added once (no daily `added` or (new)); for a patient removed in the app they
-  are one re-add question per removal.
+  orders given day after day are added once (no daily `added` or (new)); a patient removed in the app on an
+  earlier run who is new on the list by such orders comes back as a new admission, no question (Chris 20.12.2026,
+  below the Cs ID tag rule; before: one re-add question per removal).
 
 **Absence drop (Chris 10.12.2026, match.py: "drop every patient dropped from the app. Otherwise, yes, 2 runs").**
 A census patient on none of today's patient sources on 2 complete runs in a row is dropped on the second.

@@ -23,6 +23,10 @@ Removed with a Cs ID tag (Chris 19.12.2026): a patient removed in the app (now o
 a Cs ID / UC ID row in a handoff (adult or Pediatrics, by MRN) is settled: no question, one "not re-entered: ...
 settled" flag; a roster line or a new admission (a row's own DOA, or the AS admission date, on or after the removal
 day) keeps the question; a row with no known DOA is the same stay only within SAME_STAY_UNKNOWN_DAYS of the removal.
+Removed patient new on the AS list (Chris 20.12.2026): removed in the app on an earlier run and new on today's AS list by
+repeated orders (absent from yesterday's list, or a standing order started after the removal day): a new admission (new
+pid, readmitted_from; the earlier stay superseded_by), "re-entered: <pid> back on the AS list ...", no question. It wins
+over the Cs ID tag rule; that rule's AS admission date question stays only where the orders test fails.
 Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on the Pediatrics rows, left out when
 --ward-stats (parse_wards --stats) says that doc is missing or failed today, or was on the last run. --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
 keeps as_missing_days for the next delta.
@@ -1486,6 +1490,7 @@ def main():
     as_offlist = []  # OVERLAY_8 D8
     Y_MRNS = {q.get("mrn") for q in ((as_yday or {}).get("patients") or []) if not q.get("once_only")}  # 11.11.2026: once-only yesterday = new today
     reentered = {}
+    as_back = {}   # new pid -> the earlier stay, for a removed patient back new on the AS list (Chris 20.12.2026)
     as_adm_pid = {}   # pid -> the admission date of its row on today's AS list (as the AS loop matches it), Chris 19.12.2026
     Y_ALL = {q.get("mrn"): q for q in ((as_yday or {}).get("patients") or []) if isinstance(q, dict) and q.get("mrn")}
     as_added = set()   # MRNs added today as new on the AS list (repeated orders), for the census (new) rule below
@@ -1512,6 +1517,29 @@ def main():
             if newly and rep and pid in removed_today:
                 flags.append("removed today (%s) and new on today's AS list: kept off, re-enters when a later source names them" % pid)
                 continue
+            if rep and pid and pid not in removed_today and pid not in census and app_removed(reg.p[pid]) \
+                    and not mrn_differs(reg.p[pid].get("mrn"), p.get("mrn")) \
+                    and not _after((latest_removal(pid, extra) or [""])[0], reg.p[pid].get("removed_at") or (reg.p[pid].get("archived") or "") + "T00:00:00+02:00") \
+                    and (newly or any(str(o.get("valid_from") or "")[:10] > removal_date(reg.p[pid]) for o in p.get("orders") or [] if not o.get("once"))):
+                # Chris 20.12.2026: removed in the app, back NEW on the AS list by repeated orders (absent from yesterday's
+                # list, or a standing order started after the removal day): a new admission, no question (a removal read this
+                # run that is newer than the record's keeps them off: a question, as before). The earlier stay
+                # is closed as for a re-add in the app (above); a same-day re-run reuses the record its first run opened.
+                old, rem0 = reg.p[pid], removal_date(reg.p[pid])
+                new = next((k for k, x in reg.p.items() if x.get("readmitted_from") == pid and x.get("first_seen") == today), None)
+                if not new:
+                    new = reg.add(old["name"], old.get("mrn") or p["mrn"], today)
+                    reg.p[new]["aliases"] = list(old.get("aliases") or [])
+                    reg.p[new]["readmitted_from"] = pid
+                old["signed_off"] = old.get("signed_off") or rem0
+                old["superseded_by"] = new; old["so_gone"] = old.get("so_gone") or today
+                old["archived_reason"] = "readmitted as %s: back on the AS list %s after removal in the app" % (new, today)
+                evidence.pop(pid, None)   # a roster line or an email read before the AS list: no question for the closed stay
+                flags[:] = [f for f in flags if not (f.startswith("not re-entered: ") and "(%s) on today's roster" % pid in f)]
+                as_back[new] = pid
+                reentered[new] = "AS list: a new admission after removal in the app %s (earlier stay %s)" % (ddmm(rem0), pid)
+                flags.append("re-entered: %s back on the AS list after removal in the app %s (Chris 20.12.2026)" % (new, ddmm(rem0)))
+                pid, newly = new, True
             if newly and rep:  # OVERLAY_R
                 if not pid:
                     pid = reg.add(p["name"], p["mrn"], today)
@@ -1571,6 +1599,8 @@ def main():
             rec = touch(pid, p["name"], p["mrn"], p["room"], p["group"], "as", "", ["paeds"] if "paeds" in p.get("flags", []) else [])
             if pid in reentered:
                 rec["reentered"] = reentered[pid]
+            if pid in as_back:
+                rec["readmitted_from"] = as_back[pid]
             rec["as_orders"] = p["orders"]; rec["as_standing"] = p["standing_drugs"]; rec["as_once_only"] = p.get("once_only", False)
             rec["as_age"] = p.get("age"); rec["as_admission"] = p.get("admission_date"); rec["as_crcl"] = p.get("crcl")
             rec["as_age_mrn"] = p.get("mrn")
@@ -1751,7 +1781,7 @@ def main():
             pdc[n["pid"]] = n
     for pid in sorted(pdc):
         rec, n = reg.p[pid], pdc[pid]
-        if pid in removed_today or pid in settled or any(q.get("pid") == pid for q in member_q) or (pre_run.get(pid) or {}).get("asked_plan") == n["at"]:
+        if pid in removed_today or pid in settled or pid in as_back.values() or any(q.get("pid") == pid for q in member_q) or (pre_run.get(pid) or {}).get("asked_plan") == n["at"]:
             continue
         member_q.append({"kind": "plan_note", "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "", "at": n["at"],
                          "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
@@ -2277,6 +2307,8 @@ def main():
         if pid in pre_run and cur != pre_run[pid] and any(str(x.get("archived_reason") or "").startswith(APP_REMOVAL + (ABSENT_REASON,)) or
                                                           any(k.startswith("asked_") for k in x) for x in (cur, pre_run[pid])):
             r["run_prev"] = dict(pre_run[pid], _date=today)
+        elif pid in as_back:   # opened today by the AS newcomer rule (Chris 20.12.2026): a re-run starts with it off the list
+            r["run_prev"] = {"active": False, "archived": None, "archived_reason": "", "_date": today}
     jdump(state, os.path.join(a.out, "state_matched.json"))
     flags += reg.flags[len(flags) and 0:]  # registry flags gathered during matching
     seen = set(); fl = cap_phonetic([f for f in flags if not (f in seen or seen.add(f))])

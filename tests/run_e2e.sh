@@ -424,6 +424,9 @@ python3 "$T/tests/test_membership_rules.py" "$I" "$W/membership_rules" || fail m
 # ---------------- Removed patients with a Cs ID tag: no question, no ID list (Chris 19.12.2026); mutants; vs the code before it ----------------
 python3 "$T/tests/test_removed_csid.py" "$I" "$W/removed_csid" "$D1" "$D2" || fail removed_csid "tests/test_removed_csid.py failed"
 
+# ---------------- A removed patient new on the AS list returns without a question (Chris 20.12.2026); mutants; vs the code before it ----------------
+python3 "$T/tests/test_removed_as_readd.py" "$I" "$W/removed_as_readd" "$D1" "$D2" || fail removed_as_readd "tests/test_removed_as_readd.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
