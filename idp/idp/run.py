@@ -54,7 +54,8 @@ prep (after the morning gather; inputs under in/):
                  in/service_lists/*.json (every other service list file since the last run, when the folder exists) and
                  --edits in/edits.json (app 'Final note on leaving the ID list' edits): app removals stick; out/membership_q.json
                  -> one [membership] run item per app-removed patient named again today (re-add?; none for a same-stay Cs ID
-                 tag alone, Chris 19.12.2026) and a [note] for removal
+                 tag alone, Chris 19.12.2026; none for one new on the AS list by repeated orders,
+                 back as a new admission, Chris 20.12.2026) and a [note] for removal
                  entries read as absent (Chris 10.12.2026); a [note] "Dropped from the ID list (settled)" per patient
                  dropped after 2 complete runs absent from every patient source, and a [note] when a short or missing
                  source paused that count (Chris 10.12.2026)

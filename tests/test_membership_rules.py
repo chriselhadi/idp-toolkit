@@ -479,7 +479,8 @@ for n in (3, 4):
     np_ = added(o)
     ok("as_daily_once_only_not_added_again_d%d" % n, len(np_) == 1 and not has(o, "new on today's AS list, added")
        and not has(o, "AS once-only orders repeated") and o["pats"][np_[0]]["new"] is False, (o["flags"], o["census"]))
-# a patient removed in the app with once-only orders every day: one re-add question per removal, not one a day
+# a patient removed in the app with once-only orders every day: one re-add question per removal, not one a day (a patient
+# with any AS row yesterday, once-only rows included, is not new for the AS newcomer return of Chris 20.12.2026)
 prev_r, asked = "app_rm", []
 for n in (2, 3, 4):
     o = run_match("as_removed_daily_d%d" % n, prev_r, n, roster=RO,
@@ -495,7 +496,8 @@ o = run_match("archived_old", ARC, 1, roster=RO, wards=fill(1) + [OLD_ROW], extr
 ok("archived_removal_not_signed_off", "P0003" not in o["off"] and not has(o, "signed off") and not o["state"]["patients"]["P0003"].get("signed_off"),
    (o["off"], o["flags"]))
 
-# a patient removed in the app: repeated orders new on the list are a re-add question, never a way back
+# a patient removed in the app: repeated once-only orders (one of them on yesterday's list) are a re-add question, never a
+# way back (Chris 20.12.2026: a patient with an AS row yesterday is not new on the list)
 o = run_match("as_removed_repeat", "app_rm", 2, roster=RO, asl=[AK, as_pt(SO_NAME, "900003", "703", [order("Vanco", 2, once=True, no="G2")])],
               yday={"list_date": iso(1), "patients": [AK, as_pt(SO_NAME, "900003", "703", [order("Vanco", 1, once=True, no="G1")])]})
 ok("as_removed_repeat_kept_off", "P0003" not in o["census"] and [q["evidence"] for q in o["q"] if q.get("pid") == "P0003"] == ["as"], o["q"])

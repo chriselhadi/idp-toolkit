@@ -8,9 +8,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure (APP_ALL=1 lists
      fits more than one record removes nobody; the window (from the start of the last run's day); undated entries;
      the app final note
   2. removals from every service list file since the last run, a re-add in a later file, the final note
-  3. a removed patient stays off: a handoff Cs ID row, a new AS order, an update email or the roster line is ONE
-     [membership] question per record per run (the strongest evidence not asked yet for this removal); the re-add in
-     the app is the only way back
+  3. a removed patient stays off: a handoff Cs ID row, an update email or the roster line is ONE [membership]
+     question per record per run (the strongest evidence not asked yet for this removal); the ways back are the re-add
+     in the app and, since Chris 20.12.2026, new on the AS list by repeated orders (a new admission, no question:
+     tests/test_removed_as_readd.py)
   4. order independence (every order of the evidence), same-day re-run identity, memos over 3 days
 """
 import datetime as dt, itertools, json, os, shutil, subprocess, sys
@@ -293,8 +294,13 @@ def inputs(kinds, perm=0):
     kw["asl"] = list(itertools.permutations(kw["asl"]))[perm % len(list(itertools.permutations(kw["asl"])))]
     kw["wards"] = list(itertools.permutations(kw["wards"]))[perm % len(list(itertools.permutations(kw["wards"])))]
     return kw
+AS_BACK = lambda o: [p for p in o["census"] if o["state"]["patients"][p].get("readmitted_from") == "P0004"]   # Chris 20.12.2026
 for k in EV:
     o = run_match("ev_" + k, RM(), 0, **inputs([k]))
+    if k == "as":   # Chris 20.12.2026: new on the AS list by repeated orders: back as a new admission, no question
+        ok("ev_as_back_new_admission", "P0004" not in o["census"] and len(AS_BACK(o)) == 1 and not o["q"] and memo_inv(o, 0)
+           and o["state"]["patients"]["P0004"].get("superseded_by") == AS_BACK(o)[0], (o["census"], o["q"], o["flags"]))
+        continue
     qs = [q for q in o["q"] if q.get("pid") == "P0004"]
     ok("ev_%s_one_question_kept_off" % k, "P0004" not in o["census"] and [q["evidence"] for q in qs] == [k]
        and not any(f.startswith("re-entered: P0004") for f in o["flags"]) and memo_inv(o, 0)
@@ -304,9 +310,12 @@ ok("ev_question_wording", runmod.membership_item([q for q in out("ev_handoff")["
    out("ev_handoff")["q"])
 o = run_match("ev_none", RM(), 0)
 ok("ev_none_no_question", "P0004" not in o["census"] and not o["q"], o["q"])
-o = run_match("ev_all", RM(), 0, **inputs(list(EV)))
+o = run_match("ev_all", RM(), 0, **inputs([k for k in EV if k != "as"]))
 q0 = [q for q in o["q"] if q.get("pid") == "P0004"]
-ok("ev_all_strongest_one_question", [q["evidence"] for q in q0] == ["handoff"] and len(q0[0]["also"]) == 3, q0)
+ok("ev_all_strongest_one_question", [q["evidence"] for q in q0] == ["handoff"] and len(q0[0]["also"]) == 2, q0)
+o = run_match("ev_all_as", RM(), 0, **inputs(list(EV)))   # with the AS newcomer: back, no question (Chris 20.12.2026)
+ok("ev_all_with_as_back_no_question", not o["q"] and len(AS_BACK(o)) == 1 and "P0004" not in o["census"]
+   and not any("P0004) on today's roster" in f for f in o["flags"]), (o["q"], o["census"], o["flags"]))
 # order independence: every subset of 2 to 4 kinds of evidence, every order of the sources' lists
 n, bad = 0, []
 for size in (2, 3, 4):
@@ -316,8 +325,9 @@ for size in (2, 3, 4):
             n += 1
             o = run_match("perm_%d" % n, RM(), 0, **inputs(kinds, perm))
             keys.add(key(o))
-            want = min(kinds, key=match.EVIDENCE_ORDER.index)
-            if [q["evidence"] for q in o["q"] if q.get("pid") == "P0004"] != [want] or "P0004" in o["census"] or not memo_inv(o, 0):
+            want = [] if "as" in kinds else [min(kinds, key=match.EVIDENCE_ORDER.index)]   # AS newcomer: back (Chris 20.12.2026)
+            if [q["evidence"] for q in o["q"] if q.get("pid") == "P0004"] != want or "P0004" in o["census"] or not memo_inv(o, 0) \
+                    or len(AS_BACK(o)) != ("as" in kinds):
                 bad.append((kinds, perm, o["q"]))
         if len(keys) != 1:
             bad.append((kinds, "order-dependent"))
@@ -325,18 +335,20 @@ ok("perm_order_independent_one_question", not bad and n == 66, (n, bad[:4]))
 print("app removal permutations run: %d" % n)
 
 # ======================================================================= 4. same-day re-run, 3 days, the way back
-for tag in ("rm_today", "rm_older_file", "ev_roster", "ev_all", "ev_none"):
+for tag in ("rm_today", "rm_older_file", "ev_roster", "ev_all", "ev_all_as", "ev_none"):
     a0 = out(tag)
     ok("rerun_same_day_%s" % tag, key(rerun(tag, 0)) == key(a0), (key(a0), key(out(tag + "_rerun"))))
-# day 0 removed in the app; day 1 on the roster and new on the AS list: one question (AS); day 2 the same: one question
-# (roster, not asked yet); day 3 the same: none (both asked for this removal); day 4 re-added in the app: back
+# day 0 removed in the app; day 1 on the roster and in an update email: one question (email); day 2 the same:
+# one question (roster, not asked yet); day 3 the same: none (both asked for this removal); day 4 re-added in the app:
+# back (an AS newcomer is back without a question since Chris 20.12.2026: tests/test_removed_as_readd.py)
 d0 = run_match("days_0", P0(), 0, today_svc=svc(0, removed=[{"pid": "P0004", "removed_at": at(0, 7)}]))
-kw = inputs(["roster", "as"])
-d1 = run_match("days_1", "days_0", 1, roster=kw["roster"], asl=kw["asl"])
-d2 = run_match("days_2", "days_1", 2, roster=kw["roster"], asl=kw["asl"])
-d3 = run_match("days_3", "days_2", 3, roster=kw["roster"], asl=kw["asl"])
+kw = inputs(["roster"])
+EMD = lambda n: "=== %sT07:00:00Z\nMike Member back with fever, ID consulted again\n" % iso(n)   # the same line every day
+d1 = run_match("days_1", "days_0", 1, roster=kw["roster"], asl=kw["asl"], email=EMD(1))
+d2 = run_match("days_2", "days_1", 2, roster=kw["roster"], asl=kw["asl"], email=EMD(2))
+d3 = run_match("days_3", "days_2", 3, roster=kw["roster"], asl=kw["asl"], email=EMD(3))
 qk = lambda o: [q["evidence"] for q in o["q"] if q.get("pid") == "P0004"]
-ok("days_questions_once_per_kind", qk(d1) == ["as"] and qk(d2) == ["roster"] and qk(d3) == [] and all("P0004" not in o["census"] for o in (d0, d1, d2, d3))
+ok("days_questions_once_per_kind", qk(d1) == ["email"] and qk(d2) == ["roster"] and qk(d3) == [] and all("P0004" not in o["census"] for o in (d0, d1, d2, d3))
    and all(memo_inv(o, n) for n, o in enumerate((d0, d1, d2, d3))), [qk(o) for o in (d1, d2, d3)])
 ok("days_rerun_day2_same", key(rerun("days_2", 2)) == key(d2), (key(d2), key(out("days_2_rerun"))))
 d4 = run_match("days_4", "days_3", 4, roster=kw["roster"], asl=kw["asl"],
@@ -367,10 +379,12 @@ ok("ev_new_date_asks_again", [len(o["q"]) for o in (e0, e1, e2, e3)] == [1, 0, 1
 import recon  # noqa: E402
 k0, k2 = (recon.item_key("membership", "need", runmod.membership_item(o["q"][0])) for o in (e0, e2))
 ok("ev_recon_key_changes_with_the_date", k0 != k2, (runmod.membership_item(e0["q"][0]), runmod.membership_item(e2["q"][0])))
-a0 = run_match("ev_as_0", RM2(), 0, asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)])
-a1 = run_match("ev_as_1", "ev_as_0", 1, asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)], yday={"list_date": iso(0), "patients": [AK]})
-a2 = run_match("ev_as_2", "ev_as_1", 2, asl=[AK, as_pt("Mike Member", "800004", "712", ["Mero"], 2)], yday={"list_date": iso(1), "patients": [AK]})
-ok("ev_as_later_start_asks_again", [len(o["q"]) for o in (a0, a1, a2)] == [1, 0, 1], [o["q"] for o in (a0, a1, a2)])
+# Chris 20.12.2026: new on the AS list by repeated orders is back as a new admission (no question), and stays on
+MM = as_pt("Mike Member", "800004", "712", ["Vanco"], -1)
+a0 = run_match("ev_as_0", RM2(), 0, asl=[AK, MM])
+a1 = run_match("ev_as_1", "ev_as_0", 1, asl=[AK, MM], yday={"list_date": iso(0), "patients": [AK, MM]})
+ok("ev_as_back_then_stays", [len(o["q"]) for o in (a0, a1)] == [0, 0] and AS_BACK(a0) and AS_BACK(a0) == AS_BACK(a1)
+   and not any(f.startswith("re-entered:") for f in a1["flags"]), [(o["q"], o["census"]) for o in (a0, a1)])
 # a record removed by a fellow before this version (no removed_at): it sticks too, a question instead of the old re-entry
 OLD = lambda: dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(-20),
                                     archived_reason="removed by a fellow in the service list (%s)" % iso(-21)))
@@ -383,7 +397,7 @@ ok("ev_main_era_removal_sticks_asks", "P0004" not in o["census"] and [q["evidenc
 import random  # noqa: E402
 rng, bad, nseq = random.Random(7), [], 10
 for sq in range(nseq):
-    prev, events = P0(), []   # events: (time, 'rm' | 'add')
+    prev, events, back = P0(), [], None   # events: (time, 'rm' | 'add'); back: the removal an AS newcomer came back after
     for day in range(4):
         kinds = sorted(rng.sample(list(EV), rng.randint(0, 4)), key=match.EVIDENCE_ORDER.index)
         kw = inputs(kinds, rng.randint(0, 5))
@@ -391,6 +405,8 @@ for sq in range(nseq):
             kw["wards"] = [dict(w, text=w["text"].replace(dm(0), dm(day)), cells={"SYNTHESIS": w["cells"]["SYNTHESIS"].replace(dm(0), dm(day))}) for w in kw["wards"]]
         if kw.get("email"):
             kw["email"] = kw["email"].replace(iso(0), iso(day))
+        # the AS order starts today (after any earlier day's removal: Chris 20.12.2026, only orders after the removal count)
+        kw["asl"] = [dict(q, orders=[dict(o, valid_from=iso(day)) for o in q["orders"]]) if q.get("mrn") == "800004" else q for q in kw["asl"]]
         rm, pts = [], []
         for _ in range(rng.randint(0, 2)):
             t = at(day, rng.choice([5, 8, 11, 14]))
@@ -405,9 +421,12 @@ for sq in range(nseq):
                        **dict(kw, wards=list(reversed(kw["wards"])), asl=list(reversed(kw["asl"]))))
         rr = rerun(tag, day)
         last = max(events)[1] if events else "add"
+        # Chris 20.12.2026: new on the AS list after a removal on an earlier day (none newer today): back, a new admission
+        if "as" in kinds and events and last == "rm" and max(events)[0][:10] < iso(day):
+            back = max(events)
         cur = live_pid(o)   # Chris 16.12.2026: a re-add after a sign-off opens a new record; the patient is the newest one
         qs = [q for q in o["q"] if q.get("pid") == cur]
-        if (cur in o["census"]) != (last == "add"):
+        if (cur in o["census"]) != (last == "add" or back == max(events or [None])):
             bad.append((tag, "census", events[-3:], o["flags"][-4:]))
         if len(qs) > 1 or live_pid(o2) != cur or live_pid(rr) != cur or key(o, cur) != key(o2, cur) or key(o, cur) != key(rr, cur) \
                 or not memo_inv(o, day):

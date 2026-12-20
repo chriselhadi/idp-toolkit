@@ -261,7 +261,10 @@ def verdicts(R):
         "same_stay_flag": FLAG % (dm(-3), "Cs ID (floors handoff)") in s["flags"],
         "same_stay_signed_off_tracking_kept": len(so) == 1 and so[0].get("doc") == "signed off"
         and any(f.startswith("signed off: P0004 removed in the app") for f in s["flags"]),
-        "same_stay_as_silent": not g("same_stay_as")["q"] and FLAG % (dm(-3), "Cs ID (floors handoff)") in g("same_stay_as")["flags"],
+        # Chris 20.12.2026: new on the AS list by repeated orders wins: back as a new admission, no question, no settled line
+        "same_stay_as_back": not g("same_stay_as")["q"] and "P0004" not in g("same_stay_as")["census"]
+        and any(f.startswith("re-entered: ") and "back on the AS list after removal in the app %s" % dm(-3) in f for f in g("same_stay_as")["flags"])
+        and not any(f.startswith("not re-entered: P0004") for f in g("same_stay_as")["flags"]),
         "same_stay_email_silent": not g("same_stay_email")["q"],
         "roster_keeps_question": [q["evidence"] for q in g("same_stay_roster")["q"]] == ["handoff"]
         and not any(f.startswith("not re-entered: P0004 removed") for f in g("same_stay_roster")["flags"]),
@@ -348,7 +351,7 @@ MUTANTS = [   # (name, snippet, replacement, a check it must fail[, the file: ma
     ("same_stay_never", '"same_stay": same_stay(row, removal_date(reg.p[pid]), today),', '"same_stay": False,', "same_stay_silent"),
     ("doa_ignored", '"same_stay": same_stay(row, removal_date(reg.p[pid]), today),', '"same_stay": True,', "new_admission_keeps_question"),
     ("roster_exception_dropped", 'not any(e["kind"] == "roster" or (e["kind"] == "handoff"', 'not any(False or (e["kind"] == "handoff"', "roster_keeps_question"),
-    ("as_email_still_asked", 'if any(e.get("same_stay") for e in evs) and', 'if all(e.get("same_stay") for e in evs) and', "same_stay_as_silent"),
+    ("as_email_still_asked", 'if any(e.get("same_stay") for e in evs) and', 'if all(e.get("same_stay") for e in evs) and', "same_stay_email_silent"),
     ("peds_state_removals_off", "        if rm in app_rm and same_stay(", "        if False and same_stay(", "peds_same_stay_silent"),
     ("peds_doa_ignored", "if rm in app_rm and same_stay(row, app_rm[rm][1], today) \\",
      "if rm in app_rm and True \\", "peds_new_admission_asks"),
@@ -419,7 +422,8 @@ def tree_outputs(d):
 if OLD:
     DIFF_CASES = {   # no removed patient carries a Cs ID row (or the row is a new admission, which keeps the question)
         "roster": (RM, 0, {"roster": RO + "704 Mike Member CH\n"}),
-        "as": (RM, 0, {"asl": [AK, as_pt("Mike Member", "800004", "712", ["Vanco"], -1)]}),
+        # "as" (new on the AS list by repeated orders) left out: back without a question since Chris 20.12.2026
+        # (tests/test_removed_as_readd.py compares it with the code before that change)
         "email": (RM, 0, {"email": EM}),
         "none": (RM, 0, {}),
         "new_admission": (RM, 0, {"wards": [NEWADM()]}),
@@ -455,11 +459,12 @@ if OLD:
         dif = sorted(x for x in set(o) | set(n) if o.get(x) != n.get(x))
         print("DIFF vs %s (%s): %d files compared, %d differences" % (ref[:7], k, len(set(o) | set(n)), len(dif)))
         ok("d_%s_byte_identical" % k, not dif, dif)
-    # 3 chained days, each tree on its own state: a removal, then the roster and an AS order naming them (no Cs ID row)
+    # 3 chained days, each tree on its own state: a removal, then the roster and an update email naming them (no Cs ID
+    # row; an AS newcomer is back without a question since Chris 20.12.2026)
     for t, tree in (("old", OLD), ("new", I)):
         run_match(tree, "chain_%s_0" % t, RM(), 0)
         run_match(tree, "chain_%s_1" % t, "chain_%s_0" % t, 1, roster=RO + "704 Mike Member CH\n")
-        run_match(tree, "chain_%s_2" % t, "chain_%s_1" % t, 2, asl=[AK, as_pt("Mike Member", "800004", "712", ["Vanco"], 2)])
+        run_match(tree, "chain_%s_2" % t, "chain_%s_1" % t, 2, email=EM.replace(iso(0), iso(2)))
     for n_ in range(3):
         o, n = tree_outputs(os.path.join(W, "chain_old_%d" % n_, "o")), tree_outputs(os.path.join(W, "chain_new_%d" % n_, "o"))
         ok("d_chain_day%d_byte_identical" % n_, o and o == n, sorted(x for x in set(o) | set(n) if o.get(x) != n.get(x)))
