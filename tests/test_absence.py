@@ -548,8 +548,11 @@ ok("app_removal_after_drop_recorded", "P0002" not in o["census"] and match.app_r
 for k, kw in (("roster", dict(roster=RO + "702 Golf Will CH\n")),
               ("cs_id", dict(wards=fill(4) + [ward(GW, "702", "Cs ID (%s) febrile" % dm(4), consult=True)]))):
     o = run_match("app_after_drop_" + k, "app_after_drop", 4, **kw)
+    # a roster line is a question; a same-stay Cs ID tag alone is settled, no question (Chris 19.12.2026)
     ok("app_removal_after_drop_sticks_" + k, "P0002" not in o["census"] and not any(f.startswith("re-entered: P0002") for f in o["flags"])
-       and [q["kind"] for q in o["q"] if q.get("pid") == "P0002"] == ["readd"], (o["flags"], o["q"]))
+       and [q["kind"] for q in o["q"] if q.get("pid") == "P0002"] == (["readd"] if k == "roster" else [])
+       and (k == "roster" or any(f.startswith("not re-entered: P0002 removed in the app") and f.endswith("settled, no question, not on the ID list (Chris 19.12.2026)")
+                                 for f in o["flags"])), (o["flags"], o["q"]))
 
 # the removal read on the same run as a source naming the patient: one 'removed:' line, the archive date stays the drop day,
 # not 'off the list today'; the same as for an active patient (a roster line: nothing more; new on the AS list: kept off,

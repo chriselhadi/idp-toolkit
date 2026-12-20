@@ -421,6 +421,9 @@ python3 "$T/tests/test_gemini_autoclose.py" "$I" "$W/gemini_autoclose" "$W/stage
 # ---------------- Membership rules (Chris 16.12.2026): sign-off by app or plan text, signed off is not gone, AS newcomer, readmission ----------------
 python3 "$T/tests/test_membership_rules.py" "$I" "$W/membership_rules" || fail membership_rules "tests/test_membership_rules.py failed"
 
+# ---------------- Removed patients with a Cs ID tag: no question, no ID list (Chris 19.12.2026); mutants; vs the code before it ----------------
+python3 "$T/tests/test_removed_csid.py" "$I" "$W/removed_csid" "$D1" "$D2" || fail removed_csid "tests/test_removed_csid.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
