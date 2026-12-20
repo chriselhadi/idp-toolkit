@@ -405,6 +405,8 @@ for sq in range(nseq):
             kw["wards"] = [dict(w, text=w["text"].replace(dm(0), dm(day)), cells={"SYNTHESIS": w["cells"]["SYNTHESIS"].replace(dm(0), dm(day))}) for w in kw["wards"]]
         if kw.get("email"):
             kw["email"] = kw["email"].replace(iso(0), iso(day))
+        # the AS order starts today (after any earlier day's removal: Chris 20.12.2026, only orders after the removal count)
+        kw["asl"] = [dict(q, orders=[dict(o, valid_from=iso(day)) for o in q["orders"]]) if q.get("mrn") == "800004" else q for q in kw["asl"]]
         rm, pts = [], []
         for _ in range(rng.randint(0, 2)):
             t = at(day, rng.choice([5, 8, 11, 14]))
