@@ -106,9 +106,6 @@ def ABS():   # P0004 dropped for absence (not removed in the app)
 
 
 AS_ADM = lambda adm: dict(as_pt("Mike Member", "800004", "712", ["Vanco"], -9), admission_date=adm)   # on yesterday's list too
-# one once-only dose today (fails the repeated orders test): new on the list but no AS newcomer, so PR 73's AS admission
-# date rule decides (since Chris 20.12.2026 an AS newcomer by repeated orders is back: tests/test_removed_as_readd.py)
-AS_ADM1 = lambda adm: dict(AS_ADM(adm), once_only=True, orders=[{"drug": "Vanco", "freq": "once", "valid_from": iso(0), "once": True, "order_no": "S1"}])
 
 
 def run_match(tree, tag, state, day, roster=RO, wards=None, asl=None, email="", edits=None, yday=None):
@@ -194,8 +191,8 @@ CASES = {   # name -> (state, day, kwargs)
     "as_admission_old": (RM, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-9))], "yday": [AK, AS_ADM(iso(-9))]}),
     # a record with no MRN: its AS row (new on today's list, so the record takes no MRN from it) matched by name, as the
     # AS loop matches it
-    "nomrn_as_admission_new": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM1(iso(-1))]}),   # new on today's list: its MRN not yet on the record
-    "nomrn_as_admission_old": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM1(iso(-9))]}),   # new on today's list: its MRN not yet on the record
+    "nomrn_as_admission_new": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))]}),   # new on today's list: its MRN not yet on the record
+    "nomrn_as_admission_old": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-9))]}),   # new on today's list: its MRN not yet on the record
     # Pediatrics: an AS row with the row's MRN admitted after the removal is a new admission (asks); before: settled
     "peds_as_admission_new": (RM, 0, {"wards": [PEDS()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
     "peds_as_admission_old": (RM, 0, {"wards": [PEDS()], "asl": [AK, AS_ADM(iso(-9))], "yday": [AK, AS_ADM(iso(-9))]}),
@@ -226,7 +223,7 @@ CASES = {   # name -> (state, day, kwargs)
     # an AS row with the record's name but another MRN is another patient: no new admission from it (settled)
     "as_other_mrn": (RM, 0, {"wards": [SAME()], "asl": [AK, dict(AS_ADM(iso(-1)), mrn="800777")]}),
     # two AS rows matched to one record with no MRN: the newer admission date counts, whatever the order
-    "nomrn_two_as_rows": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM1(iso(-1)), dict(AS_ADM1(iso(-9)), mrn="")]}),
+    "nomrn_two_as_rows": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1)), dict(AS_ADM(iso(-9)), mrn="")]}),
     # dropped for absence (not an app removal) with a Pediatrics Cs ID row: not settled, asked
     "absent_peds": (ABS, 0, {"wards": [PEDS()]}),
     # the real Pediatrics parser (its DOA field), a DOA after the removal: asks
@@ -439,7 +436,7 @@ if OLD:
         "peds_unknown_doa_old": (OLDRM, 0, {"wards": [PEDS()]}),
         "as_admission_new": (RM, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
         "absent_peds": (ABS, 0, {"wards": [PEDS()]}),
-        "nomrn_as_admission_new": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM1(iso(-1))]}),   # new on today's list: its MRN not yet on the record
+        "nomrn_as_admission_new": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1))]}),   # new on today's list: its MRN not yet on the record
         "peds_as_admission_new": (RM, 0, {"wards": [PEDS()], "asl": [AK, AS_ADM(iso(-1))], "yday": [AK, AS_ADM(iso(-1))]}),
         "year_slip_old": (OLDRM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=Y(-220))]}),
         "space_year_new": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=SPY(0))]}),
@@ -451,7 +448,7 @@ if OLD:
         "time_not_year": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(0), doa=dm(0) + " 2130")]}),
         "peds_name_conflict": (RM, 0, {"wards": [dict(PEDS(), name="Zed Quillon")]}),
         "peds_superseded": (SUP, 0, {"wards": [PEDS()]}),
-        "nomrn_two_as_rows": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM1(iso(-1)), dict(AS_ADM1(iso(-9)), mrn="")]}),
+        "nomrn_two_as_rows": (NOMRN, 0, {"wards": [SAME()], "asl": [AK, AS_ADM(iso(-1)), dict(AS_ADM(iso(-9)), mrn="")]}),
         "stale_row": (RM, 0, {"wards": [ward("Mike Member", "712", "Cs ID / (%s) febrile" % dm(-9))]}),
         "nobody_removed_peds": (P0, 0, {"wards": [PEDS(mrn="800004")]}),
     }

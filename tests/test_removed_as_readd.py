@@ -2,13 +2,15 @@
 """A patient removed in the app who comes back NEW on the AS list returns without a question (Chris 20.12.2026),
 fictional data only.
 
-A patient removed in the app on an earlier run who is new on today's AS list by repeated orders (match.as_repeated: a
-standing order, or two once-only orders of one drug on different days at most 2 days apart), new meaning absent from
-yesterday's list (match.py's newly) or a standing order that starts after the removal day, is a NEW admission: a new
-pid (readmitted_from), the earlier stay closed (superseded_by), (new) on the ID list when no handoff row names them,
+A patient removed in the app on an earlier run who is new on today's AS list (absent from yesterday's list: match.py's
+newly, yesterday's once-only rows left out), matched by MRN, by repeated orders (match.as_repeated: a standing order,
+or two once-only orders of one drug on different days at most 2 days apart) that all start AFTER the removal day, is a
+NEW admission: a new pid (readmitted_from), the earlier stay closed (superseded_by), (new) on the ID list when no handoff row names them,
 one 're-entered: <pid> back on the AS list after removal in the app <dd/mm> (Chris 20.12.2026)' line, no [membership]
-question. Unchanged: a roster line alone, a Cs ID row alone (PR 73: settled or asked), a single dose, continuing orders
-already on yesterday's list, an AS row under another MRN, a removal today, a newer removal read this run.
+question. Unchanged: a roster line alone, a Cs ID row alone (PR 73: settled or asked), a single dose, anyone on
+yesterday's list (whatever new order starts), orders started on or before the removal day (lingering orders of the
+earlier stay), a match by name only (a record without an MRN, or another MRN), a removal today, a newer removal read
+this run.
 
 Usage: test_removed_as_readd.py <toolkit idp/idp dir> <workdir> [<e2e day-1 dir> <e2e day-2 dir>]
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "REMOVED AS READD TESTS OK".
@@ -96,6 +98,20 @@ def RM():   # P0004 removed in the app on an earlier run (day -3), off the list 
                                  archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=at(-3, 18)))
 
 
+def RM1():   # P0004 removed in the app yesterday (day -1)
+    return dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(0),
+                                 archived_reason="removed by a fellow in the service list (%s)" % iso(-1), removed_at=at(-1, 18)))
+
+
+def PLAN1():   # P0004 signed off by plan text yesterday (an app removal), still on the AS list throughout
+    return dict(P0(), P0004=dict(rec("Mike Member", "800004", active=False), archived=iso(0),
+                                 archived_reason="removed by a fellow in the app (plan note signed off %s)" % iso(-1), removed_at=at(-1, 10)))
+
+
+def NOMRN():   # P0004 removed in the app, a record with no MRN (opened from the roster)
+    return dict(RM(), P0004=dict(RM()["P0004"], mrn=""))
+
+
 def LISTED():   # P0004 still on the list (removed today in the cases that say so)
     return dict(P0(), P0004=rec("Mike Member", "800004"))
 
@@ -155,8 +171,6 @@ CASES = {   # name -> (state, day, kwargs)
     "back_standing": (RM, 0, {"asl": [AK, NEWCOMER]}),
     # two once-only orders of one drug on two days (yesterday's row and today's): repeated, back
     "back_once_repeat": (RM, 0, {"asl": [AK, MM(order("Vanco", 0, once=True, no="B2"))], "yday": [AK, MM(order("Vanco", -1, once=True, no="B1"))]}),
-    # on yesterday's list with an old standing order, today a new standing order started after the removal day: back
-    "back_fresh_order": (RM, 0, {"asl": [AK, MM(order("Vanco", -9), order("Mero", -1))], "yday": [AK, MM(order("Vanco", -9))]}),
     # a roster line and an update email read before the AS list: back, no question, no 'kept off' roster line
     "back_with_roster_email": (RM, 0, {"asl": [AK, NEWCOMER], "roster": RO + "704 Mike Member CH\n", "email": EM}),
     # a same-stay Cs ID row (PR 73 settles it alone): the AS newcomer wins, back
@@ -173,6 +187,20 @@ CASES = {   # name -> (state, day, kwargs)
     "keep_cs_id": (RM, 0, {"wards": [SAME]}),
     "keep_single_dose": (RM, 0, {"asl": [AK, MM(order("Cefazolin", 0, once=True, no="S1"))]}),
     "keep_continuing": (RM, 0, {"asl": [AK, MM(order("Vanco", -9))], "yday": [AK, MM(order("Vanco", -9))]}),
+    # on yesterday's list with an old standing order, today a new standing order started after the removal day: not new
+    # (Chris: a patient who "comes back new on the AS list"), the old behaviour
+    "keep_fresh_order_on_yday_list": (RM, 0, {"asl": [AK, MM(order("Vanco", -9), order("Mero", -1))], "yday": [AK, MM(order("Vanco", -9))]}),
+    # on the AS list throughout, signed off by plan text yesterday, an oral step down ordered today: no re-add
+    "keep_plan_signoff_stepdown": (PLAN1, 0, {"asl": [AK, MM(order("Vanco", -9), order("Amoxicillin", 0))], "yday": [AK, MM(order("Vanco", -9))]}),
+    # lingering once-only orders of the earlier stay (days -2 and -1, removal day -1), on both lists: the question as before
+    "keep_lingering_once": (RM1, 0, {"asl": [AK, MM(order("Vanco", -2, once=True, no="L1"), order("Vanco", -1, once=True, no="L2"))],
+                                     "yday": [AK, MM(order("Vanco", -2, once=True, no="L1"), order("Vanco", -1, once=True, no="L2"))]}),
+    # a standing order started before the removal (day -6), yesterday's row only a once-only dose: the question as before
+    "keep_old_standing": (RM1, 0, {"asl": [AK, MM(order("Vanco", -6))], "yday": [AK, MM(order("Vanco", -1, once=True, no="Y1"))]}),
+    # new on the list, a standing order started ON the removal day: no order after the removal, the question as before
+    "keep_new_order_on_removal_day": (RM, 0, {"asl": [AK, MM(order("Vanco", -3))]}),
+    # a record with no MRN and an AS newcomer of the same name under an MRN: matched by name only, the question as before
+    "keep_nomrn_name_match": (NOMRN, 0, {"asl": [AK, dict(NEWCOMER, mrn="800777")]}),
     # on yesterday's list: a standing order started ON the removal day is no order after the removal
     "keep_order_on_removal_day": (RM, 0, {"asl": [AK, MM(order("Vanco", -9), order("Mero", -3))], "yday": [AK, MM(order("Vanco", -9))]}),
     # on yesterday's list: a once-only dose today is no new standing order
@@ -220,7 +248,13 @@ def verdicts(R):
         "back_standing": back("back_standing") and s["pats"][n]["new"] is True and s["pats"][n].get("readmitted_from") == "P0004"
         and "NEW ADMISSION after sign-off: earlier stay P0004" in s["packets"],
         "back_once_repeat": back("back_once_repeat"),
-        "back_fresh_order": back("back_fresh_order", new_flag=False),
+        "keep_fresh_order_on_yday_list": kept("keep_fresh_order_on_yday_list"),
+        "keep_plan_signoff_stepdown": kept("keep_plan_signoff_stepdown"),
+        "keep_lingering_once_asks": kept("keep_lingering_once") and [q["evidence"] for q in g("keep_lingering_once")["q"]] == ["as"],
+        "keep_old_standing_asks": kept("keep_old_standing") and [q["evidence"] for q in g("keep_old_standing")["q"]] == ["as"],
+        "keep_new_order_on_removal_day_asks": kept("keep_new_order_on_removal_day")
+        and [q["evidence"] for q in g("keep_new_order_on_removal_day")["q"]] == ["as"],
+        "keep_nomrn_name_match_asks": kept("keep_nomrn_name_match") and [q["evidence"] for q in g("keep_nomrn_name_match")["q"]] == ["as"],
         "back_with_roster_email": back("back_with_roster_email")
         and not any(f.startswith("not re-entered:") and "P0004" in f for f in g("back_with_roster_email")["flags"]),
         "back_with_cs_id": back("back_with_cs_id") and not any(f.startswith("not re-entered: P0004") for f in g("back_with_cs_id")["flags"]),
@@ -252,17 +286,16 @@ for k, v in VN.items():
     ok("c_" + k, v, {c: (NEW[c].get("q"), NEW[c].get("back"), NEW[c].get("flags", [])[-4:]) for c in NEW})
 
 # ======================================================================= M mutants: each new branch is needed
-GATE = "            if rep and pid and pid not in removed_today and pid not in census and app_removed(reg.p[pid]) \\"
+GATE = '            if newly and rep and how == "mrn" and pid not in removed_today and pid not in census and app_removed(reg.p[pid]) \\'
+AFTER = 'and str(o.get("valid_from") or "")[:10] > removal_date(reg.p[pid])]}'
 MUTANTS = [   # (name, snippet, replacement, a check it must fail)
-    ("rule_off", GATE, GATE.replace("if rep and", "if False and"), "back_standing"),
-    ("newly_arm_off", "                    and (newly or any(", "                    and (False or any(", "back_once_repeat"),
-    ("fresh_order_arm_off", "and (newly or any(str(o.get(\"valid_from\")", "and (newly or False and any(str(o.get(\"valid_from\")", "back_fresh_order"),
-    ("fresh_order_on_removal_day", '[:10] > removal_date(reg.p[pid]) for o in p.get("orders") or [] if not o.get("once"))',
-     '[:10] >= removal_date(reg.p[pid]) for o in p.get("orders") or [] if not o.get("once"))', "keep_order_on_removal_day"),
-    ("fresh_order_once_counts", '[:10] > removal_date(reg.p[pid]) for o in p.get("orders") or [] if not o.get("once"))',
-     '[:10] > removal_date(reg.p[pid]) for o in p.get("orders") or [])', "keep_once_dose_on_yday_list"),
-    ("other_mrn_back", "                    and not mrn_differs(reg.p[pid].get(\"mrn\"), p.get(\"mrn\")) \\\n                    and not _after(",
-     "                    and not _after(", "keep_other_mrn_asks"),
+    ("rule_off", GATE, GATE.replace("if newly and", "if False and"), "back_standing"),
+    ("yday_list_counts_as_new", GATE, GATE.replace("if newly and rep and", "if rep and"), "keep_fresh_order_on_yday_list"),
+    ("name_match_back", GATE, GATE.replace(' and how == "mrn"', ""), "keep_nomrn_name_match_asks"),
+    ("lingering_orders_count", AFTER, ']}', "keep_lingering_once_asks"),
+    ("order_on_removal_day_counts", AFTER, AFTER.replace("] > removal", "] >= removal"), "keep_new_order_on_removal_day_asks"),
+    ("yday_once_orders_ignored", "                                      for q in (p, Y_ALL.get(p.get(\"mrn\"))))):",
+     "                                      for q in (p, None))):", "back_once_repeat"),
     ("newer_removal_ignored", '                    and not _after((latest_removal(pid, extra) or [""])[0]', '                    and not False and _after((latest_removal(pid, extra) or [""])[0]',
      "keep_removed_again_asks"),
     ("rerun_new_record", 'new = next((k for k, x in reg.p.items() if x.get("readmitted_from") == pid and x.get("first_seen") == today), None)\n                if not new:\n                    new = reg.add(old["name"], old.get("mrn") or p["mrn"], today)',

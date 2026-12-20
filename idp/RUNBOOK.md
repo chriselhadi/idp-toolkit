@@ -353,7 +353,10 @@ run) cannot be recognised and is still asked.
 on an earlier run (any removal the run knows, as above) who comes back NEW on today's AS list by repeated orders
 (`match.as_repeated`: a standing order, or two once-only orders of one drug on different days at most 2 days apart) goes
 back on the ID list with no question. New means absent from yesterday's AS list (match.py's newly: yesterday's once-only
-rows do not count), or on it but with a standing order that starts after the removal day. It is a NEW admission, as for
+rows do not count). The repeated orders test reads only orders that START AFTER the removal day (today's and yesterday's
+rows): an order of the earlier stay started on or before it never brings anyone back (a death or a discharge with
+lingering orders). The AS row must match the record by MRN: a match by name (a record without an MRN, or another MRN)
+keeps the question. It is a NEW admission, as for
 a re-add in the app: the earlier record is closed (`superseded_by`, `archived_reason` `readmitted as <new pid>: back on
 the AS list <date> after removal in the app`) and a new pid opens (`readmitted_from`; its packet carries the `NEW
 ADMISSION after sign-off` line), added as any AS newcomer (`new on today's AS list, added (<pid>)`, (new) when no handoff
@@ -362,9 +365,10 @@ list after removal in the app <dd/mm> (Chris 20.12.2026)`. No `[membership]` run
 a Cs ID row naming them the same day asks nothing (their evidence for the closed stay is dropped, and so is the `not
 re-entered: ... on today's roster` line), nor does an app plan note for the closed stay. A same-day re-run reuses the
 record its first run opened. Unchanged: a roster line alone, a Cs ID row alone (settled or asked, as above), a single
-dose, continuing orders already on yesterday's list (a standing order that started on or before the removal day, or a
-once-only dose), an AS row under another MRN, a removal today (`removed today ... kept off`), and a removal read this
-run that is newer than the record's (removed again: the question as before). Which rule wins: the AS newcomer re-add,
+dose, a patient on yesterday's AS list whatever new order starts (an oral step down after a sign-off by plan text stays
+off), repeated orders started on or before the removal day (the question as before), a match by name only (the
+question as before), a removal today (`removed today ... kept off`), and a removal read this run that is newer than
+the record's (removed again: the question as before). Which rule wins: the AS newcomer re-add,
 whenever the repeated orders test passes; the Cs ID tag rule's question for an AS admission date on or after the removal
 day stays only where the orders test fails (a single dose).
 

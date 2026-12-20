@@ -23,8 +23,8 @@ Removed with a Cs ID tag (Chris 19.12.2026): a patient removed in the app (now o
 a Cs ID / UC ID row in a handoff (adult or Pediatrics, by MRN) is settled: no question, one "not re-entered: ...
 settled" flag; a roster line or a new admission (a row's own DOA, or the AS admission date, on or after the removal
 day) keeps the question; a row with no known DOA is the same stay only within SAME_STAY_UNKNOWN_DAYS of the removal.
-Removed patient new on the AS list (Chris 20.12.2026): removed in the app on an earlier run and new on today's AS list by
-repeated orders (absent from yesterday's list, or a standing order started after the removal day): a new admission (new
+Removed patient new on the AS list (Chris 20.12.2026): removed in the app on an earlier run, new on today's AS list
+(absent from yesterday's), matched by MRN, by repeated orders that start after the removal day: a new admission (new
 pid, readmitted_from; the earlier stay superseded_by), "re-entered: <pid> back on the AS list ...", no question. It wins
 over the Cs ID tag rule; that rule's AS admission date question stays only where the orders test fails.
 Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on the Pediatrics rows, left out when
@@ -1517,13 +1517,15 @@ def main():
             if newly and rep and pid in removed_today:
                 flags.append("removed today (%s) and new on today's AS list: kept off, re-enters when a later source names them" % pid)
                 continue
-            if rep and pid and pid not in removed_today and pid not in census and app_removed(reg.p[pid]) \
-                    and not mrn_differs(reg.p[pid].get("mrn"), p.get("mrn")) \
+            if newly and rep and how == "mrn" and pid not in removed_today and pid not in census and app_removed(reg.p[pid]) \
                     and not _after((latest_removal(pid, extra) or [""])[0], reg.p[pid].get("removed_at") or (reg.p[pid].get("archived") or "") + "T00:00:00+02:00") \
-                    and (newly or any(str(o.get("valid_from") or "")[:10] > removal_date(reg.p[pid]) for o in p.get("orders") or [] if not o.get("once"))):
-                # Chris 20.12.2026: removed in the app, back NEW on the AS list by repeated orders (absent from yesterday's
-                # list, or a standing order started after the removal day): a new admission, no question (a removal read this
-                # run that is newer than the record's keeps them off: a question, as before). The earlier stay
+                    and as_repeated(*({"orders": [o for o in (q or {}).get("orders") or [] if isinstance(o, dict)
+                                                  and str(o.get("valid_from") or "")[:10] > removal_date(reg.p[pid])]}
+                                      for q in (p, Y_ALL.get(p.get("mrn"))))):
+                # Chris 20.12.2026: removed in the app, back NEW on the AS list (absent from yesterday's list) by repeated
+                # orders that all start after the removal day (lingering orders of the earlier stay never bring anyone
+                # back), matched by MRN: a new admission, no question. A name match, or a removal read this run that is
+                # newer than the record's, keeps them off: a question, as before. The earlier stay
                 # is closed as for a re-add in the app (above); a same-day re-run reuses the record its first run opened.
                 old, rem0 = reg.p[pid], removal_date(reg.p[pid])
                 new = next((k for k, x in reg.p.items() if x.get("readmitted_from") == pid and x.get("first_seen") == today), None)
