@@ -378,9 +378,10 @@ day stays only where the orders test fails (a single dose).
 email names a removed patient who has a newer record, the old record stays closed and the run writes one settled line, a
 membership fact only (for `out/fixed.txt`): `not re-entered: <old pid> an update email names a patient who already has the
 newer record <new pid>, settled, no question`. Newer: the record that replaced it (`superseded_by`, when still in the state),
-else one first seen later with the same MRN and no name conflict (`name_conflict`, the names and aliases of both). It holds
-when the newer record is itself off the list: that record alone is read for re-entry, under its own name or the old
-record's (an app removal: the re-add question, as above). Unchanged: a namesake with no MRN on
+else one first seen later with the same MRN and a like name (`NAME_MRN_SIM`, the names and aliases of both; a one-word name
+or alias never counts). The steps are followed to the end of the chain, or to the first live record: the settled line names
+that final record. It holds when the final record is itself off the list: that record alone is read for re-entry, under its
+own name or that of any earlier record of the chain (an app removal: the re-add question, as above). Unchanged: a namesake with no MRN on
 either side, an old record removed in the app (its re-add question), and the roster, AS list and handoff paths.
 
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**

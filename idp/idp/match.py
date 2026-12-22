@@ -1140,20 +1140,29 @@ def removal_date(rec):
 
 
 def newer_record(recs, pid):
-    """The newer record of the same patient as this removed one, on the list or not, else None (Chris 22.12.2026): the
-    record that replaced it (superseded_by, when still in the state), else one first seen later with the same MRN and no
-    name conflict (as Registry.find; the names and aliases of both). A namesake with no MRN on either side is never taken for the same patient."""
-    rec, k = recs[pid], pid
-    seen = set()
-    while recs[k].get("superseded_by") in recs and k not in seen:
-        seen.add(k); k = recs[k]["superseded_by"]
-    if k != pid:
-        return k
-    m = mrn_norm(rec.get("mrn"))
-    names = [rec.get("name") or ""] + [a for a in rec.get("aliases") or [] if len(name_tokens(a)) >= 2]   # a one-word alias proves nothing
-    hits = [k for k, x in recs.items() if m and mrn_norm(x.get("mrn")) == m and (x.get("first_seen") or "") > (rec.get("first_seen") or "")
-            and not all(name_conflict(n, x) for n in names)]
-    return max(hits, key=lambda k: (bool(recs[k].get("active")), recs[k]["first_seen"], k)) if hits else None
+    """The newest record of the same patient as this removed one, on the list or not, else None (Chris 22.12.2026). Step by
+    step to the end of the chain, or to the first live record: the record that replaced it (superseded_by, when still in
+    the state), else one first seen later with the same MRN and a like name (NAME_MRN_SIM, as Registry.find; the names
+    and aliases of two words or more of both), a live one first. No MRN on either side, or no such name: never the same."""
+    def names(x):
+        return [n for n in [x.get("name") or ""] + (x.get("aliases") or []) if len(name_tokens(n)) >= 2]
+    def step(rec):
+        if rec.get("superseded_by") in recs:
+            return rec["superseded_by"]
+        m = mrn_norm(rec.get("mrn"))
+        hits = [k for k, x in recs.items() if m and mrn_norm(x.get("mrn")) == m and (x.get("first_seen") or "") > (rec.get("first_seen") or "")
+                and any(name_sim(a, b) >= NAME_MRN_SIM for a in names(rec) for b in names(x))]
+        return max(hits, key=lambda k: (bool(recs[k].get("active")), recs[k]["first_seen"], k)) if hits else None
+    path = [pid]
+    while not recs[path[-1]].get("active"):
+        k = step(recs[path[-1]])
+        if k in path:   # records that lead to each other: one of them, the same from each, a record not replaced first
+            path.append(max(path[path.index(k):], key=lambda q: (not recs[q].get("superseded_by"), recs[q].get("first_seen") or "", q)))
+            break
+        if not k:
+            break
+        path.append(k)
+    return path[-1] if path[-1] != pid else None
 
 
 def latest_removal(pid, extra):

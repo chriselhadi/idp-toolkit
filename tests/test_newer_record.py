@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """An update email never reopens an old removed record when the patient has a newer one (Chris 22.12.2026), fictional data
-only. The newer record: the one that replaced it (superseded_by), else one first seen later with the same MRN and no name
-conflict; on the list or not. One settled line, no question about the old record. Everything else is as before.
+only. The newer record: the one that replaced it (superseded_by), else one first seen later with the same MRN and a like
+name, step by step to the end of the chain or the first live record; on the list or not. One settled line, no question about the old record. Everything else is as before.
 
 Usage: test_newer_record.py <toolkit idp/idp dir> <workdir> [<e2e day-1 dir> <e2e day-2 dir>]
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "NEWER RECORD TESTS OK".
@@ -82,6 +82,10 @@ FEVER = EM % (iso(0), "Mike Member back with fever, ID consulted again")
 OFF = dict(active=False, archived=iso(-3), archived_reason="signed off")
 OFF_APP = dict(OFF, archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=iso(-3) + "T09:00:00+00:00")
 MIKE_AS = {"asl": [AK, as_pt("Mike Member", "800004", -1, "712")]}
+MID = "Mike Member Zane Haddad"   # like "Mike Member" and like "Zane Haddad", which are not alike
+def chain3(mid, last): return dict(st(gone(), new(name="Zane Haddad", **last)), P0005=dict(gone(first_seen=iso(-8), **mid), name=MID))
+
+
 CASES = {   # name -> (records, inputs)
     # the newer record is on the list
     "email_superseded": (st(gone(**SUP), new(readmitted_from="P0004")), {"email": FEVER}),
@@ -107,6 +111,17 @@ CASES = {   # name -> (records, inputs)
     "email_chain": (dict(st(gone(mrn="", **dict(SUP, superseded_by="P0005")), new(mrn="")), P0005=gone(mrn="", first_seen=iso(-8), **SUP)),
                     {"email": FEVER}),
     "email_two_later": (dict(st(gone(), new(**OFF)), P0005=gone(first_seen=iso(-8))), {"email": FEVER}),
+    # three records off the list, the first and the last with names not alike: the email's old name counts for the last
+    "email_chain3_off": (chain3({}, OFF), {"email": FEVER}),
+    "email_chain3_app_removed": (chain3({}, OFF_APP), {"email": FEVER}),
+    "email_chain3_linked_off": (chain3({"superseded_by": "P0009"}, OFF), {"email": FEVER}),
+    # a live record is the end, whatever later record is off the list
+    "email_live_not_later": (dict(st(gone(), new(first=-8)), P0005=dict(gone(first_seen=iso(-5)), name="Mike Member Haddad")), {"email": FEVER}),
+    # the email carries only the old record's MRN, which the record that replaced it does not have
+    "email_old_mrn_off": (st(gone(**SUP), new(mrn="", **OFF)), {"email": EM % (iso(0), "MRN 800004 back with fever")}),
+    # a link to a record first seen earlier (each leads to the other), and two records that name each other: one comes back
+    "email_loop_off": (st(gone(superseded_by="P0009"), new(first=-40, **OFF)), {"email": FEVER}),
+    "email_loop_links_off": (st(gone(superseded_by="P0009"), new(superseded_by="P0004", **OFF)), {"email": FEVER}),
     # ---- unchanged (byte-identical to the code before)
     "keep_no_newer": (st(gone()), {"email": FEVER}),
     "keep_other_name_same_mrn": (st(gone(), new(name="Zane Orchard")), {"email": FEVER}),   # two patients: stays separate
@@ -115,6 +130,9 @@ CASES = {   # name -> (records, inputs)
     "keep_namesake_new_no_mrn": (st(gone(), new(mrn="")), {"email": FEVER}),
     "keep_namesake_no_mrns": (st(gone(mrn=""), new(mrn="")), {"email": FEVER}),
     "keep_one_word_alias": (st(gone(aliases=["Mike"]), new(name="Zane Orchard")), {"email": FEVER}),
+    "keep_one_word_alias_newer": (st(gone(), new(name="Zane Orchard", aliases=["Mike"])), {"email": FEVER}),
+    "keep_one_word_name": (st(gone(), new(name="Zane")), {"email": FEVER}),
+    "keep_one_word_name_old": (st(dict(gone(), name="Mike"), new(name="Zane Orchard")), {"email": EM % (iso(0), "MRN 800004 febrile")}),
     # the record it was readmitted as is no longer in the state (purged, no other record): as before
     "keep_successor_purged": (st(gone(**SUP)), {"email": FEVER}),
     # an email from before the old record's removal says nothing of the newer one, off the list earlier
@@ -126,6 +144,7 @@ CASES = {   # name -> (records, inputs)
     "keep_no_source": (st(gone(), new()), {}),
     "keep_app_removed": (st(gone(APP)), {"email": FEVER}),
     "keep_app_removed_newer": (st(gone(APP), new()), {"email": FEVER}),   # the re-add question, as before
+    "keep_app_removed_newer_off": (st(gone(APP), new(name="Mike Member Haddad", **OFF)), {"email": FEVER}),
     # the other sources, as before (a known limit, not this rule)
     "keep_as_row": (st(gone(), new()), MIKE_AS),
     "keep_roster": (st(gone(), new()), {"roster": RO + "712 Mike Member CH\n"}),
@@ -133,7 +152,7 @@ CASES = {   # name -> (records, inputs)
 }
 
 
-def run_match(tree, tag, recs, roster=RO, wards=(), asl=None, email=""):
+def run_match(tree, tag, recs, roster=RO, wards=(), asl=None, email="", timeout=None):
     """match.py on day 0: `recs` is the records, or the tag of an earlier run (a same-day re-run on its state)."""
     d = os.path.join(W, tag)
     os.makedirs(d)
@@ -148,7 +167,7 @@ def run_match(tree, tag, recs, roster=RO, wards=(), asl=None, email=""):
     f = lambda n: os.path.join(d, n)
     r = subprocess.run([sys.executable, os.path.join(tree, "match.py"), f("state.json"), f("as.json"), f("wards.json"), f("ams.json"), f("o"),
                         "--date", T0.strftime("%d.%m.%Y"), "--roster", f("roster.txt"), "--as-yday", f("yday.json"),
-                        "--allow-orphans", "--update-text", f("email.txt")], capture_output=True, text=True)
+                        "--allow-orphans", "--update-text", f("email.txt")], capture_output=True, text=True, timeout=timeout)
     ok("runs_" + tag, r.returncode == 0, r.stdout + r.stderr)
     qp = f("o/membership_q.json")
     cen = {p["pid"]: p for p in J(f("o/census.json"))["patients"]}
@@ -158,7 +177,8 @@ def run_match(tree, tag, recs, roster=RO, wards=(), asl=None, email=""):
 
 LINE = "not re-entered: P0004 an update email names a patient who already has the newer record P0009, settled, no question"
 REOPENED = ("keep_no_newer", "keep_other_name_same_mrn", "keep_other_mrn", "keep_namesake_old_no_mrn", "keep_namesake_new_no_mrn",
-            "keep_namesake_no_mrns", "keep_older_record", "keep_one_word_alias", "keep_successor_purged")
+            "keep_namesake_no_mrns", "keep_older_record", "keep_one_word_alias", "keep_one_word_alias_newer",
+            "keep_one_word_name", "keep_successor_purged")
 
 
 def verdict(k, o):
@@ -174,7 +194,9 @@ def verdict(k, o):
         return sorted(lines) == want and "P0005" not in o["census"] and "P0004" not in o["census"] and ("P0009" in o["census"]) != app \
             and asked == ([("P0009", "email")] if app else []) and back == (["P0009"] if k.endswith(("_off", "two_later")) else [])
     if k.startswith("keep_app_removed"):
-        return not lines and "P0004" not in o["census"] and asked == [("P0004", "email")]
+        return not lines and "P0004" not in o["census"] and asked == [("P0004", "email")] and not back
+    if k == "keep_one_word_name_old":
+        return not lines and "P0009" in o["census"] and back == ["P0004"]
     if k == "keep_email_before_old_removal":
         return o["census"] == ["P0001"] and not lines and not asked
     return not lines and (k not in REOPENED or ("P0004" in o["census"] and back == ["P0004"]))
@@ -192,13 +214,22 @@ for k in ("email_superseded", "email_same_mrn", "email_newer_app_removed"):
 MUTANTS = [   # (name, snippet, replacement, the case it must fail)
     ("rule_off", "newer = newer_record(reg.p, pid) if hit else None", "newer = None", "email_same_mrn"),
     ("line_without_hit", "newer = newer_record(reg.p, pid) if hit else None", "newer = newer_record(reg.p, pid)", "keep_signoff_line"),
-    ("link_ignored", "    if k != pid:\n        return k\n", "", "email_superseded_no_mrn"),
+    ("link_ignored", 'if rec.get("superseded_by") in recs:', "if False:", "email_superseded_no_mrn"),
+    ("one_hop", "        path.append(k)\n    return", "        path.append(k); break\n    return", "email_chain"),
+    ("one_hop_mrn", "        path.append(k)\n    return", "        path.append(k); break\n    return", "email_chain3_off"),
+    ("past_a_live_record", 'while not recs[path[-1]].get("active"):', "while True:", "email_live_not_later"),
+    ("live_not_first", "key=lambda k: (bool(recs[k].get(\"active\")), ", "key=lambda k: (", "email_live_not_later"),
+    ("no_loop_guard", "if k in path:", "if False:", "email_loop_off"),
+    ("loop_end_replaced", "(not recs[q].get(\"superseded_by\"), recs[q]", "(recs[q]", "email_loop_off"),
+    ("loop_end_differs", "path.append(max(path[path.index(k):], key=lambda q: (not", "path.append(min(path[path.index(k):], key=lambda q: (not", "email_loop_links_off"),
+    ("app_removed_passes_name", ' and not app_removed(rec) else None', " else None", "keep_app_removed_newer_off"),
+    ("mrn_not_passed", 'called[newer].append((rec.get("name") or "", rec.get("mrn"), ', 'called[newer].append((rec.get("name") or "", None, ', "email_old_mrn_off"),
     ("older_counts", ' and (x.get("first_seen") or "") > (rec.get("first_seen") or "")', " and x is not rec", "keep_older_record"),
-    ("name_conflict_ignored", "            and not all(name_conflict(n, x) for n in names)]", "            ]", "keep_other_name_same_mrn"),
-    ("old_alias_ignored", "for n in names)]", "for n in names[:1])]", "email_old_alias"),
-    ("one_word_alias_counts", " if len(name_tokens(a)) >= 2]   # a one-word", "]   # a one-word", "keep_one_word_alias"),
-    ("one_hop", 'while recs[k].get("superseded_by") in recs', 'if recs[k].get("superseded_by") in recs', "email_chain"),
-    ("oldest_picked", "return max(hits, key=lambda k: (bool(", "return min(hits, key=lambda k: (bool(", "email_two_later"),
+    ("name_ignored", "\n                and any(name_sim(a, b) >= NAME_MRN_SIM for a in names(rec) for b in names(x))]", "]", "keep_other_name_same_mrn"),
+    ("old_alias_ignored", "for a in names(rec) for b", "for a in names(rec)[:1] for b", "email_old_alias"),
+    ("newer_alias_ignored", "for b in names(x))]", "for b in names(x)[:1])]", "email_alias"),
+    ("one_word_counts", " if len(name_tokens(n)) >= 2]", "]", "keep_one_word_alias_newer"),
+    ("oldest_picked", "return max(hits, key=lambda k: (bool(", "return min(hits, key=lambda k: (bool(", "email_live_not_later"),
     ("settled_and_reopened", '"settled, no question" % (pid, newer))\n                continue', '"settled, no question" % (pid, newer))', "email_twice"),
     ("old_name_not_read", 'called[newer].append(', '[].append(', "email_old_name_off"),
     ("old_name_not_asked", 'any(names_line(l, n, m) for n, m in who)', 'names_line(l, *who[0])', "email_old_name_app_removed"),
@@ -212,7 +243,11 @@ for name, a, b, must in MUTANTS:
     mt = os.path.join(W, "mut_" + name)
     shutil.copytree(I, mt, ignore=shutil.ignore_patterns("__pycache__"))
     open(os.path.join(mt, "match.py"), "w", encoding="utf-8").write(SRC.replace(a, b))
-    ok("m_killed_" + name, not verdict(must, run_match(mt, "mutrun_" + name, CASES[must][0], **CASES[must][1])))
+    try:
+        alive = verdict(must, run_match(mt, "mutrun_" + name, CASES[must][0], **CASES[must][1], timeout=60))
+    except subprocess.TimeoutExpired:   # it never ends
+        alive = False
+    ok("m_killed_" + name, not alive)
 
 # ======================================================================= D against the code before this change
 ref = pinned_tree.BEFORE_NEWER_RECORD
