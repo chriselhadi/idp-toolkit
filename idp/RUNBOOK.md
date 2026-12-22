@@ -1094,6 +1094,6 @@ Every fact the five emails state is also in the IDP Feed in structured form; the
 ## Feed CrCl and Weight: the AS list only (Chris 22.12.2026)
 
 `Feed Patients` CrCl and Weight come from the patient's row of today's AS list (`in/as_today.json`, by MRN; weight in kg:
-grams converted, another unit such as LB left empty; over several rows the CrCl with the newest date in its text and the
+grams and pounds converted, 0 or another unit empty; only a list dated the run date counts; over several rows the CrCl with the newest date in its text and the
 weight of the newest order), never from the AMS block. No AS row today, an empty AS cell or a missing AS
 list: the cell is empty (the state keeps no AS CrCl or weight). Test: `tests/test_feed_as_facts.py`.

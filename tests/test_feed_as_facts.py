@@ -6,10 +6,10 @@ Usage: test_feed_as_facts.py <toolkit idp/idp dir> <workdir>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FEED AS FACTS TESTS OK" at the end.
 
   A  idp11 feed: the AS row (by MRN) wins over the AMS block; an empty AS cell, no AS row, a name match under another
-     MRN and an AS list missing today (even with a list file left in in/, or a delta of another list date) leave the cells empty; a departed patient still
+     MRN and an AS list missing today (even with a list file left in in/, or a list or delta of another date) leave the cells empty; a departed patient still
      on the AS list keeps them; the Meta note says so
-  B  parse_as: grams read in kg, kg or no unit as given, another unit empty; over a patient's rows the CrCl with the
-     newest date in its text and the weight of the newest order, an empty first row passed over
+  B  parse_as: grams and pounds read in kg, kg or no unit as given, 0 or another unit empty; over a patient's rows the CrCl with the
+     newest date in its text and the weight of the newest order, an empty first row or a 0 weight passed over
   M  mutants: the AMS block's CrCl or weight put back, the as_missing test dropped
   D  against the code before (pinned_tree.BEFORE_FEED_AS_FACTS): the same rows but for these two columns
 """
@@ -98,36 +98,77 @@ ok("a_as_missing_ignores_a_file_left_over", facts(feed(I, "missing", delta=missi
 ok("a_delta_of_another_list_date", facts(feed(I, "stale", delta=J("d_stale.json", {"computed": True, "today_date": "2026-12-21"}))) == NONE)
 ok("a_delta_of_this_list_or_not_computed", all(facts(feed(I, "d%d" % i, delta=J("d%d.json" % i, d))) == WANT for i, d in enumerate((
     {"computed": True, "today_date": D}, {"computed": False, "reason": "no earlier AS list in state"}))))
+OLD_LIST = J("as_old.json", dict(json.load(open(as_today)), list_date="2026-12-21"))   # yesterday's list, run today
+OLD_DELTAS = {"computed_against_an_earlier_day": {"computed": True, "yday_date": "2026-12-20", "today_date": "2026-12-21"},
+              "same_day_refused": {"computed": False, "reason": "same-day comparison refused: list 2026-12-21 vs baseline 2026-12-21"},
+              "no_baseline": {"computed": False, "reason": "no earlier AS list in state"}}
+for k, d in OLD_DELTAS.items():
+    ok("a_old_list_" + k, facts(feed(I, "old_" + k, OLD_LIST, J("d_%s.json" % k, d))) == NONE)
 ok("a_meta_note", "CrCl and Weight (kg) come from the AS list of the day only" in X.META_NOTE
    and "CrCl and weight come from the live AMS" not in X.META_NOTE)
 
 # ======================================================================= B the weight's unit
 HDR = ["MRN", "Patient Name", "Patient Weight", "Patient Weight Unit", "Description of Order", "Creatinine clearance"]
-tab = lambda w, u: parse_as.build_patients(parse_as.table_rows([HDR, ["900001", "Alpha Invented", w, u, "MEROPENEM IV", "80"]]))[0]
-ok("b_units", [tab(w, u)["weight_kg"] for w, u in (("70", "KG"), ("70", ""), ("1450", "G"), ("3120.0", "Grams"), ("", "G"), ("1,450", "G"), ("1450,5", "G"), ("150", "LB"))]
-   == ["70", "70", "1.45", "3.12", "", "1.45", "", ""] and tab("70", "KG")["crcl"] == "80")
-
-def rows2(*rs):
-    p = parse_as.build_patients(parse_as.table_rows([HDR + ["Valid From Date"]] + [["900001", "Alpha Invented", w, "KG", "MEROPENEM IV", c, v] for c, w, v in rs]))
-    return p[0]["crcl"], p[0]["weight_kg"]
-
-
 OLDER = "90.00  mL/min ( 19.12.2026 08:15 )"
-ok("b_later_row_differs", rows2((OLDER, "70", "19/12/2026"), (CX1, "72", "21/12/2026")) == (CX1, "72")
-   and rows2((CX1, "72", "21/12/2026"), (OLDER, "70", "19/12/2026")) == (CX1, "72"))
-ok("b_first_row_empty", rows2(("", "", "21/12/2026"), (CX2, "70", "19/12/2026")) == (CX2, "70"))
-ok("b_no_dates_first_non_empty", rows2(("80", "70", ""), ("81", "71", "")) == ("80", "70") and rows2(("", "", "")) == ("", ""))
+AT = "%s  mL/min ( %s )"
+
+
+def units(pa):
+    tab = lambda w, u: pa.build_patients(pa.table_rows([HDR, ["900001", "Alpha Invented", w, u, "MEROPENEM IV", "80"]]))[0]["weight_kg"]
+    return [tab(w, u) for w, u in (("70", "KG"), ("0.72", "KG"), ("70", ""), ("1450", "G"), ("3120.0", "Grams"), ("", "G"), ("1,450", "G"), ("1450,5", "G"),
+                                   ("150", "LB"), ("155.5", "lbs"), ("0", "KG"), ("0.00", ""), ("-5", "KG"), ("0", "LB"), ("11", "ST"))]
+
+
+def rows_cases(pa):
+    """{case: right?} over a patient's several rows, each (CrCl, weight, Valid From)."""
+    def r(*rs):
+        t = [HDR + ["Valid From Date"]] + [["900001", "Alpha Invented", w, "KG", "MEROPENEM IV", c, v] for c, w, v in rs]
+        p = pa.build_patients(pa.table_rows(t))[0]
+        return p["crcl"], p["weight_kg"]
+    nov, dec = (AT % ("50", "30.11.2026 09:00"), "70", "30/11/2026"), (AT % ("60", "01.12.2026 09:00"), "72", "01/12/2026")
+    early, late = AT % ("50", "21.12.2026 9:05"), AT % ("60", "21.12.2026 10:05")
+    two = AT % ("60", "21.12.2026 ), before ( 01.12.2026")
+    return {"later_row_differs": r((OLDER, "70", "19/12/2026"), (CX1, "72", "21/12/2026")) == (CX1, "72")
+                                 == r((CX1, "72", "21/12/2026"), (OLDER, "70", "19/12/2026")),
+            "first_row_empty": r(("", "", "21/12/2026"), (CX2, "70", "19/12/2026")) == (CX2, "70"),
+            "no_dates_first_non_empty": r(("80", "70", ""), ("81", "71", "")) == ("80", "70") and r(("", "", "")) == ("", ""),
+            "empty_then_undated": r(("", "", ""), ("80", "70", "")) == ("80", "70"),
+            "month_boundary": r(nov, dec) == r(dec, nov) == dec[:2],
+            "same_day_by_time": r((early, "", ""), (late, "", ""))[0] == r((late, "", ""), (early, "", ""))[0] == late
+                                and r((AT % ("50", "21.12.2026"), "", ""), (early, "", ""))[0] == early,
+            "newest_of_two_dates_in_a_text": r((OLDER, "", ""), (two, "", ""))[0] == two,
+            "zero_weight_never_wins": r(("", "70", "19/12/2026"), ("", "0", "21/12/2026"))[1] == "70"}
+
+
+ok("b_units", units(parse_as) == ["70", "0.72", "70", "1.45", "3.12", "", "1.45", "", "68", "70.5", "", "", "", "", ""], units(parse_as))
+for k, v in rows_cases(parse_as).items():
+    ok("b_" + k, v)
 
 # ======================================================================= M mutants
 SRC = open(os.path.join(I, "idp11.py"), encoding="utf-8").read()
 for name, a, b, kw in (("ams_crcl", 'asp.get("crcl") or ""', 'asp.get("crcl") or a(10)', {}),
                        ("ams_weight", 'asp.get("weight_kg") or ""', 'asp.get("weight_kg") or a(8)', {}),
+                       ("list_date", ' or (asl or {}).get("list_date") != a.date:', ":", {"asl": OLD_LIST, "delta": J("d_nb.json", OLD_DELTAS["no_baseline"])}),
                        ("as_missing", 'dl.get("as_missing") or dl', 'dl', {"delta": missing})):
     ok("m_once_" + name, SRC.count(a) == 1, SRC.count(a))
     mt = os.path.join(W, "mut_" + name)
     shutil.copytree(I, mt, ignore=shutil.ignore_patterns("__pycache__"))
     open(os.path.join(mt, "idp11.py"), "w", encoding="utf-8").write(SRC.replace(a, b))
     ok("m_killed_" + name, facts(feed(mt, "out_" + name, **kw)) != (NONE if kw else WANT))
+PSRC = open(os.path.join(I, "parse_as.py"), encoding="utf-8").read()
+for name, a, b in (("crcl_raw_date", "key=newest_date", 'key=lambda t: "".join(re.findall(r"[0-9.]{10}", t)[:1])'),
+                   ("valid_from_raw", 'ws = [(parse_date(r.get("valid_from", "")) or ""', 'ws = [(r.get("valid_from", "")'),
+                   ("min_date", 'return max(("%s %s"', 'return min(("%s %s"'),
+                   ("empty_crcl_kept", 'for r in rs if r.get("crcl"))', "for r in rs)"),
+                   ("no_time", "(parse_date(d), t.zfill(len(t) + (t.find(\":\") == 1)))", '(parse_date(d), "")'),
+                   ("zero_weight", 'if re.match(r"-|0+', 'if re.match(r"-|x0+')):
+    ok("m_once_" + name, PSRC.count(a) == 1, PSRC.count(a))
+    mp = os.path.join(W, "parse_as_%s.py" % name)
+    open(mp, "w", encoding="utf-8").write(PSRC.replace(a, b))
+    ms = importlib.util.spec_from_file_location("parse_as_" + name, mp)
+    mm = importlib.util.module_from_spec(ms)
+    ms.loader.exec_module(mm)
+    ok("m_killed_" + name, not all(rows_cases(mm).values()), rows_cases(mm))
 
 # ======================================================================= D only these two columns change
 OLD = pinned_tree.extract(_REPO, pinned_tree.BEFORE_FEED_AS_FACTS, os.path.join(W, "before_tree"))
