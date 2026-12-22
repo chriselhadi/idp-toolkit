@@ -596,10 +596,28 @@ if OLD:
     a_, b_ = rdays(OLD, "old"), rdays(I, "new")
     diff = sorted(k for k in a_ if a_[k] != b_[k])
     ok("g7_recon_days_identical", not diff and b"Unsolved with Gemini for 3 runs" in b_["2/recon.txt"], [(k, a_[k][:400], b_[k][:400]) for k in diff[:2]])
-    # build and post on the stage, no dispute
+    # build and post on the stage, no dispute; only Feed Patients CrCl and Weight and the Meta note changed since
+    # (Chris 22.12.2026), so only those are taken out, on every side
+    FEED_FILE = re.compile(r"(^|/)(feed_desired|ops|\d\d_feed_ops|schema_feed_ops|\d\d_feed_schema)\.json$")
+    note = lambda tk: json.loads(subprocess.run([PY, "-c", "import json, idp11; print(json.dumps(idp11.META_NOTE))"], cwd=tk,
+                                                capture_output=True, text=True, check=True).stdout)
+    NOTES = [note(OLD), note(I)]
+
+    def mask(o):
+        if isinstance(o, dict):
+            fp = str(o.get("range", "")).startswith("'Feed Patients'!A")
+            return {k: [pinned_tree._no_as_facts(r) if r and r[0] != "pid" else r for r in v]
+                    if (fp and k == "values") or k == "Feed Patients" else mask(v) for k, v in o.items()}
+        return [mask(x) for x in o] if isinstance(o, list) else ("(note)" if o in NOTES else o)
+
+    def without_as_facts(outs):
+        return {k: json.dumps(mask(json.loads(v))).encode() if FEED_FILE.search(k) else v for k, v in outs.items()}
+
     m1, m2, br = run_stage(OLD, P("d_main1")), run_stage(OLD, P("d_main2")), run_stage(I, P("d_branch"))
     for st in ("build", "post"):
-        mo, m2o, bo = m1[st][1], m2[st][1], br[st][1]
+        raw = sorted(k for k in set(m1[st][1]) | set(br[st][1]) if m1[st][1].get(k) == m2[st][1].get(k) != br[st][1].get(k))
+        ok("g7_%s_only_feed_files_differ_unfiltered" % st, all(FEED_FILE.search(k) for k in raw), raw)
+        mo, m2o, bo = (without_as_facts(x[st][1]) for x in (m1, m2, br))
         noisy = {k for k in set(mo) | set(m2o) if mo.get(k) != m2o.get(k)}
         dif = sorted(k for k in set(mo) | set(bo) if k not in noisy and mo.get(k) != bo.get(k))
         print("DIFF vs %s (%s): %d files compared, %d left out (%s), %d differences"

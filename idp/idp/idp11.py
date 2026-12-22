@@ -103,7 +103,7 @@ REVIEW_REPLIES = ("accepted", "rejected", "partly")
 SCHEMA_VERSION = "8"        # bump whenever any header of IDP Feed or of the register changes; never rename a header without it
 META_NOTE = ("Open a register block for a pid on its FIRST morning in Feed Patients (Status Active), not at discharge. "
              "AMS block = sheet!first row of a hand-made block in the AMS workbook for the same admission: reconcile into "
-             "that admission, never a second block. Age comes from the pharmacy AS list (by MRN; the AMS block's age only when the AS list has none); admission date, CrCl and weight come from the live AMS workbook block; read that block there for the "
+             "that admission, never a second block. Age comes from the pharmacy AS list (by MRN; the AMS block's age only when the AS list has none); admission date comes from the AS list, else that block; CrCl and Weight (kg) come from the AS list of the day only, empty when it has no row for the patient, never from the AMS block; read that block there for the "
              "other AMS columns. Status: Active | Off service dd/mm/yy (off the ID list, still seen by a source) | Discharged dd/mm/yy (no source shows the patient: "
              "finalise the block) | Watch dd/mm/yy (block final, late cultures still arriving). Late = Y: result final "
              "after discharge. A pid whose rows are cleared has left the feed. Gemini Review: write your daily assessment in "
@@ -511,8 +511,10 @@ def fill_none_documented(row):
     return row
 
 
-def build(state, census, ams, cx, today, infeed=(), backlog=10):
+def build(state, census, ams, cx, today, infeed=(), backlog=10, as_today=None):
+    from match import mrn_norm
     rows = {t: [] for t in TABS}
+    as_row = {mrn_norm(p.get("mrn")): p for p in (as_today or {}).get("patients") or [] if mrn_norm(p.get("mrn"))}
     cen = {p["pid"]: p for p in census.get("patients", [])}
     amsb = dict((ams or {}).get("patients") or {})
     ol = (ams or {}).get("off_list") or {}
@@ -560,6 +562,8 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10):
         b = (amsb.get(pid) or {}).get("rows") or []
         r0 = b[0] if b else []
         a = lambda i: (r0[i] if len(r0) > i and r0[i] is not None else "")
+        # Chris 22.12.2026: by MRN; no AS row today = empty, never the AMS block's value (the state keeps no AS value)
+        asp = as_row.get(mrn_norm(rec.get("mrn") or c.get("mrn") or c.get("as_age_mrn"))) or {}
         issues = sy.get("issues") or []
         vit = sy.get("vitals") or []
         loc = (amsb.get(pid) or {}).get("location") or {}
@@ -567,7 +571,7 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10):
         rows["Feed Patients"].append([pid, rec.get("mrn") or c.get("mrn") or (a(5) if str(a(5)).isdigit() else ""),
             rec.get("name") or c.get("name", ""), status, c.get("room") or sy.get("_room", ""), c.get("fellow") or sy.get("_fellow", ""),
             "Y" if "uc" in (c.get("tags") or sy.get("_tags") or []) else "", ddmm(rec.get("first_seen")), ddmm(rec.get("last_seen")),
-            feed_age(c, a(6)), (ddmm(c["as_admission"]) if c.get("as_admission") else (a(11) or I_current_doa(sy.get("one_liner"), rec.get("first_seen")) or "")), a(10), a(8), sy.get("one_liner", ""), " ; ".join(i.get("dx", "") for i in issues),
+            feed_age(c, a(6)), (ddmm(c["as_admission"]) if c.get("as_admission") else (a(11) or I_current_doa(sy.get("one_liner"), rec.get("first_seen")) or "")), asp.get("crcl") or "", asp.get("weight_kg") or "", sy.get("one_liner", ""), " ; ".join(i.get("dx", "") for i in issues),
             " ; ".join(sy.get("id_plan") or []), vit[0] if vit else "", " ; ".join(vit[1:]), sy.get("micro_recap", ""),
             " ; ".join(sy.get("pendings") or []), " ; ".join(sy.get("conflicts") or []), amsloc,
             " ; ".join(sy.get("im_detail") or []), " ; ".join(sy.get("steroids") or []), " ; ".join(sy.get("devices") or []),
@@ -891,7 +895,12 @@ def cmd_feed(a):
     state, census = jload(a.state), jload(a.census) or {"patients": []}
     ams, cx = jload(a.ams_blocks), jload(a.cultures) or {"specimens": []}
     pnow0 = raw_values(os.path.join(a.nowdir, "patients.json"))
-    desired = build(state, census, ams, cx, a.date, {r[0] for r in pnow0[1:] if r}, a.backlog)
+    # only a list dated the run date counts: an old list file left in in/ never fills CrCl and Weight on a new date (an
+    # uncomputed delta, as on a first run, names no date, so the list's own date decides)
+    asl, dl = jload(getattr(a, "as_today", None)), jload(getattr(a, "delta", None)) or {}
+    if dl.get("as_missing") or dl.get("today_date") not in (None, (asl or {}).get("list_date")) or (asl or {}).get("list_date") != a.date:
+        asl = None
+    desired = build(state, census, ams, cx, a.date, {r[0] for r in pnow0[1:] if r}, a.backlog, asl)
     today = dmy(a.date)
     ops, changes, summary = [], [], []
     pnow = raw_values(os.path.join(a.nowdir, "patients.json"))
