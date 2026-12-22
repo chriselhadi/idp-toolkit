@@ -1141,17 +1141,18 @@ def removal_date(rec):
 
 def newer_record(recs, pid):
     """The newer record of the same patient as this removed one, on the list or not, else None (Chris 22.12.2026): the
-    record that replaced it (superseded_by), else one first seen later with the same MRN and no name conflict (as
-    Registry.find). A namesake with no MRN on either side is never taken for the same patient."""
+    record that replaced it (superseded_by, when still in the state), else one first seen later with the same MRN and no
+    name conflict (as Registry.find; the names and aliases of both). A namesake with no MRN on either side is never taken for the same patient."""
     rec, k = recs[pid], pid
     seen = set()
-    while (recs.get(k) or {}).get("superseded_by") and k not in seen:
+    while recs[k].get("superseded_by") in recs and k not in seen:
         seen.add(k); k = recs[k]["superseded_by"]
     if k != pid:
         return k
     m = mrn_norm(rec.get("mrn"))
+    names = [rec.get("name") or ""] + [a for a in rec.get("aliases") or [] if len(name_tokens(a)) >= 2]   # a one-word alias proves nothing
     hits = [k for k, x in recs.items() if m and mrn_norm(x.get("mrn")) == m and (x.get("first_seen") or "") > (rec.get("first_seen") or "")
-            and not name_conflict(rec.get("name") or "", x)]
+            and not all(name_conflict(n, x) for n in names)]
     return max(hits, key=lambda k: (bool(recs[k].get("active")), recs[k]["first_seen"], k)) if hits else None
 
 
@@ -1474,6 +1475,11 @@ def main():
             touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
     # A removed patient re-enters (no longer frozen) when a source dated after the removal names them for ID:
     # an update email here, the AS list and the handoff Cs ID / UC ID rows below (an app removal: a question instead).
+    called = {pid: [(rec.get("name") or "", rec.get("mrn"), "")] for pid, rec in reg.p.items()}   # (name, MRN, off the list since)
+    for pid, rec in reg.p.items():   # an email that names a closed old record speaks of the newer one (Chris 22.12.2026)
+        newer = newer_record(reg.p, pid) if rec.get("archived") and not rec.get("active") and not app_removed(rec) else None
+        if newer:
+            called[newer].append((rec.get("name") or "", rec.get("mrn"), rec["archived"]))
     for pid, rec in reg.p.items():
         if pid in census or rec.get("active") or not rec.get("archived") or pid in removed_today:
             continue
@@ -1482,23 +1488,24 @@ def main():
         for em in emails:
             if em["ts"][:10] <= rec["archived"]:
                 continue
+            who = [(n, m) for n, m, off in called[pid] if em["ts"][:10] > off]
             if app_removed(rec):
                 # evidence for a re-add: every line naming them that is not a sign-off line, asked as before (a line that
                 # also says discharged or removed is shown as it is: it may tell of a readmission). Each line is keyed by
                 # its text alone, so the same text never asks twice, whatever its date or its place in the email
                 for li, l in enumerate(em["text"].splitlines()):
-                    if l.strip() and not SIGNOFF.search(l) and names_line(l, rec.get("name") or "", rec.get("mrn")):
+                    if l.strip() and not SIGNOFF.search(l) and any(names_line(l, n, m) for n, m in who):
                         evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"][:10], "h": line_hash(l), "pos": (em["ts"], li),
                                                              "src": "update email%s" % ("" if em.get("undated") else " of " + _dmon(em["ts"])),
                                                              "text": _quote(l, None),
                                                              "detail": 'update email%s: "%s"' % ("" if em.get("undated") else " of " + _dmon(em["ts"]), _quote(l))})
                 continue
-            hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"))
+            hit = next((h for h in (named_for_id(em["text"], n, m) for n, m in who) if h), None)
             newer = newer_record(reg.p, pid) if hit else None
             if newer:   # Chris 22.12.2026: an update email never reopens an old record when the patient has a newer one
                 flags.append("not re-entered: %s an update email names a patient who already has the newer record %s, "
                              "settled, no question" % (pid, newer))
-                break
+                continue
             if hit:
                 prev = rec.get("synth", {})
                 pr = parse_line_room(hit) or (prev.get("_room"), prev.get("_group"))
