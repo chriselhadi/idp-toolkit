@@ -28,7 +28,8 @@ Removed patient new on the AS list (Chris 20.12.2026): removed in the app on an 
 pid, readmitted_from; the earlier stay superseded_by), "re-entered: <pid> back on the AS list ...", no question. It wins
 over the Cs ID tag rule; that rule's AS admission date question stays only where the orders test fails.
 Newer record (Chris 22.12.2026): an update email never reopens a removed record when the patient has a newer one
-(newer_record), on the list or not: one settled "not re-entered: ..." line. The other sources are as before.
+(newer_record), on the list or not: one settled "not re-entered: ..." line. A roster line, AS row or handoff row that
+matches the old record goes to the newer one (Registry.newest).
 Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on the Pediatrics rows, left out when
 --ward-stats (parse_wards --stats) says that doc is missing or failed today, or was on the last run. --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
 keeps as_missing_days for the next delta.
@@ -96,12 +97,12 @@ class Registry:
                 if rec.get("mrn") and rec["mrn"] == mrn:
                     # MRN + phonetic name (02.11.2026): a shared MRN under a different name is flagged, not merged
                     if max(name_sim(name, a) for a in [rec["name"]] + rec.get("aliases", [])) >= NAME_MRN_SIM or len(name_tokens(name)) < 2:
-                        return pid, "mrn"
+                        return self.newest(pid, mrn), "mrn"
                     self.flags.append("MRN %s carries '%s' but %s is %s: not merged, check the MRN" % (mrn, name, pid, rec["name"]))
                     return None, None
         for pid, rec in live:
             if nn and nn in [norm_name(a) for a in [rec["name"]] + rec.get("aliases", [])]:
-                return pid, "name"
+                return self.newest(pid, mrn), "name"
         toks = name_tokens(name)
         best, score = None, 0.0
         for pid, rec in live:
@@ -116,10 +117,23 @@ class Registry:
                     best, score = pid, j
         self.last_score = score  # OVERLAY_6 4o
         if best and score >= 0.5 and len(toks) >= 2:
+            best = self.newest(best, mrn)
             self.flags.append("close match: '%s' -> %s (%s), jaccard %.2f: accepted, check" % (name, best, self.p[best]["name"], score))
             return best, "close"
         self.phonetic_candidates(name, mrn, age, sex)
         return None, None
+
+    def newest(self, pid, mrn):
+        """The record a source's row goes to once it matched `pid`: the patient's newer record (newer_record), else pid
+        (Chris 22.12.2026). Never a closed stay, nor for a row whose own MRN is another patient's; and app removals stick:
+        an old record removed in the app gives way only to a live record, or to one removed in the app no earlier."""
+        new, old = newer_record(self.p, pid), self.p[pid]
+        rec = self.p.get(new)
+        if not rec or rec.get("superseded_by") or mrn_differs(mrn, rec.get("mrn")):
+            return pid
+        if app_removed(old) and not rec.get("active") and not (app_removed(rec) and removal_date(rec) >= removal_date(old)):
+            return pid
+        return new
 
     def phonetic_candidates(self, name, mrn=None, age=None, sex=None):
         """Chris 08.12.2026, phonetic names: FLAG ONLY (second review of PR 54: a link by sound risks attributing one
@@ -1143,7 +1157,8 @@ def newer_record(recs, pid):
     """The newest record of the same patient as this removed one, on the list or not, else None (Chris 22.12.2026). Step by
     step to the end of the chain, or to the first live record: the record that replaced it (superseded_by, when still in
     the state), else one first seen later with the same MRN and a like name (NAME_MRN_SIM, as Registry.find; the names
-    and aliases of two words or more of both), a live one first. No MRN on either side, or no such name: never the same."""
+    and aliases of two words or more of both), a live one first. No MRN on either side, or no such name: never the same.
+    A record neither live nor archived (opened by this day's first run, off the list for the re-run) does not count."""
     def names(x):
         return [n for n in [x.get("name") or ""] + (x.get("aliases") or []) if len(name_tokens(n)) >= 2]
     def step(rec):
@@ -1151,6 +1166,7 @@ def newer_record(recs, pid):
             return rec["superseded_by"]
         m = mrn_norm(rec.get("mrn"))
         hits = [k for k, x in recs.items() if m and mrn_norm(x.get("mrn")) == m and (x.get("first_seen") or "") > (rec.get("first_seen") or "")
+                and (x.get("active") or x.get("archived"))
                 and any(name_sim(a, b) >= NAME_MRN_SIM for a in names(rec) for b in names(x))]
         return max(hits, key=lambda k: (bool(recs[k].get("active")), recs[k]["first_seen"], k)) if hits else None
     path = [pid]

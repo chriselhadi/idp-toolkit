@@ -333,7 +333,7 @@ MUTANTS = [   # (name, snippet, replacement, a check it must fail)
     ("no_yday_list_new", GATE, GATE.replace("if newly and rep and", "if rep and"), "keep_no_yday_list"),
     ("yday_once_row_new", GATE, GATE.replace(' and p["mrn"] not in Y_ALL', ""), "keep_daily_once_asks"),
     ("app_removed_unchecked", GATE, GATE.replace(" and app_removed(reg.p[pid])", ""), "keep_absent_newcomer"),
-    ("orphan_kept", "        del reg.p[k]", "        pass", "orphan_later_one_record"),
+    # (the later days hold one record with or without this deletion since Registry.newest passes over such a record)
     ("orphan_kept_rerun", "        del reg.p[k]", "        pass", "rerun_as_gone_no_orphan"),
     ("signed_off_unset", '                old["signed_off"] = old.get("signed_off") or rem0', '                pass', "back_standing"),
     ("so_gone_unset", 'old["so_gone"] = old.get("so_gone") or today\n                old["archived_reason"] = "readmitted as %s: back on the AS list',

@@ -384,7 +384,18 @@ else one first seen later with the same MRN and a like name (`NAME_MRN_SIM`, the
 or alias never counts). The steps are followed to the end of the chain, or to the first live record: the settled line names
 that final record. It holds when the final record is itself off the list: that record alone is read for re-entry, under its
 own name or that of any earlier record of the chain (an app removal: the re-add question, as above). Unchanged: a namesake with no MRN on
-either side, an old record removed in the app (its re-add question), and the roster, AS list and handoff paths.
+either side, and an old record removed in the app (its re-add question).
+
+**Newer record: a roster line, AS row or handoff row goes to it too (Chris 22.12.2026, match.py `Registry.newest`).** When
+one of these rows matches an old record off the list (`Registry.find`: MRN, exact name or close name), it goes to the
+patient's newer record (`newer_record`, above), so one patient never holds two pids: a live newer record takes the row; one
+off the list re-enters by the rules above, under its own pid (an app removal: the question, or a new pid when back new on
+the AS list, PR 74's rule on that record). The old record keeps the row when: the row's MRN is not the newer record's (a
+namesake); the chain ends on a closed stay whose successor is no longer in the state; or the old record was removed in the
+app and the newer one is off the list for another reason, or was removed in the app earlier (an app removal sticks: the
+question about the old pid, or a new pid). An MRN shared by two names that are not alike stays two patients. Known limits: a
+namesake with no MRN on either side can still match the old record; a handoff row under the old spelling adds no text to the
+newer record's packet when the two names score under 0.5.
 
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed
