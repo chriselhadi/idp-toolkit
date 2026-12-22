@@ -6,9 +6,10 @@ Usage: test_feed_as_facts.py <toolkit idp/idp dir> <workdir>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FEED AS FACTS TESTS OK" at the end.
 
   A  idp11 feed: the AS row (by MRN) wins over the AMS block; an empty AS cell, no AS row, a name match under another
-     MRN and an AS list missing today (even with a list file left in in/) leave the cells empty; a departed patient still
+     MRN and an AS list missing today (even with a list file left in in/, or a delta of another list date) leave the cells empty; a departed patient still
      on the AS list keeps them; the Meta note says so
-  B  parse_as: a weight in grams reads in kg, kg or no unit as given
+  B  parse_as: grams read in kg, kg or no unit as given, another unit empty; over a patient's rows the CrCl with the
+     newest date in its text and the weight of the newest order, an empty first row passed over
   M  mutants: the AMS block's CrCl or weight put back, the as_missing test dropped
   D  against the code before (pinned_tree.BEFORE_FEED_AS_FACTS): the same rows but for these two columns
 """
@@ -58,8 +59,9 @@ AMS_ROW = [""] * 34
 AMS_ROW[8], AMS_ROW[10] = "99 kg", "33"       # as ams_blocks.json: weight, CrCl
 ams = J("ams_blocks.json", {"patients": {k: {"rows": [AMS_ROW]} for k in PATS}})
 row = lambda mrn, crcl, w: {"mrn": mrn, "name": "x", "crcl": crcl, "weight_kg": w, "orders": []}
+CX1, CX2 = "108.03  mL/min ( 21.12.2026 08:15 )", "197.44  mL/min/1.73m2 ( 21.12.2026 08:15 )"   # as the list writes them
 as_today = J("as_today.json", {"list_date": D, "patients": [
-    row("900001", "80 mL/min", "70"), row("900002", "", ""), row("999999", "12", "13"), row("900005", "45", "1.45"),
+    row("900001", CX1, "70"), row("900002", "", ""), row("999999", "12", "13"), row("0900005", CX2, "1.45"),
     row("900006", "50", "60"), row("0", "1", "2")]})
 present, missing = J("delta.json", {"computed": True}), J("delta_missing.json", {"as_missing": True})
 now = os.path.join(W, "now")
@@ -79,7 +81,7 @@ sp.loader.exec_module(X)
 CR, WT = (X.TABS["Feed Patients"][0].index(h) for h in ("CrCl", "Weight"))
 facts = lambda rows: {k: (X.bare(r[CR]), X.bare(r[WT])) for k, r in rows.items()}
 NONE = {k: ("", "") for k in PATS}
-WANT = dict(NONE, P1=("80 mL/min", "70"), P5=("45", "1.45"), P6=("50", "60"))
+WANT = dict(NONE, P1=(CX1, "70"), P5=(CX2, "1.45"), P6=("50", "60"))
 
 # ======================================================================= A the feed cells
 new = feed(I, "new")
@@ -88,24 +90,39 @@ ok("a_as_row_wins_over_the_ams_block", got["P1"] == WANT["P1"], got)
 ok("a_empty_as_cell_stays_empty", got["P2"] == ("", ""), got)
 ok("a_no_as_row_empty", got["P3"] == got["P7"] == ("", ""), got)
 ok("a_name_match_under_another_mrn_gives_nothing", got["P4"] == ("", ""), got)
+ok("a_leading_zero_mrn_on_either_side", PATS["P1"]["mrn"] == "0900001" and got["P1"] == (CX1, "70") and got["P5"] == (CX2, "1.45"), got)
 ok("a_departed_on_the_as_list", new["P5"][3].startswith("Off service") and got["P5"] == WANT["P5"], new["P5"])
 ok("a_unknown_mrn", got["P6"] == WANT["P6"] and got["P8"] == ("", ""), got)
 ok("a_no_as_list_all_empty", facts(feed(I, "none", "MISSING", "MISSING")) == NONE)
 ok("a_as_missing_ignores_a_file_left_over", facts(feed(I, "missing", delta=missing)) == NONE)
+ok("a_delta_of_another_list_date", facts(feed(I, "stale", delta=J("d_stale.json", {"computed": True, "today_date": "2026-12-21"}))) == NONE)
+ok("a_delta_of_this_list_or_not_computed", all(facts(feed(I, "d%d" % i, delta=J("d%d.json" % i, d))) == WANT for i, d in enumerate((
+    {"computed": True, "today_date": D}, {"computed": False, "reason": "no earlier AS list in state"}))))
 ok("a_meta_note", "CrCl and Weight (kg) come from the AS list of the day only" in X.META_NOTE
    and "CrCl and weight come from the live AMS" not in X.META_NOTE)
 
 # ======================================================================= B the weight's unit
 HDR = ["MRN", "Patient Name", "Patient Weight", "Patient Weight Unit", "Description of Order", "Creatinine clearance"]
 tab = lambda w, u: parse_as.build_patients(parse_as.table_rows([HDR, ["900001", "Alpha Invented", w, u, "MEROPENEM IV", "80"]]))[0]
-ok("b_units", [tab(w, u)["weight_kg"] for w, u in (("70", "KG"), ("70", ""), ("1450", "G"), ("3120.0", "Grams"), ("", "G"), ("150", "LB"))]
-   == ["70", "70", "1.45", "3.12", "", "150 LB"] and tab("70", "KG")["crcl"] == "80")
+ok("b_units", [tab(w, u)["weight_kg"] for w, u in (("70", "KG"), ("70", ""), ("1450", "G"), ("3120.0", "Grams"), ("", "G"), ("1,450", "G"), ("1450,5", "G"), ("150", "LB"))]
+   == ["70", "70", "1.45", "3.12", "", "1.45", "", ""] and tab("70", "KG")["crcl"] == "80")
+
+def rows2(*rs):
+    p = parse_as.build_patients(parse_as.table_rows([HDR + ["Valid From Date"]] + [["900001", "Alpha Invented", w, "KG", "MEROPENEM IV", c, v] for c, w, v in rs]))
+    return p[0]["crcl"], p[0]["weight_kg"]
+
+
+OLDER = "90.00  mL/min ( 19.12.2026 08:15 )"
+ok("b_later_row_differs", rows2((OLDER, "70", "19/12/2026"), (CX1, "72", "21/12/2026")) == (CX1, "72")
+   and rows2((CX1, "72", "21/12/2026"), (OLDER, "70", "19/12/2026")) == (CX1, "72"))
+ok("b_first_row_empty", rows2(("", "", "21/12/2026"), (CX2, "70", "19/12/2026")) == (CX2, "70"))
+ok("b_no_dates_first_non_empty", rows2(("80", "70", ""), ("81", "71", "")) == ("80", "70") and rows2(("", "", "")) == ("", ""))
 
 # ======================================================================= M mutants
 SRC = open(os.path.join(I, "idp11.py"), encoding="utf-8").read()
 for name, a, b, kw in (("ams_crcl", 'asp.get("crcl") or ""', 'asp.get("crcl") or a(10)', {}),
                        ("ams_weight", 'asp.get("weight_kg") or ""', 'asp.get("weight_kg") or a(8)', {}),
-                       ("as_missing", '.get("as_missing") else jload(getattr(a, "as_today"', '.get("-") else jload(getattr(a, "as_today"', {"delta": missing})):
+                       ("as_missing", 'dl.get("as_missing") or dl', 'dl', {"delta": missing})):
     ok("m_once_" + name, SRC.count(a) == 1, SRC.count(a))
     mt = os.path.join(W, "mut_" + name)
     shutil.copytree(I, mt, ignore=shutil.ignore_patterns("__pycache__"))

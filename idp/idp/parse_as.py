@@ -34,14 +34,19 @@ def age_with_unit(age, unit):
 
 
 def weight_in_kg(weight, unit):
-    """The AS Patient Weight cell in kg: '1450' with a unit in grams gives '1.45' (Chris 22.12.2026: it fills the Feed
-    Weight); KG or no unit leaves it as given, an unknown unit stays written after it."""
+    """The AS Patient Weight cell in kg (Chris 22.12.2026: it fills the Feed Weight): KG or no unit as given; grams
+    converted ('1450' or '1,450' and 'G' give '1.45'); any other unit (LB), or grams that do not read, give ''."""
     w, u = (weight or "").strip(), (unit or "").strip().upper()
     if not w or not u or u.startswith("K"):
         return weight
-    if u.startswith("G") and re.fullmatch(r"\d+(?:\.\d+)?", w):
-        return "%g" % (float(w) / 1000)
-    return "%s %s" % (w, u)
+    if u.startswith("G") and re.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?", w):
+        return "%g" % (float(w.replace(",", "")) / 1000)
+    return ""
+
+
+def newest_date(text):
+    """The newest dd.mm.yyyy date written in a cell ('80 mL/min ( 21.12.2026 ...)'), ISO; '' when there is none."""
+    return max((parse_date(d) or "" for d in re.findall(r"\d{1,2}[./-]\d{1,2}[./-]\d{4}", text)), default="")
 
 
 LOOSE_ALIASES = {
@@ -436,12 +441,13 @@ def order_is_once(desc, duration, unit):
 
 
 def build_patients(rows):
-    pats = {}
+    pats, mine = {}, {}
     for r in rows:
         mrn = re.sub(r"\D", "", r.get("mrn", ""))
+        mine.setdefault(mrn, []).append(r)
         p = pats.setdefault(mrn, {"mrn": mrn, "name": r.get("name", ""), "name_norm": norm_name(r.get("name", "")),
-                                  "age": age_with_unit(r.get("age", ""), r.get("age_unit")), "weight_kg": weight_in_kg(r.get("weight", ""), r.get("weight_unit")), "bed": r.get("bed", ""),
-                                  "admission_date": parse_date(r.get("admission", "")), "crcl": r.get("crcl", ""),
+                                  "age": age_with_unit(r.get("age", ""), r.get("age_unit")), "bed": r.get("bed", ""),
+                                  "admission_date": parse_date(r.get("admission", "")),
                                   "physicians": [], "orders": []})
         room, grp, flags = parse_bed(r.get("bed", ""))
         p["room"], p["group"], p["flags"] = room, grp, flags
@@ -458,6 +464,12 @@ def build_patients(rows):
         })
     out = []
     for p in pats.values():
+        # 22.12.2026: over the patient's rows, the CrCl with the newest date in its text and the weight of the newest
+        # order (Valid From); no date or a tie: the first non-empty one
+        rs = mine[p["mrn"]]
+        p["crcl"] = max((r["crcl"] for r in rs if r.get("crcl")), key=newest_date, default="")
+        ws = [(parse_date(r.get("valid_from", "")) or "", weight_in_kg(r.get("weight", ""), r.get("weight_unit"))) for r in rs]
+        p["weight_kg"] = max((x for x in ws if x[1]), key=lambda x: x[0], default=("", ""))[1]
         p["once_only"] = all(o["once"] for o in p["orders"])
         p["drugs"] = sorted(set(o["drug"] for o in p["orders"]))
         p["standing_drugs"] = sorted(set(o["drug"] for o in p["orders"] if not o["once"]))

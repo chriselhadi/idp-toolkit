@@ -895,8 +895,11 @@ def cmd_feed(a):
     state, census = jload(a.state), jload(a.census) or {"patients": []}
     ams, cx = jload(a.ams_blocks), jload(a.cultures) or {"specimens": []}
     pnow0 = raw_values(os.path.join(a.nowdir, "patients.json"))
-    # an AS list missing today: a list file left in in/ is not today's
-    asl = None if (jload(getattr(a, "delta", None)) or {}).get("as_missing") else jload(getattr(a, "as_today", None))
+    # an AS list missing today, or a delta of another list date: a list file left in in/ is not today's (an uncomputed
+    # delta, as on a first run, names no date: the list counts)
+    asl, dl = jload(getattr(a, "as_today", None)), jload(getattr(a, "delta", None)) or {}
+    if dl.get("as_missing") or dl.get("today_date") not in (None, (asl or {}).get("list_date")):
+        asl = None
     desired = build(state, census, ams, cx, a.date, {r[0] for r in pnow0[1:] if r}, a.backlog, asl)
     today = dmy(a.date)
     ops, changes, summary = [], [], []
