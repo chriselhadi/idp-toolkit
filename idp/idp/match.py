@@ -1702,15 +1702,24 @@ def main():
             if rr and same[0].get("room") not in (None, "?", rr):
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, same[0].get("room"), same[0]["pid"]))
             continue
+        moved0 = set(reg.moved)
         pid, how = reg.find(nm, None, header_age(row), sex_of(row_header(row)))   # a sound-alike name is only flagged
+        key = (pid, norm_name(nm))
+        if pid and how == "close":
+            # never by room (02.11.2026): a fuzzy name hit is another patient only when the stated ages disagree
+            def age_fits(k):
+                ra, pa = text_age(row.get("text")), patient_age(census.get(k) or reg.p[k])
+                return not (ra and pa and abs(ra - pa) > 1)
+            if not age_fits(pid):
+                old = reg.moved[key]["old"] if key in reg.moved else None
+                if old:   # not the newer record's age: the row stays with the old record it matched, when that age fits
+                    reg.flags[-1] = reg.flags[-1].replace("-> %s (%s)" % (pid, reg.p[pid]["name"]), "-> %s (%s)" % (old, reg.p[old]["name"]))
+                    if key not in moved0:   # moved by this row only
+                        del reg.moved[key]
+                pid = old if old and age_fits(old) else None
         mv = reg.moved.get((pid, norm_name(nm)))
         if mv and name_sim(nm, reg.p[pid]["name"]) < 0.5:   # ward_lookup will not link this row to the newer record's packet
             mv["doc"] = row.get("doc") or "ward"
-        if pid and how == "close":
-            # never by room (02.11.2026): a fuzzy name hit is another patient only when the stated ages disagree
-            ra, pa = text_age(row.get("text")), patient_age(census.get(pid) or reg.p[pid])
-            if ra and pa and abs(ra - pa) > 1:
-                pid = None
         if pid and pid in census:
             continue
         if pid and reg.p[pid].get("archived"):
@@ -1867,10 +1876,10 @@ def main():
     for (pid, _), mv in sorted(reg.moved.items()):
         if not (mv["new_name"] or mv["doc"]):
             continue
-        rec = reg.p[pid]
+        rec, live = reg.p[pid], newer_record(reg.p, pid) or pid   # live: the new pid, when this run closed the newer record for one
         if not any(f.startswith("not re-entered: %s removed in the app" % pid) and "settled, no question" in f for f in flags):
             flags.append(one_line(mask_doses("read as %s (%s): a row names '%s', which matches the old record %s%s: check the MRN if two patients" % (
-                pid, rec["name"], mv["name"], mv["old"], "; its %s handoff text is in no packet" % mv["doc"] if mv["doc"] else ""))))
+                live, reg.p[live]["name"], mv["name"], mv["old"], "; its %s handoff text is in no packet" % mv["doc"] if mv["doc"] else ""))))
         if mv["name"] in rec["aliases"] and mv["new_name"]:
             rec.setdefault("read_as", {"_date": today, "names": []})["names"].append(mv["name"])
     for n in sorted(extra.get("signoff_wait") or [], key=lambda n: (n["pid"], str(n.get("at")))):

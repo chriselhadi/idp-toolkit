@@ -72,8 +72,8 @@ def as_pt(name, mrn, start, room):
             "orders": [{"drug": "Vanco", "freq": "q8h", "valid_from": iso(start), "once": False}]}
 
 
-def ward(name, room, consult):
-    t = "%s(%s) febrile" % ("Cs ID / " if consult else "", dm(0))
+def ward(name, room, consult, age=""):
+    t = "%s(%s) %sfebrile" % ("Cs ID / " if consult else "", dm(0), age)
     return {"doc": "floors", "section": "", "room": room, "name": name, "doa": None, "cells": {"SYNTHESIS": t},
             "text": "SYNTHESIS: " + t, "dated_lines": [], "id_consult": consult, "uc_id": False, "consults": [], "active": [], "mrn": None}
 
@@ -93,6 +93,8 @@ def chain3(mid, last): return dict(st(gone(), new(name="Zane Haddad", **last)), 
 LONG = "Mike Member Haddad Orchard Zane"   # like "Mike Member", under the 0.5 of a close match
 ROSTER = {"roster": RO + "712 Mike Member CH\n"}
 HANDOFF = {"wards": [ward("Mike Member", "712", True)]}
+def aged(r, ol): return dict(r, synth=dict(r["synth"], one_liner=ol))   # the old record is 60, the newer one 75
+def typo(age): return {"wards": [ward("Mike Membr", "712", True, age + " yo ")]}
 ON, BACK = (["P0009"], [], []), (["P0009"], ["P0009"], [])
 
 
@@ -200,6 +202,15 @@ CASES.update({
     "find_name_with_dose": (st(gone(), new()), {"asl": [AK, as_pt("Mike Member \u2013 vancomycin 500 mg", "800004", -1, "712")]}, ON),
     # removed in the app, still tagged Cs ID under the old spelling: the settled line alone
     "find_settled_tag": (st(gone(), new(name=LONG, **OFF_APP)), HANDOFF, ([], [], [])),
+    # the newer record, removed in the app too, is itself closed for a new pid today: the flag names the live one
+    "find_newer_app_back_named": (st(gone(), new(name=LONG, **OFF_APP)), MIKE_AS, (["P0040"], ["P0040"], [])),
+    # a handoff row under the same name: its text is in the newer record's packet, no flag
+    "find_off_handoff_same": (st(gone(), new(**OFF)), HANDOFF, BACK),
+    # a close name with an age: the newer record's, the old one's (the row stays with it, as before), nobody's
+    "find_handoff_age_newer": (st(gone(), aged(new(**OFF), "75M")), typo("75"), BACK),
+    "keep_handoff_age_old": (st(gone(), aged(new(**OFF), "75M")), typo("60"), (["P0004"], ["P0004"], [])),
+    "keep_handoff_age_old_app": (st(gone(APP), aged(new(**OFF_APP), "75M")), typo("60"), ([], [], [("P0004", "handoff")])),
+    "keep_handoff_age_none": (st(gone(), aged(new(**OFF), "75M")), typo("40"), ([], [], [])),
     # the newer record carries the old name as an alias, its packet still does not show the row
     "find_handoff_alias": (st(gone(), new(name=LONG, aliases=["Mike Member"])), HANDOFF, ON),
     # two old records removed in the app: both stays are over
@@ -240,6 +251,7 @@ def run_match(tree, tag, recs, roster=RO, wards=(), asl=None, email="", timeout=
     return {"dir": f("o"), "census": sorted(cen), "rooms": {k: p["room"] for k, p in cen.items()}, "q": J(qp) if os.path.exists(qp) else [],
             "closed": [k for k, x in J(f("o/state_matched.json"))["patients"].items() if x.get("superseded_by") == "P0040"],
             "gone": [k for k, x in J(f("o/state_matched.json"))["patients"].items() if x.get("so_gone") and not x.get("superseded_by")],
+            "read_as": [k for k, x in J(f("o/state_matched.json"))["patients"].items() if x.get("read_as")],   # aliases a re-run takes out
             "flags": open(f("o/flags.txt")).read().splitlines()}
 
 
@@ -252,7 +264,7 @@ REOPENED = ("keep_no_newer", "keep_other_name_same_mrn", "keep_other_mrn", "keep
 
 # the row's name is not one the newer record carries, or its handoff text reaches no packet: one flag, never silent
 SAME, SAME_H = [("P0009", "P0004", "")], [("P0009", "P0004", "floors")]
-READ_AS = {"find_roster_close": SAME, "find_chain3": SAME, "find_off_as": SAME, "find_off_roster": SAME, "find_off_email_as": SAME,
+READ_AS = {"find_newer_app_back_named": [("P0040", "P0004", "")], "find_handoff_age_newer": SAME, "find_roster_close": SAME, "find_chain3": SAME, "find_off_as": SAME, "find_off_roster": SAME, "find_off_email_as": SAME,
            "find_relatives": SAME, "find_name_with_dose": SAME, "find_handoff": SAME_H, "find_off_handoff": SAME_H, "find_off_email_handoff": SAME_H,
            "find_app_handoff": SAME_H, "find_handoff_alias": SAME_H}
 # old records no longer followed as signed off: only when their patient is on the list, from the day after their own removal
@@ -267,7 +279,7 @@ def verdict(k, o):
     asked = [(q["pid"], q["evidence"]) for q in o["q"]]
     read = [f for f in o["flags"] if f.startswith("read as ")]
     if [re.match(r"read as (P\d+) .* old record (P\d+)(?:; its (\w+) handoff)?", f).groups("") for f in read] != READ_AS.get(k, []) \
-            or any(checks_R.text_fails(f, k) for f in read) or o["gone"] != SO_GONE.get(k, o["gone"]):
+            or any(checks_R.text_fails(f, k) for f in read) or (k == "find_handoff_alias" and o["read_as"]) or o["gone"] != SO_GONE.get(k, o["gone"]):
         return False
     if k == "find_old_removed_today" and "new on today's AS list, added (P0009)" not in o["flags"]:   # before: the row was dropped
         return False
@@ -387,6 +399,12 @@ MUTANTS = [   # (name, snippet, replacement, the case it must fail)
     ("find_app_same_day", "removal_date(rec) >= removal_date(old)", "removal_date(rec) > removal_date(old)", "find_app_both_same_day"),
     ("read_as_silent", 'if not (mv["new_name"] or mv["doc"]):', "if True:", "find_relatives"),
     ("read_as_beside_settled", 'if not any(f.startswith("not re-entered: %s removed', 'if True or not any(f.startswith("not re-entered: %s removed', "find_settled_tag"),
+    ("read_as_own_alias", 'if mv["name"] in rec["aliases"] and mv["new_name"]:', 'if mv["name"] in rec["aliases"]:', "find_handoff_alias"),
+    ("read_as_doc_always", 'if mv and name_sim(nm, reg.p[pid]["name"]) < 0.5:', "if mv:", "find_off_handoff_same"),
+    ("read_as_closed_stay", "newer_record(reg.p, pid) or pid   # live", "pid   # live", "find_newer_app_back_named"),
+    ("find_age_lost", "pid = old if old and age_fits(old) else None", "pid = None", "keep_handoff_age_old"),
+    ("find_age_false_flag", "del reg.moved[key]", "pass", "keep_handoff_age_old"),
+    ("find_age_old_unread", "pid = old if old and age_fits(old) else None", "pid = old", "keep_handoff_age_none"),
     ("read_as_unmasked", 'one_line(mask_doses("read as', 'one_line(("read as', "find_name_with_dose"),
     ("read_as_doc_silent", 'mv["doc"] = row.get("doc") or "ward"', "pass", "find_handoff_alias"),
     ("read_as_always", '"new_name": nn not in', '"new_name": True or nn not in', "find_as_row"),

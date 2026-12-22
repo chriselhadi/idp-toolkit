@@ -397,7 +397,7 @@ two patients`, for the synthesis step to judge; none beside a settled line of th
 row and for a record off the list; a roster or AS name on the list becomes an alias and is flagged on the first day only (a
 same-day re-run flags it again, state `read_as`). A wrong merge of two relatives on one mistyped MRN shows there; the way
 out is to correct the MRN. The old record keeps the row when: the row's MRN is not the newer record's (a
-namesake); the chain ends on a closed stay whose successor is no longer in the state; or the old record was removed in the
+namesake); a handoff row under a close name states an age over 1 year from the newer record's and fits the old one's; the chain ends on a closed stay whose successor is no longer in the state; or the old record was removed in the
 app and the newer one is off the list for another reason, or was removed in the app earlier (an app removal sticks: the
 question about the old pid, or a new pid). An MRN shared by two names that are not alike stays two patients. Known limits: a
 live record with no MRN is never the newer one, so an AS row carrying the old record's MRN still reopens the old record
