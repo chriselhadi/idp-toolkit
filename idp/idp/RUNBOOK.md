@@ -376,13 +376,13 @@ the record's (removed again: the question as before). Which rule wins: the AS ne
 whenever the repeated orders test passes; the Cs ID tag rule's question for an AS admission date on or after the removal
 day stays only where the orders test fails (a single dose).
 
-**Newer record: the old one stays closed (Chris 22.12.2026, match.py `newer_live`).** A removed record is never reopened
-while the same patient has a newer live record: another pid, active, first seen on or after the day the old one left the
-list, with the same MRN (or the same name or alias when either has no MRN). An update email naming them asks nothing and
-writes one settled line, a membership fact only (for `out/fixed.txt`): `not re-entered: <old pid> an update email names a
-patient who already has the newer record <new pid>, settled, no question`. A roster line, an AS list row or a handoff
-Cs ID / UC ID row that matches the old record is read as the newer record's. A stay closed by a readmission
-(`superseded_by`) is never reopened by an update email, whether its successor is on the list or not.
+**Newer record: an update email never reopens the old one (Chris 22.12.2026, match.py `newer_record`).** When an update
+email names a removed patient who has a newer record, the old record stays closed and the run writes one settled line, a
+membership fact only (for `out/fixed.txt`): `not re-entered: <old pid> an update email names a patient who already has the
+newer record <new pid>, settled, no question`. Newer: the record that replaced it (`superseded_by`), else one first seen
+later with the same MRN and no name conflict (`name_conflict`). It holds when the newer record is itself off the list: that
+record alone is read for re-entry (an app removal: the re-add question, as above). Unchanged: a namesake with no MRN on
+either side, an old record removed in the app (its re-add question), and the roster, AS list and handoff paths.
 
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed

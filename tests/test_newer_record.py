@@ -1,16 +1,15 @@
 #!/usr/bin/env python3
-"""A removed record is never reopened when the patient already has a newer live record (Chris 22.12.2026), fictional
-data only. The newer record: another pid, active, opened on or after the day the old one left the list, with the same MRN
-(or the same name when either has no MRN). An update email naming them writes one settled line, no question; a roster
-line, an AS list row or a handoff Cs ID row goes to the newer record.
+"""An update email never reopens an old removed record when the patient has a newer one (Chris 22.12.2026), fictional data
+only. The newer record: the one that replaced it (superseded_by), else one first seen later with the same MRN and no name
+conflict; on the list or not. One settled line, no question about the old record. Everything else is as before.
 
 Usage: test_newer_record.py <toolkit idp/idp dir> <workdir> [<e2e day-1 dir> <e2e day-2 dir>]
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "NEWER RECORD TESTS OK".
 
   C   the cases on this toolkit, and a same-day re-run
   M   mutants of match.py: each one fails its case
-  D   against the code before this change (pinned_tree.BEFORE_NEWER_RECORD): byte-identical where no newer live record
-      exists (cases, e2e day 2); two live records of one patient, or a question, where one does
+  D   against the code before this change (pinned_tree.BEFORE_NEWER_RECORD): byte-identical on every keep_ case and on
+      e2e day 2; the old record reopened on every email_ case
 """
 import datetime as dt, json, os, shutil, subprocess, sys
 
@@ -53,7 +52,7 @@ def gone(reason="signed off", **kw):   # P0004, off the list since day -9
     return rec("Mike Member", kw.pop("mrn", "800004"), "704", active=False, archived=iso(-9), archived_reason=reason, **kw)
 
 
-def st(old, new=None):   # P0009 is the newer record, live since day -5 unless the case says otherwise
+def st(old, new=None):   # P0009 is the other record, live and first seen on day -5 unless the case says otherwise
     p = {"P0001": rec("Alpha Keeper", "900001", "701"), "P0004": old}
     return dict(p, P0009=new) if new else p
 
@@ -80,30 +79,38 @@ AK = as_pt("Alpha Keeper", "900001", -5, "701")
 RO = "701 Alpha Keeper CH\n"
 EM = "=== %sT07:00:00Z\n%s\n"
 FEVER = EM % (iso(0), "Mike Member back with fever, ID consulted again")
+OFF = dict(active=False, archived=iso(-3), archived_reason="signed off")
+OFF_APP = dict(OFF, archived_reason="removed by a fellow in the service list (%s)" % iso(-3), removed_at=iso(-3) + "T09:00:00+00:00")
+MIKE_AS = {"asl": [AK, as_pt("Mike Member", "800004", -1, "712")]}
 CASES = {   # name -> (records, inputs)
-    # an update email names a patient whose newer record is live
+    # the newer record is on the list
     "email_superseded": (st(gone(**SUP), new(readmitted_from="P0004")), {"email": FEVER}),
+    "email_superseded_no_mrn": (st(gone(mrn="", **SUP), new(mrn="", readmitted_from="P0004")), {"email": FEVER}),
     "email_same_mrn": (st(gone(), new()), {"email": FEVER}),
-    "email_same_day": (st(gone(), new(first=-9)), {"email": FEVER}),
-    "email_no_mrn": (st(gone(mrn=""), new()), {"email": FEVER}),
-    "email_app_removed": (st(gone(APP), new()), {"email": FEVER}),
-    "email_twice": (st(gone(), new()), {"email": FEVER + EM % (iso(0), "Mike Member still febrile")}),
-    # the other sources go to the newer record
-    "as_newcomer": (st(gone(), new()), {"asl": [AK, as_pt("Mike Member", "800004", -1, "712")]}),
-    "as_app_removed": (st(gone(APP), new()), {"asl": [AK, as_pt("Mike Member", "800004", -1, "712")]}),
-    "roster": (st(gone(), new()), {"roster": RO + "712 Mike Member CH\n"}),
-    "handoff": (st(gone(), new(name="Zane Orchard")), {"wards": [ward("Mike Member", "712", True)]}),
-    # a stay closed by a readmission never reopens, its successor off the list or not: only the successor comes back
-    "email_successor_off": (st(gone(**SUP), new(readmitted_from="P0004", active=False, archived=iso(-3), archived_reason="signed off")),
-                            {"email": FEVER}),
+    "email_alias": (st(gone(), new(name="Zane Orchard", aliases=["Mike Member"])), {"email": FEVER}),
+    "email_opened_before_removal": (st(gone(), new(first=-20)), {"email": FEVER}),
+    # the newer record is off the list: it alone comes back (signed off), or is asked about (an app removal sticks)
+    "email_newer_off": (st(gone(), new(**OFF)), {"email": FEVER}),
+    "email_successor_off": (st(gone(**SUP), new(readmitted_from="P0004", **OFF)), {"email": FEVER}),
+    "email_newer_app_removed": (st(gone(), new(**OFF_APP)), {"email": FEVER}),
+    "email_successor_app_removed": (st(gone(**SUP), new(readmitted_from="P0004", **OFF_APP)), {"email": FEVER}),
     # ---- unchanged (byte-identical to the code before)
     "keep_no_newer": (st(gone()), {"email": FEVER}),
+    "keep_other_name_same_mrn": (st(gone(), new(name="Zane Orchard")), {"email": FEVER}),   # two patients: stays separate
     "keep_other_mrn": (st(gone(), new(mrn="800777")), {"email": FEVER}),
-    "keep_older_live": (st(gone(), new(first=-20)), {"email": FEVER}),
+    "keep_namesake_old_no_mrn": (st(gone(mrn=""), new()), {"email": FEVER}),
+    "keep_namesake_new_no_mrn": (st(gone(), new(mrn="")), {"email": FEVER}),
+    "keep_namesake_no_mrns": (st(gone(mrn=""), new(mrn="")), {"email": FEVER}),
+    "keep_older_record": (st(gone(), new(first=-40)), {"email": FEVER}),
     "keep_signoff_line": (st(gone(), new()), {"email": EM % (iso(0), "Mike Member signed off")}),
     "keep_old_email": (st(gone(), new()), {"email": EM % (iso(-9), "Mike Member back with fever")}),
     "keep_no_source": (st(gone(), new()), {}),
     "keep_app_removed": (st(gone(APP)), {"email": FEVER}),
+    "keep_app_removed_newer": (st(gone(APP), new()), {"email": FEVER}),   # the re-add question, as before
+    # the other sources, as before (a known limit, not this rule)
+    "keep_as_row": (st(gone(), new()), MIKE_AS),
+    "keep_roster": (st(gone(), new()), {"roster": RO + "712 Mike Member CH\n"}),
+    "keep_handoff": (st(gone(), new(name="Zane Orchard")), {"wards": [ward("Mike Member", "712", True)]}),
 }
 
 
@@ -126,51 +133,46 @@ def run_match(tree, tag, recs, roster=RO, wards=(), asl=None, email=""):
     ok("runs_" + tag, r.returncode == 0, r.stdout + r.stderr)
     qp = f("o/membership_q.json")
     cen = {p["pid"]: p for p in J(f("o/census.json"))["patients"]}
-    return {"dir": f("o"), "census": sorted(cen), "room": (cen.get("P0009") or {}).get("room"), "q": J(qp) if os.path.exists(qp) else [],
+    return {"dir": f("o"), "census": sorted(cen), "q": J(qp) if os.path.exists(qp) else [],
             "flags": open(f("o/flags.txt")).read().splitlines()}
 
 
 LINE = "not re-entered: P0004 an update email names a patient who already has the newer record P0009, settled, no question"
-NEWER = ["P0001", "P0009"]
+REOPENED = ("keep_no_newer", "keep_other_name_same_mrn", "keep_other_mrn", "keep_namesake_old_no_mrn", "keep_namesake_new_no_mrn",
+            "keep_namesake_no_mrns", "keep_older_record")
 
 
 def verdict(k, o):
     """What this change promises for one case."""
     lines = [f for f in o["flags"] if "newer record" in f]
-    back = [f for f in o["flags"] if f.startswith("re-entered:")]
-    if k == "email_successor_off":
-        return o["census"] == NEWER and not lines and not o["q"] and len(back) == 1 and back[0].startswith("re-entered: P0009 ")
+    back = [f.split()[1] for f in o["flags"] if f.startswith("re-entered:")]
+    asked = [(q["pid"], q["evidence"]) for q in o["q"]]
     if k.startswith("email_"):
-        return o["census"] == NEWER and lines == [LINE] and not o["q"] and not back
-    if k.startswith("keep_"):
-        both = {"keep_no_newer": ["P0001", "P0004"], "keep_app_removed": ["P0001"],
-                "keep_other_mrn": ["P0001", "P0004", "P0009"], "keep_older_live": ["P0001", "P0004", "P0009"]}
-        return o["census"] == both.get(k, NEWER) and not lines
-    return o["census"] == NEWER and not o["q"] and not back and (k == "handoff" or o["room"] == "712")
+        app = k.endswith("app_removed")
+        return lines == [LINE] and "P0004" not in o["census"] and ("P0009" in o["census"]) != app \
+            and asked == ([("P0009", "email")] if app else []) and back == (["P0009"] if k.endswith("_off") else [])
+    if k.startswith("keep_app_removed"):
+        return not lines and "P0004" not in o["census"] and asked == [("P0004", "email")]
+    return not lines and (k not in REOPENED or ("P0004" in o["census"] and back == ["P0004"]))
 
 
 # ======================================================================= C cases on this toolkit
 NEW = {k: run_match(I, "new_" + k, v[0], **v[1]) for k, v in CASES.items()}
 for k, o in NEW.items():
     ok("c_" + k, verdict(k, o), o)
-for k in ("email_superseded", "email_same_mrn"):
+for k in ("email_superseded", "email_same_mrn", "email_newer_app_removed"):
     rr = run_match(I, "rerun_" + k, "new_" + k, **CASES[k][1])
     ok("c_rerun_" + k, all(rr[f] == NEW[k][f] for f in ("census", "flags", "q")), rr)
 
 # ======================================================================= M mutants: each branch is needed
-REDIRECT = "pid = newer_live(reg.p, pid, today) or pid   # "
 MUTANTS = [   # (name, snippet, replacement, the case it must fail)
-    ("email_unchecked", 'if newer or rec.get("superseded_by"):', "if False:", "email_same_mrn"),
-    ("superseded_reopens", 'if newer or rec.get("superseded_by"):', "if newer:", "email_successor_off"),
-    ("signoff_line_counts", 'if newer and named_for_id(em["text"], rec.get("name") or "", rec.get("mrn")):', "if newer:", "keep_signoff_line"),
-    ("older_counts", ' and (x.get("first_seen") or "") >= rec["archived"]', "", "keep_older_live"),
-    ("same_day_not_newer", '(x.get("first_seen") or "") >= rec["archived"]', '(x.get("first_seen") or "") > rec["archived"]', "email_same_day"),
-    ("not_live_counts", 'if k != pid and x.get("active") and', "if k != pid and", "email_successor_off"),
-    ("mrn_ignored", "return a == b if a and b else", "return", "keep_other_mrn"),
-    ("no_name_match", "bool(names(rec) & names(x))", "False", "email_no_mrn"),
-    ("as_unchecked", REDIRECT + "AS row", "pass   # ", "as_newcomer"),
-    ("roster_unchecked", REDIRECT + "roster line", "pass   # ", "roster"),
-    ("handoff_unchecked", REDIRECT + "handoff row", "pass   # ", "handoff"),
+    ("rule_off", "newer = newer_record(reg.p, pid) if hit else None", "newer = None", "email_same_mrn"),
+    ("line_without_hit", "newer = newer_record(reg.p, pid) if hit else None", "newer = newer_record(reg.p, pid)", "keep_signoff_line"),
+    ("link_ignored", "    if k != pid:\n        return k\n", "", "email_superseded_no_mrn"),
+    ("older_counts", ' and (x.get("first_seen") or "") > (rec.get("first_seen") or "")', " and x is not rec", "keep_older_record"),
+    ("name_conflict_ignored", '            and not name_conflict(rec.get("name") or "", x)]', "            ]", "keep_other_name_same_mrn"),
+    ("no_mrn_counts", "if m and mrn_norm(", "if mrn_norm(", "keep_namesake_no_mrns"),
+    ("only_live_counts", "if m and mrn_norm(", 'if x.get("active") and m and mrn_norm(', "email_newer_app_removed"),
 ]
 SRC = open(os.path.join(I, "match.py"), encoding="utf-8").read()
 for name, a, b, must in MUTANTS:
@@ -195,7 +197,7 @@ if OLD:
         if k.startswith("keep_"):
             ok("d_%s_byte_identical" % k, tree_outputs(o["dir"]) == tree_outputs(NEW[k]["dir"]))
         else:
-            ok("d_%s_old_reopened_or_asked" % k, len(o["census"]) == 3 or o["q"], o)
+            ok("d_%s_old_reopened" % k, "P0004" in o["census"], o)
     if D1 and D2 and os.path.isdir(D2):
         outs = []
         for t, tree in (("old", OLD), ("new", I)):
