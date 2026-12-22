@@ -88,7 +88,7 @@ class Registry:
         self.p = state["patients"]
         self.next = state.get("next_pid", 1)
         self.flags = []
-        self.moved = set()   # old records whose row went to a newer one this run (newest)
+        self.moved = {}   # (newer pid, row name) -> what newest() moved there this run: old pid, name, new_name, doc
 
     def find(self, name, mrn=None, age=None, sex=None):
         nn = norm_name(name)
@@ -98,12 +98,12 @@ class Registry:
                 if rec.get("mrn") and rec["mrn"] == mrn:
                     # MRN + phonetic name (02.11.2026): a shared MRN under a different name is flagged, not merged
                     if max(name_sim(name, a) for a in [rec["name"]] + rec.get("aliases", [])) >= NAME_MRN_SIM or len(name_tokens(name)) < 2:
-                        return self.newest(pid, mrn), "mrn"
+                        return self.newest(pid, mrn, name), "mrn"
                     self.flags.append("MRN %s carries '%s' but %s is %s: not merged, check the MRN" % (mrn, name, pid, rec["name"]))
                     return None, None
         for pid, rec in live:
             if nn and nn in [norm_name(a) for a in [rec["name"]] + rec.get("aliases", [])]:
-                return self.newest(pid, mrn), "name"
+                return self.newest(pid, mrn, name), "name"
         toks = name_tokens(name)
         best, score = None, 0.0
         for pid, rec in live:
@@ -118,23 +118,26 @@ class Registry:
                     best, score = pid, j
         self.last_score = score  # OVERLAY_6 4o
         if best and score >= 0.5 and len(toks) >= 2:
-            best = self.newest(best, mrn)
+            best = self.newest(best, mrn, name)
             self.flags.append("close match: '%s' -> %s (%s), jaccard %.2f: accepted, check" % (name, best, self.p[best]["name"], score))
             return best, "close"
         self.phonetic_candidates(name, mrn, age, sex)
         return None, None
 
-    def newest(self, pid, mrn):
+    def newest(self, pid, mrn, name):
         """The record a source's row goes to once it matched `pid`: the patient's newer record (newer_record), else pid
         (Chris 22.12.2026). Never a closed stay, nor for a row whose own MRN is another patient's; and app removals stick:
-        an old record removed in the app gives way only to a live record, or to one removed in the app no earlier."""
+        an old record removed in the app gives way only to a live record, or to one removed in the app no earlier. A row name
+        the newer record does not carry is asked about (new_name; the "read as" question)."""
         new, old = newer_record(self.p, pid), self.p[pid]
         rec = self.p.get(new)
         if not rec or rec.get("superseded_by") or mrn_differs(mrn, rec.get("mrn")):
             return pid
         if app_removed(old) and not rec.get("active") and not (app_removed(rec) and removal_date(rec) >= removal_date(old)):
             return pid
-        self.moved.add(pid)
+        nn = norm_name(name)
+        self.moved.setdefault((new, nn), {"old": pid, "name": name, "doc": None, "new_name": nn not in
+                                          [norm_name(a) for a in [rec["name"]] + rec.get("aliases", [])]})
         return new
 
     def phonetic_candidates(self, name, mrn=None, age=None, sex=None):
@@ -1160,7 +1163,7 @@ def newer_record(recs, pid):
     step to the end of the chain, or to the first live record: the record that replaced it (superseded_by, when still in
     the state), else one first seen later with the same MRN and a like name (NAME_MRN_SIM, as Registry.find; the names
     and aliases of two words or more of both), a live one first. No MRN on either side, or no such name: never the same.
-    A record neither live nor archived (opened by this day's first run, off the list for the re-run) does not count."""
+    A readmission its earlier stay does not point to (opened by this day's first run, before the re-run) does not count."""
     def names(x):
         return [n for n in [x.get("name") or ""] + (x.get("aliases") or []) if len(name_tokens(n)) >= 2]
     def step(rec):
@@ -1168,7 +1171,7 @@ def newer_record(recs, pid):
             return rec["superseded_by"]
         m = mrn_norm(rec.get("mrn"))
         hits = [k for k, x in recs.items() if m and mrn_norm(x.get("mrn")) == m and (x.get("first_seen") or "") > (rec.get("first_seen") or "")
-                and (x.get("active") or x.get("archived"))
+                and (recs.get(x.get("readmitted_from")) or {"superseded_by": k}).get("superseded_by") == k
                 and any(name_sim(a, b) >= NAME_MRN_SIM for a in names(rec) for b in names(x))]
         return max(hits, key=lambda k: (bool(recs[k].get("active")), recs[k]["first_seen"], k)) if hits else None
     path = [pid]
@@ -1364,6 +1367,10 @@ def main():
                     _r0[_k] = _rp[_k]
                 else:
                     _r0.pop(_k, None)
+    for _r0 in (state.get("patients") or {}).values():   # a row name today's earlier run gave a newer record: asked again
+        _ra = _r0.pop("read_as", None) if isinstance(_r0, dict) else None
+        if isinstance(_ra, dict) and _ra.get("_date") == today:
+            _r0["aliases"] = [x for x in _r0.get("aliases") or [] if x not in _ra["names"]]
     pre_run = {k: {f: v[f] for f in RUN_FIELDS if f in v} for k, v in (state.get("patients") or {}).items() if isinstance(v, dict)}
     as_today = load_opt(a.as_today); wards = load_opt(a.wards); ams = load_opt(a.ams)
     adult_rows = [w for w in (wards or []) if w.get("doc") != PEDS_DOC]  # the rows that may change membership
@@ -1696,6 +1703,9 @@ def main():
                 flags.append("handoff doc room %s differs from today's list room %s for %s; kept today's room" % (rr, same[0].get("room"), same[0]["pid"]))
             continue
         pid, how = reg.find(nm, None, header_age(row), sex_of(row_header(row)))   # a sound-alike name is only flagged
+        mv = reg.moved.get((pid, norm_name(nm)))
+        if mv and name_sim(nm, reg.p[pid]["name"]) < 0.5:   # ward_lookup will not link this row to the newer record's packet
+            mv["doc"] = row.get("doc") or "ward"
         if pid and how == "close":
             # never by room (02.11.2026): a fuzzy name hit is another patient only when the stated ages disagree
             ra, pa = text_age(row.get("text")), patient_age(census.get(pid) or reg.p[pid])
@@ -1852,6 +1862,20 @@ def main():
                          "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
                          "detail": mask_doses("app plan note of %s: \"%s\"" % (_dmon(_local_date(n["at"])), _quote(n["text"])))})
         flags.append(one_line("asked: %s (%s) app plan note says discharged or signed off, not the final note: remove?" % (rec["name"], pid)))
+    # a row moved to the newer record under a name that record does not carry (relatives on one MRN?), or whose handoff
+    # text no packet shows: never silent (review of PR 77)
+    for (pid, _), mv in sorted(reg.moved.items()):
+        if not (mv["new_name"] or mv["doc"]):
+            continue
+        rec = reg.p[pid]
+        flags.append(one_line("read as %s (%s): a row names '%s', which matches the old record %s%s: same patient?"
+                              % (pid, rec["name"], mv["name"], mv["old"], "; its %s handoff text is in no packet" % mv["doc"] if mv["doc"] else "")))
+        if pid in census or pid in evidence:
+            member_q.append({"kind": "read_as", "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "", "old": mv["old"],
+                             "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
+                             "row_name": one_line(mv["name"]), "doc": mv["doc"] or ""})
+        if mv["name"] in rec["aliases"] and mv["new_name"]:
+            rec.setdefault("read_as", {"_date": today, "names": []})["names"].append(mv["name"])
     for n in sorted(extra.get("signoff_wait") or [], key=lambda n: (n["pid"], str(n.get("at")))):
         if n["pid"] in census:
             flags.append(one_line("signed off in the app plan %s: %s (%s) leaves the ID list on the next run (Chris 16.12.2026)"
@@ -1995,8 +2019,9 @@ def main():
     # Signed off is not gone (Chris 16.12.2026): a record removed in the app (a sign-off) is followed off the ID list, in
     # cs_id_offlist, until it disappears from every patient source; its absence is counted like a census patient's
     # a record already archived (archive note sent) or registered was closed before this rule: it stays frozen
-    for pid in reg.moved - removed_today:   # its patient is on the list under the newer record: that stay is over, as for a readmission
-        if app_removed(reg.p[pid]) and newer_record(reg.p, pid) in census:
+    onto = {newer_record(reg.p, k) or k for k, _ in reg.moved} & set(census)
+    for pid in set(reg.p) - removed_today:   # every old stay of a patient whose row went to a newer record on the list is over, as for a readmission
+        if app_removed(reg.p[pid]) and newer_record(reg.p, pid) in onto:
             reg.p[pid]["so_gone"] = reg.p[pid].get("so_gone") or today
     so_cands = sorted(pid for pid, r in reg.p.items() if pid not in census and app_removed(r) and not r.get("so_gone")
                       and not r.get("superseded_by") and not r.get("archive_note_sent") and not r.get("registered"))

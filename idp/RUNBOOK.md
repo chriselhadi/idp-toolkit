@@ -388,13 +388,19 @@ either side, and an old record removed in the app (its re-add question).
 one of these rows matches an old record off the list (`Registry.find`: MRN, exact name or close name), it goes to the
 patient's newer record (`newer_record`, above), so one patient never holds two pids: a live newer record takes the row; one
 off the list re-enters by the rules above, under its own pid (an app removal: the question, or a new pid when back new on
-the AS list, PR 74's rule on that record). An old record removed in the app whose row went to a record on the list is no
-longer followed as signed off (`so_gone`). The old record keeps the row when: the row's MRN is not the newer record's (a
+the AS list, PR 74's rule on that record). Once a row went to a record on the list, the
+patient's old records removed in the app are no longer followed as signed off (`so_gone`), from the day after their own
+removal. Never silent: when the row's name is not one the newer record carries (two relatives on one stored MRN?), or a
+handoff row's name scores under 0.5 against it (its text then reaches no packet), the run writes `read as <pid> ...: same
+patient?` in `out/flags.txt` and, for a record on the list or asked about, one `[membership] ... same patient, or two?` run
+item (NEEDS YOU). A roster or AS name is asked once (it becomes an alias; a same-day re-run asks again, state `read_as`),
+a handoff row on every run while it is fresh. The old record keeps the row when: the row's MRN is not the newer record's (a
 namesake); the chain ends on a closed stay whose successor is no longer in the state; or the old record was removed in the
 app and the newer one is off the list for another reason, or was removed in the app earlier (an app removal sticks: the
 question about the old pid, or a new pid). An MRN shared by two names that are not alike stays two patients. Known limits: a
-namesake with no MRN on either side can still match the old record; a handoff row under the old spelling adds no text to the
-newer record's packet when the two names score under 0.5.
+live record with no MRN is never the newer one, so an AS row carrying the old record's MRN still reopens the old record
+beside it (the likeliest in practice); nor is a record first seen on the same day as the old one, or a live one first seen
+earlier.
 
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed

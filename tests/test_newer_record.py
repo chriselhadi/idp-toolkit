@@ -186,6 +186,18 @@ CASES.update({
     "find_newer_app_roster": (st(gone(), new(**OFF_APP)), ROSTER, ([], [], [("P0009", "roster")])),
     # the newer record leaves today (the app): nobody comes back
     "find_removed_today": (st(gone(), new()), dict(MIKE_AS, svc=[{"pid": "P0009", "removed_at": iso(0) + "T06:00:00Z"}]), ([], [], [])),
+    # the old record leaves today (the app), its patient stays on the list under the newer one
+    "find_old_removed_today": (st(rec("Mike Member", "800004", "704"), new()),
+                               dict(MIKE_AS, svc=[{"pid": "P0004", "removed_at": iso(0) + "T06:00:00Z"}]), ON),
+    # both removed in the app on one day: the newer one
+    "find_app_both_same_day": (st(dict(gone(APP), archived=iso(-3)), new(**OFF_APP)), MIKE_AS, (["P0040"], ["P0040"], [])),
+    # two relatives on one stored MRN, both on the roster, names alike (0.5): one record, and a question
+    "find_relatives": (st(dict(gone(), name="Mike Adel Member"), new(name="Zane Adel Member")),
+                       {"roster": RO + "709 Zane Adel Member CH\n712 Mike Adel Member CH\n"}, ON),
+    # the newer record carries the old name as an alias, its packet still does not show the row
+    "find_handoff_alias": (st(gone(), new(name=LONG, aliases=["Mike Member"])), HANDOFF, ON),
+    # two old records removed in the app: both stays are over
+    "find_app_two_old": (dict(st(gone(APP), new()), P0005=gone(APP, first_seen=iso(-20))), MIKE_AS, ON),
     # an app removal sticks: the old one's, when the newer record left the list for another reason or was removed earlier
     "keep_app_off_as": (st(gone(APP), new(**OFF)), MIKE_AS, (["P0040"], ["P0040"], [])),
     "keep_app_off_roster": (st(gone(APP), new(**OFF)), ROSTER, ([], [], [("P0004", "roster")])),
@@ -221,6 +233,7 @@ def run_match(tree, tag, recs, roster=RO, wards=(), asl=None, email="", timeout=
     cen = {p["pid"]: p for p in J(f("o/census.json"))["patients"]}
     return {"dir": f("o"), "census": sorted(cen), "rooms": {k: p["room"] for k, p in cen.items()}, "q": J(qp) if os.path.exists(qp) else [],
             "closed": [k for k, x in J(f("o/state_matched.json"))["patients"].items() if x.get("superseded_by") == "P0040"],
+            "gone": [k for k, x in J(f("o/state_matched.json"))["patients"].items() if x.get("so_gone") and not x.get("superseded_by")],
             "flags": open(f("o/flags.txt")).read().splitlines()}
 
 
@@ -231,15 +244,30 @@ REOPENED = ("keep_no_newer", "keep_other_name_same_mrn", "keep_other_mrn", "keep
             "keep_as_other_name_same_mrn", "keep_as_namesake_other_mrn")
 
 
+# the row's name is not one the newer record carries, or its handoff text reaches no packet: one question, never silent
+SAME, SAME_H = [("P0009", "P0004", "")], [("P0009", "P0004", "floors")]
+READ_AS = {"find_roster_close": SAME, "find_chain3": SAME, "find_off_as": SAME, "find_off_roster": SAME, "find_off_email_as": SAME,
+           "find_relatives": SAME, "find_handoff": SAME_H, "find_off_handoff": SAME_H, "find_off_email_handoff": SAME_H,
+           "find_app_handoff": SAME_H, "find_handoff_alias": SAME_H}
+# old records no longer followed as signed off: only when their patient is on the list, from the day after their own removal
+SO_GONE = {"find_app_two_old": ["P0004", "P0005"], "find_app_as": ["P0004"], "find_app_roster": ["P0004"], "find_app_handoff": ["P0004"], "find_app_both_between": [],
+           "find_old_removed_today": [], "find_newer_app_roster": []}
+
+
 def verdict(k, o):
     """What this change promises for one case."""
     lines = [f for f in o["flags"] if "newer record" in f]
     back = [f.split()[1] for f in o["flags"] if f.startswith("re-entered:")]
-    asked = [(q["pid"], q["evidence"]) for q in o["q"]]
+    asked = [(q["pid"], q["evidence"]) for q in o["q"] if q["kind"] != "read_as"]
+    if [(q["pid"], q["old"], q["doc"]) for q in o["q"] if q["kind"] == "read_as"] != READ_AS.get(k, []) \
+            or sum(f.startswith("read as ") for f in o["flags"]) != len(READ_AS.get(k, [])) or o["gone"] != SO_GONE.get(k, o["gone"]):
+        return False
+    if k == "find_old_removed_today" and "new on today's AS list, added (P0009)" not in o["flags"]:   # before: the row was dropped
+        return False
     if len(CASES[k]) == 3:
         on, came, asks = CASES[k][2]
         return o["census"] == ["P0001"] + on and sorted(set(back)) == came and asked == asks \
-            and not (on and any(f.startswith("signed off: ") for f in o["flags"]) and k.startswith("find_")) \
+            and not (on and any(f.startswith("signed off: ") for f in o["flags"]) and k.startswith("find_") and k != "find_old_removed_today") \
             and o["closed"] == ([] if on != ["P0040"] else ["P0009"] if k.startswith("find_") else ["P0004"])   # the stay a new pid closes
     if k in ("keep_roster_one_word_name", "keep_roster_ends_closed"):
         return "P0004" in o["census"]
@@ -264,15 +292,43 @@ NEW = {k: run_match(I, "new_" + k, v[0], **v[1]) for k, v in CASES.items()}
 for k, o in NEW.items():
     ok("c_" + k, verdict(k, o), o)
 for k in ("email_superseded", "email_same_mrn", "email_newer_app_removed", "find_as_row", "find_app_both_back", "find_newer_app_back",
-          "keep_app_off_as", "keep_readmission"):
+          "keep_app_off_as", "keep_readmission", "find_relatives", "find_roster_close", "find_chain3", "find_handoff"):
     rr = run_match(I, "rerun_" + k, "new_" + k, **CASES[k][1])
     ok("c_rerun_" + k, all(rr[f] == NEW[k][f] for f in ("census", "flags", "q")), rr)
+
+# a removed patient back new on the AS list under another spelling, which the re-run's roster uses too (review of PR 77)
+AS2 = {"asl": [AK, as_pt("Mike Haddad Member", "800004", -1, "712")]}
+TWO = {"plain": AS2, "roster": dict(AS2, roster=RO + "712 Mike Haddad Member CH\n")}
+TWO["email"] = dict(TWO["roster"], email=FEVER)
+
+
+def two_spellings(tree, tag):
+    out = {"first": run_match(tree, tag + "first", st(gone(APP)), **AS2)}
+    for k, kw in TWO.items():
+        out[k] = run_match(tree, tag + k, tag + "first", **kw)
+        out[k + "_next"] = run_match(tree, tag + k + "_next", tag + k, day=1, roster=RO)
+    return out
+
+
+def two_ok(o):
+    return all(x["census"] == ["P0001", "P0040"] and x["closed"] == ["P0004"] and not x["q"]
+               and (k.endswith("_next") or any(f.startswith("re-entered: P0040 ") for f in x["flags"])) for k, x in o.items())
+
+
+TWO_NEW = two_spellings(I, "two_")
+ok("c_two_spellings_rerun", two_ok(TWO_NEW), TWO_NEW)
+sys.path.insert(0, I)
+import recon, run as runmod  # noqa: E402  the question reaches NEEDS YOU
+for k in ("find_relatives", "find_handoff"):
+    q = [runmod.membership_item(x) for x in NEW[k]["q"]]
+    ok("c_read_as_item_" + k, len(q) == 1 and q[0].startswith("[membership] ") and q[0].endswith("same patient, or two?")
+       and ("in no packet" in q[0]) == (k == "find_handoff") and recon.run_item_route(q[0])[0] == "need", q)
 
 # the day after an update email brought the newer record back: a roster line, a new AS row or a Cs ID row of the old spelling
 run_match(I, "day0", st(gone(), new(name=LONG, **OFF)), email=FEVER)
 for k, kw in (("roster", ROSTER), ("as", MIKE_AS), ("handoff", HANDOFF)):
     o = run_match(I, "day1_" + k, "day0", day=1, **kw)
-    ok("c_next_day_" + k, o["census"] == ["P0001", "P0009"] and not o["q"], o)
+    ok("c_next_day_" + k, o["census"] == ["P0001", "P0009"] and {q["kind"] for q in o["q"]} <= {"read_as"}, o)
 o = run_match(I, "as_missing", st(gone(), new()), as_missing=True, **MIKE_AS)   # rooms only: yesterday's room reaches the live record
 ok("c_as_missing_room", o["census"] == ["P0001", "P0009"] and o["rooms"]["P0009"] == "712", o)
 
@@ -302,12 +358,19 @@ MUTANTS = [   # (name, snippet, replacement, the case it must fail)
     ("email_date_ignored", 'if em["ts"][:10] > off]', "]", "keep_email_before_old_removal"),
     ("no_mrn_counts", "if m and mrn_norm(", "if mrn_norm(", "keep_namesake_no_mrns"),
     ("only_live_counts", "if m and mrn_norm(", 'if x.get("active") and m and mrn_norm(', "email_newer_app_removed"),
-    ("find_mrn", 'return self.newest(pid, mrn), "mrn"', 'return pid, "mrn"', "find_as_row"),
-    ("find_name", 'return self.newest(pid, mrn), "name"', 'return pid, "name"', "find_roster"),
-    ("find_close", "best = self.newest(best, mrn)", "pass", "find_roster_close"),
+    ("find_mrn", 'return self.newest(pid, mrn, name), "mrn"', 'return pid, "mrn"', "find_as_row"),
+    ("find_name", 'return self.newest(pid, mrn, name), "name"', 'return pid, "name"', "find_roster"),
+    ("find_close", "best = self.newest(best, mrn, name)", "pass", "find_roster_close"),
     ("find_closed_stay", 'rec.get("superseded_by") or mrn_differs(mrn', 'mrn_differs(mrn', "keep_roster_ends_closed"),
     ("find_other_mrn", ' or mrn_differs(mrn, rec.get("mrn")):\n            return pid', ':\n            return pid', "keep_as_namesake_other_mrn"),
-    ("find_old_followed", "reg.moved - removed_today:", "():", "find_app_as"),
+    ("find_old_followed", "set(reg.p) - removed_today:", "():", "find_app_as"),
+    ("find_old_matched_only", "for pid in set(reg.p) - removed_today:", "for pid in {m['old'] for m in reg.moved.values()} - removed_today:", "find_app_two_old"),
+    ("find_old_followed_today", "set(reg.p) - removed_today:", "set(reg.p):", "find_old_removed_today"),
+    ("find_old_closed_off_list", "for k, _ in reg.moved} & set(census)", "for k, _ in reg.moved}", "find_app_both_between"),
+    ("find_app_same_day", "removal_date(rec) >= removal_date(old)", "removal_date(rec) > removal_date(old)", "find_app_both_same_day"),
+    ("read_as_silent", 'if not (mv["new_name"] or mv["doc"]):', "if True:", "find_relatives"),
+    ("read_as_doc_silent", 'mv["doc"] = row.get("doc") or "ward"', "pass", "find_handoff_alias"),
+    ("read_as_always", '"new_name": nn not in', '"new_name": True or nn not in', "find_as_row"),
     ("find_app_unstuck", "if app_removed(old) and not rec", "if False and not rec", "keep_app_off_roster"),
     ("find_app_live", 'app_removed(old) and not rec.get("active") and', "app_removed(old) and", "find_app_roster"),
     ("find_app_never", " and not (app_removed(rec) and removal_date(rec) >= removal_date(old)):", ":", "find_app_both_between"),
@@ -325,11 +388,12 @@ for name, a, b, must in MUTANTS:
         alive = False
     ok("m_killed_" + name, not alive)
 # a record the day's first run opened is off the list for the re-run: counted as newer, the re-run changes
-a = '\n                and (x.get("active") or x.get("archived"))'
+a = '\n                and (recs.get(x.get("readmitted_from")) or {"superseded_by": k}).get("superseded_by") == k'
 ok("m_snippet_once_rerun_record", SRC.count(a) == 1)
 mt = os.path.join(W, "mut_rerun_record")
 shutil.copytree(I, mt, ignore=shutil.ignore_patterns("__pycache__"))
 open(os.path.join(mt, "match.py"), "w", encoding="utf-8").write(SRC.replace(a, ""))
+ok("m_killed_rerun_record_two", not two_ok(two_spellings(mt, "mut_two_")))
 ok("m_killed_rerun_record", run_match(mt, "mutrun_rerun_record", "new_find_newer_app_back", **MIKE_AS)["flags"] != NEW["find_newer_app_back"]["flags"])
 
 # ======================================================================= D against the code before this change
@@ -371,6 +435,8 @@ if OLD:
             ok("d_%s_changed" % k, not verdict(k, o), o)
         else:
             ok("d_%s_find_byte_identical" % k, tree_outputs(o["dir"]) == tree_outputs(NEW[k]["dir"]))
+    for k, o in two_spellings(OLD, "oldtwo_").items():
+        ok("d_two_%s_byte_identical" % k, tree_outputs(o["dir"]) == tree_outputs(TWO_NEW[k]["dir"]))
 else:
     print(pinned_tree.skip_note(ref, "d_find"))
 

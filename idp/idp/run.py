@@ -422,6 +422,10 @@ def _membership_item(x):
     if x.get("kind") == "plan_note":
         return "[membership] %s %s (MRN %s): %s: discharged or signed off? remove from the list?" % (
             x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("detail") or "?")
+    if x.get("kind") == "read_as":   # a row of an old record went to the newer one under another name (match.py Registry.newest)
+        return "[membership] %s %s (MRN %s): a row names '%s' (old record %s, same MRN), read as this patient%s: same patient, or two?" % (
+            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("row_name") or "?", x.get("old") or "?",
+            "; the text of that %s handoff row is in no packet" % x["doc"] if x.get("doc") else "")
     also = ("; also %s" % "; ".join(x["also"])) if x.get("also") else ""
     return ("[membership] %s %s (MRN %s): removed in the app %s; %s%s: kept off the list; re-add?"
             % (x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", _dm(x.get("removed_on")), x.get("detail") or "?", also))
