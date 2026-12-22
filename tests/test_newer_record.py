@@ -14,7 +14,7 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "NEWER RECORD T
       e2e day 2; the old record reopened on every email_ case. Against the code before Registry.newest
       (pinned_tree.BEFORE_FIND_NEWER): byte-identical on every email_ and keep_ case, another result on every find_ case
 """
-import datetime as dt, json, os, shutil, subprocess, sys
+import datetime as dt, json, os, re, shutil, subprocess, sys
 
 I, W = os.path.abspath(sys.argv[1]), sys.argv[2]
 D1, D2 = (sys.argv[3:5] + [None, None])[:2]
@@ -25,6 +25,8 @@ shutil.rmtree(W, ignore_errors=True)
 os.makedirs(W)
 sys.path.insert(0, os.path.join(_REPO, "tests"))
 import pinned_tree  # noqa: E402
+sys.path.insert(0, I)
+import checks_R  # noqa: E402
 
 
 def ok(name, cond, detail=""):
@@ -191,9 +193,13 @@ CASES.update({
                                dict(MIKE_AS, svc=[{"pid": "P0004", "removed_at": iso(0) + "T06:00:00Z"}]), ON),
     # both removed in the app on one day: the newer one
     "find_app_both_same_day": (st(dict(gone(APP), archived=iso(-3)), new(**OFF_APP)), MIKE_AS, (["P0040"], ["P0040"], [])),
-    # two relatives on one stored MRN, both on the roster, names alike (0.5): one record, and a question
+    # two relatives on one stored MRN, both on the roster, names alike (0.5): one record, and a flag
     "find_relatives": (st(dict(gone(), name="Mike Adel Member"), new(name="Zane Adel Member")),
                        {"roster": RO + "709 Zane Adel Member CH\n712 Mike Adel Member CH\n"}, ON),
+    # a dose or a long dash in the row's name never reaches the flag
+    "find_name_with_dose": (st(gone(), new()), {"asl": [AK, as_pt("Mike Member \u2013 vancomycin 500 mg", "800004", -1, "712")]}, ON),
+    # removed in the app, still tagged Cs ID under the old spelling: the settled line alone
+    "find_settled_tag": (st(gone(), new(name=LONG, **OFF_APP)), HANDOFF, ([], [], [])),
     # the newer record carries the old name as an alias, its packet still does not show the row
     "find_handoff_alias": (st(gone(), new(name=LONG, aliases=["Mike Member"])), HANDOFF, ON),
     # two old records removed in the app: both stays are over
@@ -244,10 +250,10 @@ REOPENED = ("keep_no_newer", "keep_other_name_same_mrn", "keep_other_mrn", "keep
             "keep_as_other_name_same_mrn", "keep_as_namesake_other_mrn")
 
 
-# the row's name is not one the newer record carries, or its handoff text reaches no packet: one question, never silent
+# the row's name is not one the newer record carries, or its handoff text reaches no packet: one flag, never silent
 SAME, SAME_H = [("P0009", "P0004", "")], [("P0009", "P0004", "floors")]
 READ_AS = {"find_roster_close": SAME, "find_chain3": SAME, "find_off_as": SAME, "find_off_roster": SAME, "find_off_email_as": SAME,
-           "find_relatives": SAME, "find_handoff": SAME_H, "find_off_handoff": SAME_H, "find_off_email_handoff": SAME_H,
+           "find_relatives": SAME, "find_name_with_dose": SAME, "find_handoff": SAME_H, "find_off_handoff": SAME_H, "find_off_email_handoff": SAME_H,
            "find_app_handoff": SAME_H, "find_handoff_alias": SAME_H}
 # old records no longer followed as signed off: only when their patient is on the list, from the day after their own removal
 SO_GONE = {"find_app_two_old": ["P0004", "P0005"], "find_app_as": ["P0004"], "find_app_roster": ["P0004"], "find_app_handoff": ["P0004"], "find_app_both_between": [],
@@ -258,9 +264,10 @@ def verdict(k, o):
     """What this change promises for one case."""
     lines = [f for f in o["flags"] if "newer record" in f]
     back = [f.split()[1] for f in o["flags"] if f.startswith("re-entered:")]
-    asked = [(q["pid"], q["evidence"]) for q in o["q"] if q["kind"] != "read_as"]
-    if [(q["pid"], q["old"], q["doc"]) for q in o["q"] if q["kind"] == "read_as"] != READ_AS.get(k, []) \
-            or sum(f.startswith("read as ") for f in o["flags"]) != len(READ_AS.get(k, [])) or o["gone"] != SO_GONE.get(k, o["gone"]):
+    asked = [(q["pid"], q["evidence"]) for q in o["q"]]
+    read = [f for f in o["flags"] if f.startswith("read as ")]
+    if [re.match(r"read as (P\d+) .* old record (P\d+)(?:; its (\w+) handoff)?", f).groups("") for f in read] != READ_AS.get(k, []) \
+            or any(checks_R.text_fails(f, k) for f in read) or o["gone"] != SO_GONE.get(k, o["gone"]):
         return False
     if k == "find_old_removed_today" and "new on today's AS list, added (P0009)" not in o["flags"]:   # before: the row was dropped
         return False
@@ -317,18 +324,28 @@ def two_ok(o):
 
 TWO_NEW = two_spellings(I, "two_")
 ok("c_two_spellings_rerun", two_ok(TWO_NEW), TWO_NEW)
-sys.path.insert(0, I)
-import recon, run as runmod  # noqa: E402  the question reaches NEEDS YOU
-for k in ("find_relatives", "find_handoff"):
-    q = [runmod.membership_item(x) for x in NEW[k]["q"]]
-    ok("c_read_as_item_" + k, len(q) == 1 and q[0].startswith("[membership] ") and q[0].endswith("same patient, or two?")
-       and ("in no packet" in q[0]) == (k == "find_handoff") and recon.run_item_route(q[0])[0] == "need", q)
+# three days on one row: one flag per row name and day at most, never a question about it
+OFF2 = dict(OFF_APP, name=LONG)
+DAYS = {   # name -> (records, inputs by room, flags per day, questions per day)
+    "roster_on": (st(gone(), new(name=LONG)), lambda r: {"roster": RO + r + " Mike Member CH\n"}, [1, 0, 0], [0, 0, 0]),   # then an alias
+    "roster_off": (st(gone(), new(**OFF2)), lambda r: {"roster": RO + r + " Mike Member CH\n"}, [1, 1, 1], [1, 0, 0]),   # the re-add question, once
+    "settled_tag": (st(gone(), new(**OFF2)), lambda r: {"wards": [ward("Mike Member", r, True)]}, [0, 0, 0], [0, 0, 0]),
+    "handoff_on": (st(gone(), new(name=LONG)), lambda r: {"wards": [ward("Mike Member", r, True)]}, [1, 1, 1], [0, 0, 0]),
+}
+for k, (recs, kw, nf, nq) in DAYS.items():
+    ds = []
+    for n, room in enumerate(("712", "714", "716")):   # another room every day
+        ds.append(run_match(I, "days_%s_%d" % (k, n), "days_%s_%d" % (k, n - 1) if n else recs, day=n, **kw(room)))
+    ok("c_days_%s_flags" % k, [sum(f.startswith("read as ") for f in o["flags"]) for o in ds] == nf, [o["flags"] for o in ds])
+    ok("c_days_%s_questions" % k, [len(o["q"]) for o in ds] == nq and {q["kind"] for o in ds for q in o["q"]} <= {"readd"}, [o["q"] for o in ds])
+    if k == "settled_tag":
+        ok("c_days_settled_line", all(any("P0009" in f and "settled, no question" in f for f in o["flags"]) for o in ds), [o["flags"] for o in ds])
 
 # the day after an update email brought the newer record back: a roster line, a new AS row or a Cs ID row of the old spelling
 run_match(I, "day0", st(gone(), new(name=LONG, **OFF)), email=FEVER)
 for k, kw in (("roster", ROSTER), ("as", MIKE_AS), ("handoff", HANDOFF)):
     o = run_match(I, "day1_" + k, "day0", day=1, **kw)
-    ok("c_next_day_" + k, o["census"] == ["P0001", "P0009"] and {q["kind"] for q in o["q"]} <= {"read_as"}, o)
+    ok("c_next_day_" + k, o["census"] == ["P0001", "P0009"] and not o["q"], o)
 o = run_match(I, "as_missing", st(gone(), new()), as_missing=True, **MIKE_AS)   # rooms only: yesterday's room reaches the live record
 ok("c_as_missing_room", o["census"] == ["P0001", "P0009"] and o["rooms"]["P0009"] == "712", o)
 
@@ -369,6 +386,8 @@ MUTANTS = [   # (name, snippet, replacement, the case it must fail)
     ("find_old_closed_off_list", "for k, _ in reg.moved} & set(census)", "for k, _ in reg.moved}", "find_app_both_between"),
     ("find_app_same_day", "removal_date(rec) >= removal_date(old)", "removal_date(rec) > removal_date(old)", "find_app_both_same_day"),
     ("read_as_silent", 'if not (mv["new_name"] or mv["doc"]):', "if True:", "find_relatives"),
+    ("read_as_beside_settled", 'if not any(f.startswith("not re-entered: %s removed', 'if True or not any(f.startswith("not re-entered: %s removed', "find_settled_tag"),
+    ("read_as_unmasked", 'one_line(mask_doses("read as', 'one_line(("read as', "find_name_with_dose"),
     ("read_as_doc_silent", 'mv["doc"] = row.get("doc") or "ward"', "pass", "find_handoff_alias"),
     ("read_as_always", '"new_name": nn not in', '"new_name": True or nn not in', "find_as_row"),
     ("find_app_unstuck", "if app_removed(old) and not rec", "if False and not rec", "keep_app_off_roster"),

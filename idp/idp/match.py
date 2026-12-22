@@ -128,7 +128,7 @@ class Registry:
         """The record a source's row goes to once it matched `pid`: the patient's newer record (newer_record), else pid
         (Chris 22.12.2026). Never a closed stay, nor for a row whose own MRN is another patient's; and app removals stick:
         an old record removed in the app gives way only to a live record, or to one removed in the app no earlier. A row name
-        the newer record does not carry is asked about (new_name; the "read as" question)."""
+        the newer record does not carry is flagged (new_name; the "read as" flag)."""
         new, old = newer_record(self.p, pid), self.p[pid]
         rec = self.p.get(new)
         if not rec or rec.get("superseded_by") or mrn_differs(mrn, rec.get("mrn")):
@@ -1367,7 +1367,7 @@ def main():
                     _r0[_k] = _rp[_k]
                 else:
                     _r0.pop(_k, None)
-    for _r0 in (state.get("patients") or {}).values():   # a row name today's earlier run gave a newer record: asked again
+    for _r0 in (state.get("patients") or {}).values():   # a row name today's earlier run gave a newer record: flagged again
         _ra = _r0.pop("read_as", None) if isinstance(_r0, dict) else None
         if isinstance(_ra, dict) and _ra.get("_date") == today:
             _r0["aliases"] = [x for x in _r0.get("aliases") or [] if x not in _ra["names"]]
@@ -1863,17 +1863,14 @@ def main():
                          "detail": mask_doses("app plan note of %s: \"%s\"" % (_dmon(_local_date(n["at"])), _quote(n["text"])))})
         flags.append(one_line("asked: %s (%s) app plan note says discharged or signed off, not the final note: remove?" % (rec["name"], pid)))
     # a row moved to the newer record under a name that record does not carry (relatives on one MRN?), or whose handoff
-    # text no packet shows: never silent (review of PR 77)
+    # text no packet shows: one flag per row name and run, never a question; none beside a settled line of that record
     for (pid, _), mv in sorted(reg.moved.items()):
         if not (mv["new_name"] or mv["doc"]):
             continue
         rec = reg.p[pid]
-        flags.append(one_line("read as %s (%s): a row names '%s', which matches the old record %s%s: same patient?"
-                              % (pid, rec["name"], mv["name"], mv["old"], "; its %s handoff text is in no packet" % mv["doc"] if mv["doc"] else "")))
-        if pid in census or pid in evidence:
-            member_q.append({"kind": "read_as", "pid": pid, "name": rec["name"], "mrn": rec.get("mrn") or "", "old": mv["old"],
-                             "room": (census.get(pid) or {}).get("room") or (rec.get("synth") or {}).get("_room") or "?",
-                             "row_name": one_line(mv["name"]), "doc": mv["doc"] or ""})
+        if not any(f.startswith("not re-entered: %s removed in the app" % pid) and "settled, no question" in f for f in flags):
+            flags.append(one_line(mask_doses("read as %s (%s): a row names '%s', which matches the old record %s%s: check the MRN if two patients" % (
+                pid, rec["name"], mv["name"], mv["old"], "; its %s handoff text is in no packet" % mv["doc"] if mv["doc"] else ""))))
         if mv["name"] in rec["aliases"] and mv["new_name"]:
             rec.setdefault("read_as", {"_date": today, "names": []})["names"].append(mv["name"])
     for n in sorted(extra.get("signoff_wait") or [], key=lambda n: (n["pid"], str(n.get("at")))):
