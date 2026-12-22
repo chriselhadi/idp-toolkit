@@ -33,6 +33,7 @@ BEFORE_FEED_TABS = "4979002"                                    # before IDP Fee
 BEFORE_GEMINI_AUTOCLOSE = "94a1fde"                             # before the auto-close of Gemini disputes (Chris 18.12.2026)
 BEFORE_REMOVED_CSID = "94a1fde09d18679516d6ec15844962c10eea00fd"  # before removed patients with a Cs ID tag are settled (Chris 19.12.2026)
 BEFORE_AS_READD = "decd05e725bf02238ecab3fe950ce076541ce1dd"   # before a removed patient new on the AS list returns without a question (Chris 20.12.2026)
+BEFORE_NEWER_RECORD = "d489b3021bc75764a9d739c65b421a642d2718d8"   # before a removed record stays closed when the patient has a newer live record (Chris 22.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
 # block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN

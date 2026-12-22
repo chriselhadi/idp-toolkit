@@ -27,6 +27,8 @@ Removed patient new on the AS list (Chris 20.12.2026): removed in the app on an 
 (no AS row yesterday, once-only included), matched by MRN, by repeated orders that start after the removal day: a new admission (new
 pid, readmitted_from; the earlier stay superseded_by), "re-entered: <pid> back on the AS list ...", no question. It wins
 over the Cs ID tag rule; that rule's AS admission date question stays only where the orders test fails.
+Newer record (Chris 22.12.2026): a removed record is never reopened while the patient has a newer live record (newer_live):
+an update email writes one settled "not re-entered: ..." line; a roster line, AS row or handoff row goes to the newer one.
 Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on the Pediatrics rows, left out when
 --ward-stats (parse_wards --stats) says that doc is missing or failed today, or was on the last run. --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
 keeps as_missing_days for the next delta.
@@ -1137,6 +1139,24 @@ def removal_date(rec):
     return _local_date(rec.get("removed_at")) or rec.get("archived") or ""
 
 
+def newer_live(recs, pid, today):
+    """The live record of the same patient that is newer than this removed one (opened on or after the day it left the
+    list), else None (Chris 22.12.2026: the newer record stays live, the old one is never reopened). The same patient: the
+    same MRN, or the same name or alias (norm_name) when either has no MRN. The readmission a same-day re-run is about to
+    repeat (readmitted_from this record, opened today) does not count."""
+    rec = recs.get(pid) or {}
+    if rec.get("active") or not rec.get("archived"):
+        return None
+    def names(x):
+        return {norm_name(a) for a in [x.get("name") or ""] + (x.get("aliases") or [])} - {""}
+    def same(x):
+        a, b = mrn_norm(rec.get("mrn")), mrn_norm(x.get("mrn"))
+        return a == b if a and b else bool(names(rec) & names(x))
+    hits = [k for k, x in recs.items() if k != pid and x.get("active") and (x.get("first_seen") or "") >= rec["archived"]
+            and not (x.get("readmitted_from") == pid and x.get("first_seen") == today) and same(x)]
+    return max(hits, key=lambda k: (recs[k]["first_seen"], k)) if hits else None
+
+
 def latest_removal(pid, extra):
     """(time, 'svc' | 'note') of the latest removal of this record read this run, else None."""
     ev = [(q.get("removed_at"), "svc") for q in (extra or {}).get("removed_by", {}).get(pid, [])] + \
@@ -1401,6 +1421,7 @@ def main():
     if roster:
         for r in roster:
             pid, how = reg.find(r["name"])
+            pid = newer_live(reg.p, pid, today) or pid   # roster line: the newer live record's, never an old one's (Chris 22.12.2026)
             if not pid:
                 pid = reg.add(r["name"], None, today)
             cand.append((pid, r["name"], None, r["room"], r["group"], "roster", r["fellow"], r["tags"]))
@@ -1461,8 +1482,15 @@ def main():
             continue
         if rec["archived"] >= today:
             continue
+        newer = newer_live(reg.p, pid, today)
         for em in emails:
             if em["ts"][:10] <= rec["archived"]:
+                continue
+            if newer or rec.get("superseded_by"):   # Chris 22.12.2026: the newer record stays live, the old one stays closed
+                if newer and named_for_id(em["text"], rec.get("name") or "", rec.get("mrn")):
+                    flags.append("not re-entered: %s an update email names a patient who already has the newer record %s, "
+                                 "settled, no question" % (pid, newer))
+                    break
                 continue
             if app_removed(rec):
                 # evidence for a re-add: every line naming them that is not a sign-off line, asked as before (a line that
@@ -1510,6 +1538,7 @@ def main():
     elif as_today:
         for p in as_today["patients"]:
             pid, how = reg.find(p["name"], p["mrn"], p.get("age"))
+            pid = newer_live(reg.p, pid, today) or pid   # AS row: as for the roster line
             if pid and not mrn_differs(reg.p[pid].get("mrn"), p.get("mrn")):
                 as_adm_pid[pid] = max(as_adm_pid.get(pid, ""), str(p.get("admission_date") or ""))
             newly = bool(Y_MRNS) and bool(p.get("mrn")) and p["mrn"] not in Y_MRNS
@@ -1644,6 +1673,7 @@ def main():
             ra, pa = text_age(row.get("text")), patient_age(census.get(pid) or reg.p[pid])
             if ra and pa and abs(ra - pa) > 1:
                 pid = None
+        pid = newer_live(reg.p, pid, today) or pid   # handoff row: as for the roster line
         if pid and pid in census:
             continue
         if pid and reg.p[pid].get("archived"):
