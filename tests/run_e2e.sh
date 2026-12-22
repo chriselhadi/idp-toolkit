@@ -430,6 +430,9 @@ python3 "$T/tests/test_removed_as_readd.py" "$I" "$W/removed_as_readd" "$D1" "$D
 # ---------------- Feed CrCl and Weight from the AS list only (Chris 22.12.2026); mutants; vs the code before it ----------------
 python3 "$T/tests/test_feed_as_facts.py" "$I" "$W/feed_as_facts" || fail feed_as_facts "tests/test_feed_as_facts.py failed"
 
+# ---------------- An update email never reopens an old record when the patient has a newer one (Chris 22.12.2026); mutants; vs the code before it ----------------
+python3 "$T/tests/test_newer_record.py" "$I" "$W/newer_record" "$D1" "$D2" || fail newer_record "tests/test_newer_record.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
