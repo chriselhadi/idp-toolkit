@@ -239,6 +239,7 @@ def verdict(k, o):
     if len(CASES[k]) == 3:
         on, came, asks = CASES[k][2]
         return o["census"] == ["P0001"] + on and sorted(set(back)) == came and asked == asks \
+            and not (on and any(f.startswith("signed off: ") for f in o["flags"]) and k.startswith("find_")) \
             and o["closed"] == ([] if on != ["P0040"] else ["P0009"] if k.startswith("find_") else ["P0004"])   # the stay a new pid closes
     if k in ("keep_roster_one_word_name", "keep_roster_ends_closed"):
         return "P0004" in o["census"]
@@ -306,6 +307,7 @@ MUTANTS = [   # (name, snippet, replacement, the case it must fail)
     ("find_close", "best = self.newest(best, mrn)", "pass", "find_roster_close"),
     ("find_closed_stay", 'rec.get("superseded_by") or mrn_differs(mrn', 'mrn_differs(mrn', "keep_roster_ends_closed"),
     ("find_other_mrn", ' or mrn_differs(mrn, rec.get("mrn")):\n            return pid', ':\n            return pid', "keep_as_namesake_other_mrn"),
+    ("find_old_followed", "reg.moved - removed_today:", "():", "find_app_as"),
     ("find_app_unstuck", "if app_removed(old) and not rec", "if False and not rec", "keep_app_off_roster"),
     ("find_app_live", 'app_removed(old) and not rec.get("active") and', "app_removed(old) and", "find_app_roster"),
     ("find_app_never", " and not (app_removed(rec) and removal_date(rec) >= removal_date(old)):", ":", "find_app_both_between"),

@@ -88,6 +88,7 @@ class Registry:
         self.p = state["patients"]
         self.next = state.get("next_pid", 1)
         self.flags = []
+        self.moved = set()   # old records whose row went to a newer one this run (newest)
 
     def find(self, name, mrn=None, age=None, sex=None):
         nn = norm_name(name)
@@ -133,6 +134,7 @@ class Registry:
             return pid
         if app_removed(old) and not rec.get("active") and not (app_removed(rec) and removal_date(rec) >= removal_date(old)):
             return pid
+        self.moved.add(pid)
         return new
 
     def phonetic_candidates(self, name, mrn=None, age=None, sex=None):
@@ -1993,6 +1995,9 @@ def main():
     # Signed off is not gone (Chris 16.12.2026): a record removed in the app (a sign-off) is followed off the ID list, in
     # cs_id_offlist, until it disappears from every patient source; its absence is counted like a census patient's
     # a record already archived (archive note sent) or registered was closed before this rule: it stays frozen
+    for pid in reg.moved - removed_today:   # its patient is on the list under the newer record: that stay is over, as for a readmission
+        if app_removed(reg.p[pid]) and newer_record(reg.p, pid) in census:
+            reg.p[pid]["so_gone"] = reg.p[pid].get("so_gone") or today
     so_cands = sorted(pid for pid, r in reg.p.items() if pid not in census and app_removed(r) and not r.get("so_gone")
                       and not r.get("superseded_by") and not r.get("archive_note_sent") and not r.get("registered"))
     absent = {k: list(v) for k, v in abs0.items() if (k in census or k in so_cands) and _ok_abs(v)}
