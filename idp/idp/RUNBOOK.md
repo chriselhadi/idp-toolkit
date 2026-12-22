@@ -1325,3 +1325,9 @@ Every fact the five emails state is also in the IDP Feed in structured form; the
   `out/feed/tab_<file>_ops.json` (never the stale NN file), re-read, check again; a second mismatch is a FAIL.
 - Tests: `tests/test_feed_tabs.py` (in run_e2e.sh), the differential against `pinned_tree.BEFORE_FEED_TABS`
   (`pinned_tree.without_feed_tabs`, on every differential through `without_absence_keys`).
+
+## Feed CrCl and Weight: the AS list only (Chris 22.12.2026)
+
+`Feed Patients` CrCl and Weight come from the patient's row of today's AS list (`in/as_today.json`, by MRN; weight in kg,
+a unit in grams converted by parse_as), never from the AMS block. No AS row today, an empty AS cell or a missing AS
+list: the cell is empty (the state keeps no AS CrCl or weight). Test: `tests/test_feed_as_facts.py`.

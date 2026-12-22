@@ -427,6 +427,9 @@ python3 "$T/tests/test_removed_csid.py" "$I" "$W/removed_csid" "$D1" "$D2" || fa
 # ---------------- A removed patient new on the AS list returns without a question (Chris 20.12.2026); mutants; vs the code before it ----------------
 python3 "$T/tests/test_removed_as_readd.py" "$I" "$W/removed_as_readd" "$D1" "$D2" || fail removed_as_readd "tests/test_removed_as_readd.py failed"
 
+# ---------------- Feed CrCl and Weight from the AS list only (Chris 22.12.2026); mutants; vs the code before it ----------------
+python3 "$T/tests/test_feed_as_facts.py" "$I" "$W/feed_as_facts" || fail feed_as_facts "tests/test_feed_as_facts.py failed"
+
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 

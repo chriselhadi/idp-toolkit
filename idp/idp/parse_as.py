@@ -33,6 +33,17 @@ def age_with_unit(age, unit):
     return "%s%s" % (int(float(a)), u) if u and re.fullmatch(r"\d{1,3}(?:\.0+)?", a) else age
 
 
+def weight_in_kg(weight, unit):
+    """The AS Patient Weight cell in kg: '1450' with a unit in grams gives '1.45' (Chris 22.12.2026: it fills the Feed
+    Weight); KG or no unit leaves it as given, an unknown unit stays written after it."""
+    w, u = (weight or "").strip(), (unit or "").strip().upper()
+    if not w or not u or u.startswith("K"):
+        return weight
+    if u.startswith("G") and re.fullmatch(r"\d+(?:\.\d+)?", w):
+        return "%g" % (float(w) / 1000)
+    return "%s %s" % (w, u)
+
+
 LOOSE_ALIASES = {
     "mrn": ["file no", "file number", "patient id", "pt id", "hospital no", "record no", "mrn#", "pid"],
     "name": ["name", "patient"], "bed": ["location", "ward", "unit", "floor"],
@@ -429,7 +440,7 @@ def build_patients(rows):
     for r in rows:
         mrn = re.sub(r"\D", "", r.get("mrn", ""))
         p = pats.setdefault(mrn, {"mrn": mrn, "name": r.get("name", ""), "name_norm": norm_name(r.get("name", "")),
-                                  "age": age_with_unit(r.get("age", ""), r.get("age_unit")), "weight_kg": r.get("weight", ""), "bed": r.get("bed", ""),
+                                  "age": age_with_unit(r.get("age", ""), r.get("age_unit")), "weight_kg": weight_in_kg(r.get("weight", ""), r.get("weight_unit")), "bed": r.get("bed", ""),
                                   "admission_date": parse_date(r.get("admission", "")), "crcl": r.get("crcl", ""),
                                   "physicians": [], "orders": []})
         room, grp, flags = parse_bed(r.get("bed", ""))

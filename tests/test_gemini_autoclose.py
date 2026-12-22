@@ -599,7 +599,8 @@ if OLD:
     # build and post on the stage, no dispute
     m1, m2, br = run_stage(OLD, P("d_main1")), run_stage(OLD, P("d_main2")), run_stage(I, P("d_branch"))
     for st in ("build", "post"):
-        mo, m2o, bo = m1[st][1], m2[st][1], br[st][1]
+        # Feed CrCl, Weight and the Meta note changed on 22.12.2026: out on every side
+        mo, m2o, bo = (pinned_tree.without_feed_tabs(x[st][1]) for x in (m1, m2, br))
         noisy = {k for k in set(mo) | set(m2o) if mo.get(k) != m2o.get(k)}
         dif = sorted(k for k in set(mo) | set(bo) if k not in noisy and mo.get(k) != bo.get(k))
         print("DIFF vs %s (%s): %d files compared, %d left out (%s), %d differences"

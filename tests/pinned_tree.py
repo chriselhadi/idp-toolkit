@@ -33,6 +33,7 @@ BEFORE_FEED_TABS = "4979002"                                    # before IDP Fee
 BEFORE_GEMINI_AUTOCLOSE = "94a1fde"                             # before the auto-close of Gemini disputes (Chris 18.12.2026)
 BEFORE_REMOVED_CSID = "94a1fde09d18679516d6ec15844962c10eea00fd"  # before removed patients with a Cs ID tag are settled (Chris 19.12.2026)
 BEFORE_AS_READD = "decd05e725bf02238ecab3fe950ce076541ce1dd"   # before a removed patient new on the AS list returns without a question (Chris 20.12.2026)
+BEFORE_FEED_AS_FACTS = "d489b3021bc75764a9d739c65b421a642d2718d8"   # before Feed CrCl and Weight from the AS list only (Chris 22.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
 # block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN
@@ -552,6 +553,11 @@ def _strip_state(o):
     return o
 
 
+def _no_as_facts(r):
+    """A Feed Patients row with CrCl and Weight (L, M) blank: from the AS list since 22.12.2026, the AMS block before."""
+    return r[:11] + ["", ""] + r[13:] if isinstance(r, list) and len(r) > 12 else r
+
+
 def _fp_ops(ops):
     """Feed Patients ops cut back to A..AB (schema 7): the range end and every row (null rows stay null); and the header
     row taken out of every Feed Patients op on every side (a stage read written by this code carries the schema 8
@@ -560,7 +566,7 @@ def _fp_ops(ops):
     for op in ops if isinstance(ops, list) else []:
         m = re.match(r"^('Feed Patients'!A)(\d+):(A[BD])(\d+)$", op.get("range") or "") if isinstance(op, dict) else None
         if m:
-            vals = [r[:28] if isinstance(r, list) else r for r in op.get("values") or []]
+            vals = [_no_as_facts(r[:28]) if isinstance(r, list) and r[:1] != ["pid"] else r[:28] if isinstance(r, list) else r for r in op.get("values") or []]
             r1 = int(m.group(2))
             if r1 == 1 and vals and isinstance(vals[0], list) and vals[0][:1] == ["pid"] and "Updated" in vals[0]:
                 vals, r1 = vals[1:], 2
@@ -586,7 +592,7 @@ def without_feed_tabs(outputs):
     """{relpath: bytes} with IDP Feed schema 8 (Chris 17.12.2026) taken out, for a differential against a commit before
     it: the state's synth '_wa' and top-level 'off_list' (state json files; the packed parts joined into one part1.txt
     on every side, since the longer lines move the part boundaries, headers and manifest sizes masked), the Feed
-    Patients columns AC and AD (feed ops, coalesced post ops, feed_desired.json, the read ranges in INDEX.txt), the
+    Patients columns AC and AD, and the text of CrCl and Weight on every side (_no_as_facts) (feed ops, coalesced post ops, feed_desired.json, the read ranges in INDEX.txt), the
     three tab op files (out/feed/tab_*_ops.json, feed_tabs_desired.json, post_ops NN_feed_wa|off_list|as_list.json with
     their INDEX lines, READS rows and FEED TABS block; later files renumbered), the Schema text masked on every side,
     the FEED TABS and FEED NOTE note lines. Outputs without them come back with only the masks applied."""
@@ -608,7 +614,7 @@ def without_feed_tabs(outputs):
                 v = json.dumps({"date": o.get("date")}, sort_keys=True).encode("utf-8")
             elif b == "feed_desired.json":
                 o = json.loads(v.decode("utf-8"))
-                o["Feed Patients"] = [r[:27] for r in o.get("Feed Patients") or []]
+                o["Feed Patients"] = [_no_as_facts(r[:27]) for r in o.get("Feed Patients") or []]
                 v = json.dumps(o, ensure_ascii=True).encode("utf-8")
             elif b == "ops.json" or re.match(r"^\d{2}_feed_ops\.json$", b):
                 v = json.dumps(_fp_ops(json.loads(v.decode("utf-8"))), ensure_ascii=True).encode("utf-8")
