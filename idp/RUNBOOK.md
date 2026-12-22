@@ -374,6 +374,16 @@ the record's (removed again: the question as before). Which rule wins: the AS ne
 whenever the repeated orders test passes; the Cs ID tag rule's question for an AS admission date on or after the removal
 day stays only where the orders test fails (a single dose).
 
+**Newer record: an update email never reopens the old one (Chris 22.12.2026, match.py `newer_record`).** When an update
+email names a removed patient who has a newer record, the old record stays closed and the run writes one settled line, a
+membership fact only (for `out/fixed.txt`): `not re-entered: <old pid> an update email names a patient who already has the
+newer record <new pid>, settled, no question`. Newer: the record that replaced it (`superseded_by`, when still in the state),
+else one first seen later with the same MRN and a like name (`NAME_MRN_SIM`, the names and aliases of both; a one-word name
+or alias never counts). The steps are followed to the end of the chain, or to the first live record: the settled line names
+that final record. It holds when the final record is itself off the list: that record alone is read for re-entry, under its
+own name or that of any earlier record of the chain (an app removal: the re-add question, as above). Unchanged: a namesake with no MRN on
+either side, an old record removed in the app (its re-add question), and the roster, AS list and handoff paths.
+
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed
   out") said by ID is an app removal on the NEXT run. It does not count under a negation or condition word in its

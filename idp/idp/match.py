@@ -27,6 +27,8 @@ Removed patient new on the AS list (Chris 20.12.2026): removed in the app on an 
 (no AS row yesterday, once-only included), matched by MRN, by repeated orders that start after the removal day: a new admission (new
 pid, readmitted_from; the earlier stay superseded_by), "re-entered: <pid> back on the AS list ...", no question. It wins
 over the Cs ID tag rule; that rule's AS admission date question stays only where the orders test fails.
+Newer record (Chris 22.12.2026): an update email never reopens a removed record when the patient has a newer one
+(newer_record), on the list or not: one settled "not re-entered: ..." line. The other sources are as before.
 Orphan guard: main's rules on the adult docs' rows; a separate 15% fall check on the Pediatrics rows, left out when
 --ward-stats (parse_wards --stats) says that doc is missing or failed today, or was on the last run. --as-missing (rule C): no AS list by 08:00, rooms from --as-yday, no delta, the state
 keeps as_missing_days for the next delta.
@@ -1137,6 +1139,32 @@ def removal_date(rec):
     return _local_date(rec.get("removed_at")) or rec.get("archived") or ""
 
 
+def newer_record(recs, pid):
+    """The newest record of the same patient as this removed one, on the list or not, else None (Chris 22.12.2026). Step by
+    step to the end of the chain, or to the first live record: the record that replaced it (superseded_by, when still in
+    the state), else one first seen later with the same MRN and a like name (NAME_MRN_SIM, as Registry.find; the names
+    and aliases of two words or more of both), a live one first. No MRN on either side, or no such name: never the same."""
+    def names(x):
+        return [n for n in [x.get("name") or ""] + (x.get("aliases") or []) if len(name_tokens(n)) >= 2]
+    def step(rec):
+        if rec.get("superseded_by") in recs:
+            return rec["superseded_by"]
+        m = mrn_norm(rec.get("mrn"))
+        hits = [k for k, x in recs.items() if m and mrn_norm(x.get("mrn")) == m and (x.get("first_seen") or "") > (rec.get("first_seen") or "")
+                and any(name_sim(a, b) >= NAME_MRN_SIM for a in names(rec) for b in names(x))]
+        return max(hits, key=lambda k: (bool(recs[k].get("active")), recs[k]["first_seen"], k)) if hits else None
+    path = [pid]
+    while not recs[path[-1]].get("active"):
+        k = step(recs[path[-1]])
+        if k in path:   # records that lead to each other: one of them, the same from each, a record not replaced first
+            path.append(max(path[path.index(k):], key=lambda q: (not recs[q].get("superseded_by"), recs[q].get("first_seen") or "", q)))
+            break
+        if not k:
+            break
+        path.append(k)
+    return path[-1] if path[-1] != pid else None
+
+
 def latest_removal(pid, extra):
     """(time, 'svc' | 'note') of the latest removal of this record read this run, else None."""
     ev = [(q.get("removed_at"), "svc") for q in (extra or {}).get("removed_by", {}).get(pid, [])] + \
@@ -1456,6 +1484,11 @@ def main():
             touch(pid, rec["name"], rec.get("mrn"), prev.get("_room"), prev.get("_group"), "prior", prev.get("_fellow", ""), prev.get("_tags", []))
     # A removed patient re-enters (no longer frozen) when a source dated after the removal names them for ID:
     # an update email here, the AS list and the handoff Cs ID / UC ID rows below (an app removal: a question instead).
+    called = {pid: [(rec.get("name") or "", rec.get("mrn"), "")] for pid, rec in reg.p.items()}   # (name, MRN, off the list since)
+    for pid, rec in reg.p.items():   # an email that names a closed old record speaks of the newer one (Chris 22.12.2026)
+        newer = newer_record(reg.p, pid) if rec.get("archived") and not rec.get("active") and not app_removed(rec) else None
+        if newer:
+            called[newer].append((rec.get("name") or "", rec.get("mrn"), rec["archived"]))
     for pid, rec in reg.p.items():
         if pid in census or rec.get("active") or not rec.get("archived") or pid in removed_today:
             continue
@@ -1464,18 +1497,24 @@ def main():
         for em in emails:
             if em["ts"][:10] <= rec["archived"]:
                 continue
+            who = [(n, m) for n, m, off in called[pid] if em["ts"][:10] > off]
             if app_removed(rec):
                 # evidence for a re-add: every line naming them that is not a sign-off line, asked as before (a line that
                 # also says discharged or removed is shown as it is: it may tell of a readmission). Each line is keyed by
                 # its text alone, so the same text never asks twice, whatever its date or its place in the email
                 for li, l in enumerate(em["text"].splitlines()):
-                    if l.strip() and not SIGNOFF.search(l) and names_line(l, rec.get("name") or "", rec.get("mrn")):
+                    if l.strip() and not SIGNOFF.search(l) and any(names_line(l, n, m) for n, m in who):
                         evidence.setdefault(pid, []).append({"kind": "email", "date": em["ts"][:10], "h": line_hash(l), "pos": (em["ts"], li),
                                                              "src": "update email%s" % ("" if em.get("undated") else " of " + _dmon(em["ts"])),
                                                              "text": _quote(l, None),
                                                              "detail": 'update email%s: "%s"' % ("" if em.get("undated") else " of " + _dmon(em["ts"]), _quote(l))})
                 continue
-            hit = named_for_id(em["text"], rec.get("name") or "", rec.get("mrn"))
+            hit = next((h for h in (named_for_id(em["text"], n, m) for n, m in who) if h), None)
+            newer = newer_record(reg.p, pid) if hit else None
+            if newer:   # Chris 22.12.2026: an update email never reopens an old record when the patient has a newer one
+                flags.append("not re-entered: %s an update email names a patient who already has the newer record %s, "
+                             "settled, no question" % (pid, newer))
+                continue
             if hit:
                 prev = rec.get("synth", {})
                 pr = parse_line_room(hit) or (prev.get("_room"), prev.get("_group"))
