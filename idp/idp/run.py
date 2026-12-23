@@ -29,6 +29,7 @@ out/verification_requests.json; "Applied as" in out/answered_rows.json; addrule 
 last_run_utc and the NEW / READMISSION lines of the base; a failed base no longer stops the later steps (prep still
 ends STAGE FAIL: base; --skip-base skips it). post writes state["last_run_utc"], turns out/verification_requests.json
 into C- rows, and writes a full base when 6+ patches follow the base, the chain fell back, or the base is dated today.
+The state patch is built on the state the chain unpacked to (in/state_chain.json once in/state.json was edited).
 
 Each step prints one summary line ("  <step>: <its result line>"); its full output goes to out/stage_logs/.
 A failed gate prints "STAGE FAIL: <step>: <reason>" and exits 1; a finished stage prints "STAGE OK: <stage> ...".
@@ -1029,10 +1030,11 @@ def post(a, S):
     S.run("checks_R recon", [T("checks_R.py"), "text", S.p("out", "recon.txt")], ok="CHECKS R OK")
     historical_log(S)   # Chris 13.12.2026: the counts line, only when prep read in/cx_historical.json
     # state for tomorrow: a patch on the morning's chain, or a full base (T5: post decides, the INDEX says why)
-    a.full_reasons = full_base_reasons(S, D)
+    base_p, why = patch_base(S)
+    a.full_reasons = full_base_reasons(S, D) + why
     shutil.rmtree(S.p("out", "patch_parts"), ignore_errors=True)
     if not a.full_reasons:
-        o = S.run("state patch", [T("drive_state.py"), "patch", S.p("in", "state.json"), S.p("out", "state_new.json"), S.p("out", "patch_parts")],
+        o = S.run("state patch", [T("drive_state.py"), "patch", base_p, S.p("out", "state_new.json"), S.p("out", "patch_parts")],
                   ok="PATCH OK")
         if "PATCH LARGE" in o:
             a.full_reasons.append("PATCH LARGE (the patch is over 60% of the full state)")
@@ -1045,6 +1047,25 @@ def post(a, S):
     n, calls = write_post_ops(a, S)
     S.note("post ops", "out/post_ops/INDEX.txt: %d op files, %d write call(s) for the agent" % (n, calls))
     return "post ops %d files, %d calls" % (n, calls)
+
+
+def patch_base(S):
+    """(state file tomorrow's patch is built on, full base reasons). The patch must start from the state the Drive chain
+    unpacks to, not from in/state.json once state_merge or absence-reset edited it: the file whose sha256 is the one on
+    the CHAIN OK line of in/chain.txt, in/state.json or its untouched copy in/state_chain.json; neither: a full base."""
+    st = S.p("in", "state.json")
+    if not S.has("in", "state.json"):
+        return st, []
+    import drive_state
+    text = open(S.p("in", "chain.txt"), encoding="utf-8", errors="ignore").read() if S.has("in", "chain.txt") else ""
+    m = re.search(r"CHAIN OK: .* sha256=([0-9a-f]{64})", text)
+    if not m:
+        S.note("state", "WARN: no CHAIN OK line with a sha256 in in/chain.txt: the patch is built on in/state.json unchecked")
+        return st, []
+    for p in (st, drive_state.chain_copy(st)):
+        if os.path.exists(p) and drive_state._sha(jload(p, {})) == m.group(1):
+            return p, []
+    return st, ["in/state.json was edited after unpackchain and in/state_chain.json is not the chain's state"]
 
 
 def full_base_reasons(S, D):

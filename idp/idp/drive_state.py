@@ -242,8 +242,14 @@ def patch_write(prev_p, new_p, pdir, maxc=25000):
     return 0
 
 
+def chain_copy(state_p):
+    """in/state.json -> in/state_chain.json"""
+    return os.path.splitext(state_p)[0] + "_chain.json"
+
+
 def unpackchain(inputs, out_p):
-    """Newest state = newest complete IDP-STATE base + every complete IDP-PATCH chained after it."""
+    """Newest state = newest complete IDP-STATE base + every complete IDP-PATCH chained after it. Written to out_p and,
+    untouched by later edits of out_p (state_merge, absence-reset), to chain_copy(out_p): the base of the next patch."""
     import re, hashlib, tempfile
     files = []
     for x in inputs:
@@ -289,9 +295,11 @@ def unpackchain(inputs, out_p):
     for k in patches:
         if k[0] not in steps and k[0] > (state.get("date") or ""):
             print("chain: patch %s not applied (incomplete or no matching base)" % k[0])
-    json.dump(state, open(out_p, "w", encoding="utf-8"), ensure_ascii=False)
-    print("CHAIN OK: base %s + %d patch(es) %s -> state dated %s, %d patients"
-          % (base_date, len(steps), ",".join(steps) or "-", state.get("date"), len(state.get("patients", {}))))
+    for p in (out_p, chain_copy(out_p)):
+        with open(p, "w", encoding="utf-8") as f:
+            json.dump(state, f, ensure_ascii=False)
+    print("CHAIN OK: base %s + %d patch(es) %s -> state dated %s, %d patients, sha256=%s"
+          % (base_date, len(steps), ",".join(steps) or "-", state.get("date"), len(state.get("patients", {})), _sha(state)))
     return 0
 
 
