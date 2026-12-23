@@ -38,6 +38,7 @@ BEFORE_NEWER_RECORD = "d489b3021bc75764a9d739c65b421a642d2718d8"   # before an u
 BEFORE_FIND_NEWER = "b17df440fcea96cd54462a8676b33da93dbb5fa1"   # before Registry.find returns the newer record of a patient (Chris 22.12.2026)
 BEFORE_PATCH_BASE = "5b38545fbc7481bf844a4d2371a794287c031f64"   # before the state patch is built on the unmerged chain state (23.12.2026)
 BEFORE_AUTOCLOSE_OFF_LIST = "4102db480ea03d0fda3d2eb3b5e333959015c96e"   # before the auto-close reads the list, not the feed status (Chris 23.12.2026)
+BEFORE_MERGED_DISPUTES = "4102db480ea03d0fda3d2eb3b5e333959015c96e"   # before Gemini disputes follow a merged record to its live pid (Chris 23.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
 # block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN

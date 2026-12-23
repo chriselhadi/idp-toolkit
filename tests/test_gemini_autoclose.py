@@ -470,14 +470,14 @@ FP8 = [["P9101", "2001", "Alpha Example", "Active"], ["P9102", "2002", "Bravo Ex
        ["P9105", "MRN 002001", "Alpha Example", "Off service 03/11/26"], ["P9106", "", "Echo Example", "Discharged 01/10/26"],
        ["P9107", "2007", "Foxtrot Example", "Off service 09/12/26"], ["P9111", "2011", "Golf Example", "Active"],
        ["P9115", "2015", "India Example", "Off service 01/12/26"], ["P9117", "", "Juliet Example", "Off service 02/12/26"],
-       ["P9120", "", "Kilo Example", "Off service 04/12/26"], ["P9123", "2012", "Hotel Example", "Watch 03/11/26"]]
+       ["P9123", "2012", "Hotel Example", "Watch 03/11/26"]]
 CEN8 = {"patients": [{"pid": "P9101", "mrn": "2001", "name": "Alpha Example"}, {"pid": "P9112", "mrn": "", "name": "Hotel Example"},
                      {"pid": "P9115", "mrn": "", "name": "India Example"}],
         "cs_id_offlist": [{"pid": "P9107", "name": "Foxtrot Example", "doc": "signed off"},
                           {"pid": "P9114", "name": "Lima Example", "doc": "AS list"}]}
 ST8 = {"patients": {"P9110": {"mrn": "2001"}, "P9111": {"mrn": "2011", "active": True}, "P9113": {"mrn": ""},
-                    "P9112": {"mrn": "2012"}, "P9114": {"mrn": "2014"}, "P9117": {"mrn": "", "superseded_by": "P9112"}},
-       "merged": {"P9115": "P9104", "P9120": "P9121", "P9108": "P9118", "P9118": "P9101", "P9109": "P9104"}}
+                    "P9112": {"mrn": "2012"}, "P9115": {"mrn": ""}, "P9114": {"mrn": "2014"}, "P9117": {"mrn": "", "superseded_by": "P9112"}},
+       "merged": {"P9115": "P9104", "P9108": "P9118", "P9118": "P9101", "P9109": "P9104"}}
 WANT8 = {"P9101": None, "P9102": "discharged",          # on the list; Watch, left weeks ago
          "P9103": "removed", "P9104": "discharged",     # still Active in the feed of before the removal; Discharged
          "P9105": None, "P9106": "discharged",          # the earlier stay of a patient on the list (MRN); no MRN matches nobody
@@ -485,14 +485,18 @@ WANT8 = {"P9101": None, "P9102": "discharged",          # on the list; Watch, le
          "P9109": "discharged", "P9110": None,          # merged into a record off the list; the MRN from the state only
          "P9111": None, "P9112": None,                  # active in the state; on the list, no MRN, no feed row yet
          "P9114": "removed", "P9115": None,             # AS list, off the ID list; on the list with a leftover merge, no MRN
-         "P9117": None, "P9120": "off service",         # replaced by a listed record, no MRN; merged into a record with no feed row
+         "P9117": None,                                 # replaced by a listed record, no MRN
          "P9123": None,                                 # the MRN of a listed patient held only in the state
          "P9113": "removed", "P9199": "removed"}   # an empty MRN; unknown everywhere
 
 
+from state_merge import live_pid  # noqa: E402
+
+
 def bad8(mod):
     g = mod.gone_state(FP8, CEN8, ST8)
-    return {k: g(k) for k in WANT8 if g(k) != WANT8[k]}
+    got = {k: g(live_pid(ST8, k)) for k in WANT8}   # recon.py judges the live pid
+    return {k: v for k, v in got.items() if v != WANT8[k]}
 
 
 ok("g8_gone_state", not bad8(recon), bad8(recon))
@@ -514,17 +518,14 @@ def mutant(i, a, b):
 
 for i, (a, b, hit) in enumerate([
         ('"Discharged", "Watch")', '"Discharged")', {"P9102"}),
-        ('{pid, to, to in recs and newer_record(recs, to)} & listed or ', '', {"P9115", "P9117"}),
-        ('{pid, to, to in', '{to, to in', {"P9115"}),
-        ('to, to in recs and newer_record(recs, to)}', 'to}', {"P9117"}),
-        (' or st.get(pid) or []', ' or []', {"P9120"}),
+        ('{pid, pid in recs and newer_record(recs, pid)} & listed or ', '', {"P9115", "P9117"}),
+        ('{pid, pid in recs', '{pid in recs', {"P9115"}),
+        (', pid in recs and newer_record(recs, pid)}', '}', {"P9117"}),
         (' | {mrn_norm((recs.get(k) or {}).get("mrn")) for k in listed}', '', {"P9123"}),
         ('mrns & (', 'set() & (', {"P9105", "P9110"}),
         ('for m, _ in rows}', 'for m, _ in []}', {"P9105"}),
-        ('(recs.get(to) or {}).get("mrn"))}):', '"")}):', {"P9110"}),
+        ('(recs.get(pid) or {}).get("mrn"))}):', '"")}):', {"P9110"}),
         (' for k in listed}) - {""}', ' for k in listed})', {"P9106", "P9113"}),
-        ('to = merged_pid(pid, state)', 'to = pid', {"P9108"}),
-        ('for _ in merged:', 'for _ in list(merged)[:1]:', {"P9108"}),
         (' | {k for k, r in recs.items() if r.get("active")}', '', {"P9111"})]):
     got8 = set(bad8(mutant(i, a, b)[1]))
     ok("g8_mutant_%d_dies" % i, hit <= got8, (a, got8))
@@ -561,7 +562,7 @@ ok("g8_listed_surface", sorted(x["key"] for x in r3[1]["need"]) == sorted(k8(r) 
 ok("g8_closed_stays_closed_when_merged", r3[3] is None and "2 Gemini dispute(s) auto-closed on an earlier run" in r3[0]
    and not any("Old stay point" in x["text"] for x in r3[1]["need"] + r3[1]["routed"]), r3[0])
 ok("g8_back_on_the_list_returns", [x["runs"] for x in r4[1]["routed"] if "Old stay point" in x["text"]] == [1] and r4[3] is None, r4[1])
-for i, b in (("gone", 'gone_state(fpr, cen, stt)(dpid) is None)'), ("merged", 'merged_pid(dpid, stt) in {p.get("pid") for p in cen["patients"]})')):
+for i, b in (("gone", 'gone_state(fpr, cen, stt)(lpid) is None)'), ("merged", 'lpid in {p.get("pid") for p in cen["patients"]})')):
     mb = mutant("back_" + i, 'dpid in {p.get("pid") for p in cen["patients"]})', b)[0]
     ok("g8_mutant_back_%s_dies" % i, any("Old stay point" in x["text"] for x in three("mb_" + i, mb)[1][1]["need"]))
 PRE = pinned_tree.extract(_REPO, pinned_tree.BEFORE_AUTOCLOSE_OFF_LIST, P("pre_tree"), paths=())

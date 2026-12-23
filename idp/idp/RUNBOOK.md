@@ -110,6 +110,16 @@ replays. A full base, with the reason, when neither file has it (e.g. the state 
 then edited, or `in/chain.txt` holds an older `CHAIN OK` line first), or when `in/chain.txt` is missing or has no
 `CHAIN OK` line with a sha256. Test: `tests/test_patch_base.py`.
 
+**Gemini disputes after a merge (Chris 23.12.2026).** When an old record is merged into a newer one, its open Gemini
+disputes follow it. prep's `out/review_open.txt`, the reconciliation email, the run log and the Short Points gate read
+a row's pid through the state's `merged` map to the live pid (`state_merge.live_pid`, chains followed), and auto-close
+judges the dispute by the live patient, so it closes when that patient is off service and stays open while Active. The
+Gemini Review tab is never rewritten, replies go by row number, and keys keep the pid as written, so the count goes on
+and an answered item stays answered (also when a run item left with Gemini, or
+tagged `[gemini]`, now names the live pid; an untagged membership item is asked again under a new pid). One point (same
+date, field, view and statement) in rows of both pids is one item. What was closed under the old pid
+stays closed. `out/vqueue.txt` prints the Verification tab as it is. Test: `tests/test_merged_disputes.py`.
+
 post then writes **`out/post_ops/`**: the Drive and
 Sheets writes the agent performs, in order, one file each (`NN_<what>.json`: a list of `{range, values}`
 update_values ops, or for `state_parts` a list of `{title, path, bytes}` create_file entries), and
@@ -1018,7 +1028,7 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
   as it is now; a rerun writes no duplicates) and creates "Gemini Review" with its header only when that tab is absent
   (nowdir/review.json empty). Schema version 6.
 - Gemini writes Date..Evidence of "Gemini Review"; the run answers the next morning: `idp11.py review
-  in/feed_now/review.json out --date D` lists open points in out/review_open.txt; write out/review_replies.json
+  in/feed_now/review.json out --date D --state in/state.json` lists open points in out/review_open.txt; write out/review_replies.json
   ({row: {reply: accepted|rejected|partly, reason}}), then `idp11.py reviewreply out/review_replies.json
   in/feed_now/review.json out/feed --date D` gives out/feed/review_ops.json (columns H..K only). An unresolved point
   (rejected, partly, or unanswered for more than one round) gets Escalated Y.
@@ -1051,13 +1061,14 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      the app, died, discharged, archived). Today's census decides, not the feed: neither the pid, nor the record it
      was merged into (the state's "merged"), nor a newer record of the patient (match.newer_record), nor another one
      with its MRN is on it. Census `cs_id_offlist` is not the list: signed off patients still followed and AS list
-     patients off the ID list are off it, so their disputes close. The Feed Patients row only names the reason: Off service; Discharged or Watch (a final
-     block, for weeks after the stay: before 23.12.2026 it kept the dispute open) read discharged; no row (a pid Gemini
-     mistyped too), or a row still Active in the feed written before the removal, read removed.
-     A run item names exactly one pid, read without the run's reply, and is a dispute only by its own side (the run's reply never makes one). A dispute closed because its patient was gone
-     comes back while its own pid is on the census (the feed and the census both read; a merge or a new record
-     brings nothing back); closed again, it writes no new row (counted under
-     CHECKED, its first reason stands). Rule closures ship switched off (`recon.AUTOCLOSE_RULES_ON = False`, fourth review 18.12.2026: free
+     patients off the ID list are off it, so their disputes close. The Feed Patients row only names the reason: Off
+     service; Discharged or Watch (a final block, for weeks after the stay: before 23.12.2026 it kept the dispute
+     open) read discharged; no row (a pid Gemini mistyped too), or a row still Active in the feed written before the
+     removal, read removed. A run item names exactly one pid, read without the run's reply, and is a dispute only by
+     its own side (the run's reply never makes one). A dispute closed because its patient was gone comes back while
+     its own pid is on the census (the feed and the census both read; a merge or a new record brings nothing back);
+     closed again, it writes no new row (counted under CHECKED, its first reason stands). Rule closures ship switched
+     off (`recon.AUTOCLOSE_RULES_ON = False`, fourth review 18.12.2026: free
      text keyword matching cannot yet tell whether Gemini or the run is right); the code, table and tests stay. Only
      with the switch on, it also closes when a spec rule settles it and it was raised on 3 runs (`recon.AUTOCLOSE_RULES`,
      one table: `updates_nonid` spec 6.4, `abx_line_grammar` spec 6.2, `as_list_wins` spec 2), matched against
@@ -1089,7 +1100,8 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      run log section AUTO-CLOSED WITH GEMINI and "auto_closed" in out/recon.json; the first day with closures also
      prints `AUTOCLOSE FIRST RUN: [note] auto-close: <n> held disputes closed on the first run` (the run carries it as
      a late run item; the state's recon block keeps "autoclose_since"); with no closure nothing changes. The Gemini
-     Review tab is never touched by a closure.
+     Review tab is never touched by a closure. A merged record's dispute is judged by the live pid (Chris 23.12.2026,
+     Gemini disputes after a merge, above).
   4. technical run notes (toolkit behaviour, handoff reads, display quirks, orphans needing no decision): run log only.
 - Culture line matching (`cards.assign`): a missing_cultures line names exactly one patient. Its room (ICU4 = ICU4B)
   must hold the patient its name picks; a room only head needs a room with one patient; with no room, or a room

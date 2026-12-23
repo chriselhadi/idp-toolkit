@@ -93,6 +93,12 @@ JSON summary carries no dose and no dash. Today's closures are one counted line 
 "auto_closed" in the JSON summary; on the first day with closures the run log and stdout carry "[note] auto-close: <n>
 held disputes closed on the first run" (the state's recon block then keeps "autoclose_since"). With no closure every
 output is as before.
+Merged records (Chris 23.12.2026): a pid in the state's "merged" map (state_merge.py) is read as the pid it ends on. A
+Gemini Review row, a run item left with Gemini and a Verification finding are shown under the live pid, and auto-close
+judges a dispute by the live patient. Every key is built from the pid as written, so the count, an answer and an earlier
+closure hold; a run item left with Gemini or tagged [gemini] and rewritten with the live pid keeps the key it had under
+the old one, and one point (date, field, view, statement) in rows of both pids is one item. A dispute closed under the old pid
+stays closed: a merge moves open disputes only.
 
 Every NEEDS YOU line ends with a stable key, e.g. "3. ... [k3f9a21c0]": "k" + the first 8 hex of
 sha1(scope | kind | text without dates and times). The body ends with the HOW TO ANSWER footer; recon_reply.py
@@ -101,7 +107,9 @@ reads Chris's reply to it the next morning.
 Every input is optional: a missing one is reported as "not checked". Writes the text body to --out and a JSON
 summary next to it. Exit 0 always; prints RECON OK with counts.
 """
-import argparse, datetime as dt, hashlib, json, os, re, sys
+import argparse, datetime as dt, hashlib, itertools, json, os, re, sys
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from state_merge import live_pid
 
 
 def load(p):
@@ -340,21 +348,14 @@ def autoclose_rule(text, whole=None):
     return None
 
 
-def merged_pid(pid, state):
-    """The record a merged duplicate went to (state["merged"], chains followed), else the pid itself."""
-    merged = (state or {}).get("merged") or {}
-    for _ in merged:
-        pid = merged.get(pid, pid)
-    return pid
-
-
 def gone_state(feed_patients, census, state=None):
-    """A function pid -> "off service" | "discharged" | "removed" | None (not gone, or the feed or the census was not
-    read). Today's census decides, whatever the date of the removal and whatever the feed says (Chris 23.12.2026): not
-    gone when the pid, the record it was merged into, a newer record of the patient (match.newer_record) or another one
-    with its MRN is on the list. cs_id_offlist (signed off patients still followed included) is not the list. The Feed
-    Patients rows only name the reason: "off service" every row Off service, "discharged" every row Off service, Discharged or Watch (a final block), "removed" no row, or a row still
-    Active in the feed written before the removal."""
+    """A function live pid (state_merge.live_pid) -> "off service" | "discharged" | "removed" | None (not gone, or
+    the feed or the census was not read). Today's census decides, whatever the date of the removal and whatever the
+    feed says (Chris 23.12.2026): not gone when the pid, a newer record of the patient (match.newer_record) or
+    another one with its MRN is on the list. cs_id_offlist (signed off patients still followed included) is not the
+    list. The Feed Patients rows only name the reason: "off service" every row Off service, "discharged" every row
+    Off service, Discharged or Watch (a final block), "removed" no row, or a row still Active in the feed written
+    before the removal."""
     if not feed_patients or not isinstance(census, dict) or not census.get("patients"):
         return lambda pid: None
     from match import mrn_norm, newer_record
@@ -369,9 +370,8 @@ def gone_state(feed_patients, census, state=None):
     def one(pid):
         if not pid:
             return None
-        to = merged_pid(pid, state)
-        rows = st.get(to) or st.get(pid) or []
-        if {pid, to, to in recs and newer_record(recs, to)} & listed or mrns & ({m for m, _ in rows} | {mrn_norm((recs.get(to) or {}).get("mrn"))}):
+        rows = st.get(pid) or []
+        if {pid, pid in recs and newer_record(recs, pid)} & listed or mrns & ({m for m, _ in rows} | {mrn_norm((recs.get(pid) or {}).get("mrn"))}):
             return None
         if rows and all(x.startswith("Off service") for _, x in rows):
             return "off service"
@@ -549,6 +549,8 @@ def main():
     need, ok, fixed, notchk = [], [], [], []
     resolved = load_resolved(a.resolved, today) if a.resolved else set()
     autoclosed = load_autoclosed(a.resolved) if a.resolved else {}
+    stt, cen = load(a.state), load(a.census)
+    prev_held = ((stt.get("recon") if isinstance(stt, dict) else None) or {}).get("held") or {}
     seen, skipped, closed_before = set(), [0], [0]
     routed, gem = [], []
 
@@ -557,7 +559,45 @@ def main():
         without the run's reply, only "row N" counts masked, pids and dates kept (a count only change is no new fact)."""
         return h if kind == "review" else run_item_close_key(text)
 
-    def add(kind, scope, text, route=None, hold=None, pid=None, statement=None):
+    # merged records (Chris 23.12.2026): a Gemini item is shown and judged under the live pid; its keys keep the pid as
+    # written, so its count and an earlier answer or closure hold
+    live = lambda p: live_pid(stt, p)
+
+    merged = stt.get("merged") if isinstance(stt, dict) and isinstance(stt.get("merged"), dict) else {}
+
+    def others(p):
+        """The other pids of the merges that end on p's live pid."""
+        return sorted({q for q in [*merged, live(p)] if live(q) == live(p)} - {p})
+
+    def as_known(scope, kind, text):
+        """A run item under the spelling of its pids (any pid of the same merge) that an answer or a held count
+        already has; else as it is."""
+        pids = [p for p in sorted(set(R_PID.findall(text))) if others(p)]
+        # shortcut: 4096 spellings at most, raise it if one item ever names 12 merged patients
+        forms = [R_PID.sub(lambda m: dict(zip(pids, c)).get(m.group(), m.group()), text)
+                 for c in itertools.islice(itertools.product(*([p] + others(p) for p in pids)), 4096)]
+        for known in (resolved, prev_held) if pids else ():
+            for t in forms:
+                if {item_key(scope, kind, t), hold_id(scope, kind, t[len("Run: "):]), run_item_close_key(t)} & set(known):
+                    return t
+        return text
+
+    def row_pid(date, pid, point):
+        """The pid a review row is keyed by: of its merge, the one whose row Chris answered, else the longest held (not
+        auto-closed), else its own."""
+        def rank(p):
+            h = hold_id("Gemini review", "review", "%s|%s|%s" % (date, p, point))
+            return h in resolved and h not in autoclosed, 0 if h in autoclosed else len((prev_held.get(h) or {}).get("dates") or [])
+        return max([pid] + others(pid), key=rank)
+
+    def add(kind, scope, text, route=None, hold=None, pid=None, statement=None, show=None, tagged=False):
+        if kind == "run_item" and (route == "gemini" or tagged):   # tagged [gemini]: a membership word sends it to NEEDS YOU
+            show, text = text, as_known(scope, kind, text)
+            hold = text[len("Run: "):]
+        if kind in ("run_item", "verification") and (route or ROUTE_OF_KIND.get(kind)) == "gemini":
+            pids = set(R_PID.findall(text))
+            if len({live(p) for p in pids}) == len(pids):   # both pids of one merge named: left as written
+                show = R_PID.sub(lambda m: live(m.group()), text)
         k = item_key(scope, kind, text)
         while k in seen:  # two identical items on one day: the second gets its own key
             k = item_key(scope, kind + "#", text + k)
@@ -571,6 +611,8 @@ def main():
         if dispute:
             pids = sorted(set([pid] if pid is not None else R_PID.findall(without_reply(text))))
             dpid = pids[0] if len(pids) == 1 and R_PID.fullmatch(pids[0]) else None
+            lpids = sorted({live(p) for p in pids})
+            lpid = lpids[0] if len(lpids) == 1 and R_PID.fullmatch(lpids[0]) else None
         # the census check before the resolved check: a dispute closed because its patient was gone comes back while
         # the patient is back on today's census (the pid as written: a merge or a new record moves no closed dispute)
         back = False
@@ -584,11 +626,11 @@ def main():
                 skipped[0] += 1
             return
         if route == "need":
-            need.append({"n": len(need) + 1, "key": k, "text": text})
+            need.append({"n": len(need) + 1, "key": k, "text": show or text})
         elif route == "gemini":
-            g = {"key": k, "text": text, "hold": h, "src": SRC_OF_KIND.get(kind, kind)}
+            g = {"key": k, "text": show or text, "hold": h, "src": SRC_OF_KIND.get(kind, kind)}
             if dispute:   # a Gemini dispute (auto-close)
-                g["dispute"] = {"kind": kind, "pid": dpid, "ck": ck, "statement": dispute_statement(kind, text, statement),
+                g["dispute"] = {"kind": kind, "pid": lpid, "ck": ck, "statement": dispute_statement(kind, text, statement),
                                 "back": back}
             gem.append(g)
         else:
@@ -708,7 +750,6 @@ def main():
         notchk.append("culture digest vs Daily Cultures")
 
     # 6. Clinical discrepancies held in today's records (ID list patients)
-    stt, cen = load(a.state), load(a.census)
     # what reached a card (29.11.2026): build's out/cards_rendered.json of today, nothing else; without it every item
     # meant for a card stays under NEEDS YOU (WARN), and a routed item that is not on its card stays there too
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -831,6 +872,7 @@ def main():
         read_today.add("review")
         hdr = [x.strip() for x in rv[0][:2]] == ["Date", "pid"]
         npts = nesc = nrej = 0
+        points = {}   # one point under two pids of a merge is one item
         for n, r in enumerate(rv[1:] if hdr else rv, 2 if hdr else 1):
             r = [("" if x is None else str(x)).lstrip("'") for x in r] + [""] * 11
             if not (r[5].strip() or r[4].strip()):
@@ -839,10 +881,15 @@ def main():
             esc, rej = r[10].strip().upper() == "Y", r[7].strip().lower() == "rejected"
             if esc or rej:
                 nesc += esc; nrej += rej
-                add("review", "Gemini review", "Gemini review row %d (%s %s, %s, %s): %s%s%s" % (
-                    n, r[1], r[2], r[3], r[4], r[5][:160], " ; Claude %s: %s" % (r[7], r[8][:160]) if r[7] else " ; no reply yet",
-                    " [escalated]" if esc else ""), hold="%s|%s|%s" % (r[0].strip(), r[1].strip(), r[5].strip()[:160]),
-                    pid=r[1].strip(), statement=r[5].strip())
+                line = lambda p: "Gemini review row %d (%s %s, %s, %s): %s%s%s" % (
+                    n, p, r[2], r[3], r[4], r[5][:160], " ; Claude %s: %s" % (r[7], r[8][:160]) if r[7] else " ; no reply yet",
+                    " [escalated]" if esc else "")
+                date, own, point = r[0].strip(), r[1].strip(), r[5].strip()[:160]
+                kp = row_pid(date, own, point)
+                hold = "%s|%s|%s" % (date, kp, point)
+                if hold_id("Gemini review", "review", hold) not in autoclosed and points.setdefault((date, live(own), *r[3:6]), own) != own:
+                    continue
+                add("review", "Gemini review", line(r[1] if kp == own else kp), show=line(live(own)), hold=hold, pid=kp, statement=r[5].strip())
         ok.append("Gemini review: %d point(s), %d escalated, %d rejected" % (npts, nesc, nrej))
     else:
         notchk.append("Gemini review")
@@ -855,10 +902,11 @@ def main():
                 t = re.sub(r"^\s*[-*\u2022]\s*", "", l).strip()
                 if t:
                     nit += 1
+                    tagged = t.lower().startswith("[gemini]")
                     route, t = run_item_route(t)
                     if route == "cards_clinical" and not on_card(t, "clinical"):
                         route = "need"   # not on any card: Chris must still see it (culture items: run log, 07.12.2026)
-                    add("run_item", "Run", "Run: " + t, route=route, hold=t)
+                    add("run_item", "Run", "Run: " + t, route=route, hold=t, tagged=tagged)
             if not nit:
                 ok.append("Run: no item raised for Chris")
         else:
@@ -869,7 +917,6 @@ def main():
     read = {k: list(v) for k, v in (blk.get("read") or {}).items()}
     for src in read_today:
         read[src] = sorted(set(read.get(src, []) + [today]))[-15:]
-    prev_held = blk.get("held") or {}
     new_held = {}
     gone = gone_state((fd or {}).get("Feed Patients"), cen, stt)
     closed = []   # Gemini disputes the run closed today (auto-close, Chris 18.12.2026)

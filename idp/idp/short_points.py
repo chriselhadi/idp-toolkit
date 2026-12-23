@@ -47,6 +47,7 @@ import argparse, importlib.util, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+from state_merge import live_pid  # noqa: E402
 
 TAB = "Short Points"
 HDR = ["pid", "Kind", "Original", "Short", "Suggested answer"]
@@ -213,7 +214,12 @@ def check(synth_p, cards_p, review_p, sp_p, census_p="MISSING", state_p="MISSING
         cards = None
     active, uc, w = status_sets(census_p, state_p)
     warns += w
-    src, w = sources(S, cards, review_rows(review_p), uc)
+    try:
+        state = jload(state_p)
+    except Exception:
+        state = None
+    # a merged record's Gemini Review row is a source of the live pid (Chris 23.12.2026)
+    src, w = sources(S, cards, [(live_pid(state, p), t) for p, t in review_rows(review_p)], uc)
     warns += w
     i10 = _load("idp10")
     chk = _load("checks_R")

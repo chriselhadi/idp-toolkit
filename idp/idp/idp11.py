@@ -30,7 +30,8 @@ Commands (every input that is a sheet read is the raw get_values JSON saved from
               admissions in the state or in the IDP_Data identifiers tables with no register block: count and date
               range; with --queue they go into state["backfill"] and enter the feed as Discharged, at most --backlog a day
   schema    --date D                 the Schema and Meta ops for IDP Feed and the Schema op for the register
-  review    <review.json> <outdir> --date D     open Gemini Review rows (no Claude reply) -> outdir/review_open.txt
+  review    <review.json> <outdir> --date D [--state in/state.json]     open Gemini Review rows (no Claude reply) ->
+              outdir/review_open.txt; with --state a merged record's row shows the live pid (state "merged" map)
   reviewreply <review_replies.json> <review.json> <outdir> --date D
               {row_number: {reply, reason}} -> outdir/review_ops.json: update_values on H..K only (Claude reply, Claude
               reason, Resolved, Escalated); Gemini's columns A..G are never written
@@ -61,6 +62,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 _spec = importlib.util.spec_from_file_location("idp10", os.path.join(HERE, "idp10.py"))
 I = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(I)
 clean, ddmm, jload, sheet_safe = I.clean, I.ddmm, I.jload, I.sheet_safe
+sys.path.insert(0, HERE)
+from state_merge import live_pid  # noqa: E402
 _dm = I._dm   # datamodel (stage 2, 10.12.2026): the Segments column reads the line with parse_abx
 _sspec = importlib.util.spec_from_file_location("state_io", os.path.join(HERE, "state_io.py"))
 _SIO = importlib.util.module_from_spec(_sspec); _sspec.loader.exec_module(_SIO)
@@ -1033,6 +1036,8 @@ def review_age(r, today):
 
 def cmd_review(a):
     rows = review_rows(raw_values(a.review))
+    st = jload(a.state)
+    rows = [(n, r[:1] + [live_pid(st, r[1].strip())] + r[2:]) for n, r in rows]
     opn = [(n, r) for n, r in rows if not r[7].strip()]
     late = [(n, r) for n, r in opn if review_age(r, a.date) > 1]
     lines = ["Gemini Review %s: %d open point(s) to answer (reply accepted | rejected | partly, with the reason; check the sources first)"
@@ -1642,7 +1647,7 @@ def main():
     p = sp.add_parser("feed"); [p.add_argument(x) for x in ("state", "census", "ams_blocks", "cultures", "nowdir", "outdir")]; p.add_argument("--date", required=True); p.add_argument("--backlog", type=int, default=10); p.add_argument("--evolution"); p.add_argument("--strict", action="store_true")
     p.add_argument("--as-today"); p.add_argument("--delta"); p.add_argument("--new-to-service")   # schema 8: Feed AS List
     p.add_argument("--tabs-now", help="where the three schema 8 tab reads are (run.py post: in/feed_now); default nowdir")
-    p = sp.add_parser("review"); p.add_argument("review"); p.add_argument("outdir"); p.add_argument("--date", required=True)
+    p = sp.add_parser("review"); p.add_argument("review"); p.add_argument("outdir"); p.add_argument("--date", required=True); p.add_argument("--state", default="MISSING")
     p = sp.add_parser("reviewreply"); p.add_argument("replies"); p.add_argument("review"); p.add_argument("outdir"); p.add_argument("--date", required=True)
     p = sp.add_parser("op"); p.add_argument("ops"); p.add_argument("n", type=int)
     p = sp.add_parser("feedcheck"); p.add_argument("desired"); p.add_argument("nowdir"); p.add_argument("--date", required=True)
