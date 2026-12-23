@@ -5,7 +5,7 @@ Usage: test_gemini_autoclose.py <toolkit idp/idp dir> <workdir> <stage dir of te
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "GEMINI AUTOCLOSE TESTS OK" at the end.
 
   G1  the rule classifier: each rule of recon.AUTOCLOSE_RULES on a dispute it settles, near misses stay open; the
-      off service set (Feed Patients not Active and not in today's census; nothing without the feed or the census)
+      off list set (not in today's census, the Feed Patients rows name the reason; nothing without the feed or the census)
   G2  the N runs counter, over four runs of one Gemini Review tab and one run item: run 1 nothing closes; run 2 the
       disputes on off service or discharged patients close (review rows and a run item), a rule dispute does not yet;
       run 3 the rule disputes close, the other disputes surface as "Unsolved with Gemini for 3 runs"; a patient off
@@ -20,6 +20,10 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "GEMINI AUTOCLO
       or by hand in a shallow clone) with disputes held for several runs closes them on the first run, with their count
   G6  run.py post on the stage: a rule dispute held for two runs closes on the third, its row is appended to Answered
       Items after out/answered_rows.json in the one append op, a key the tab already holds is not appended again
+  G8  every patient off the list, whatever the date (Chris 23.12.2026): old Watch rows, a row still Active in the feed
+      written before the removal and a pid merged into an off list record close; the patient on the list under another
+      pid (merged, same MRN), active in the state or signed off and still followed stays open; a closed dispute stays
+      closed when its patient is only followed again; the code before that change left the Watch row open; mutants
   G7  differential: with no dispute to close, recon (the routing inputs over several days) and run.py build and post
       on the stage give the same files as the code before this change
 """
@@ -209,7 +213,7 @@ CEN = {"patients": [{"pid": "P9001", "name": "Alpha Example"}, {"pid": "P9004", 
                     {"pid": "P9005", "name": "Echo Example"}]}
 GS = recon.gone_state(FP, CEN)
 ok("g1_gone_state", [GS(x) for x in ("P9001", "P9002", "P9003", "P9004", "P9005", "P9006", "P9007", "P9008", "P9009", None, "")]
-   == [None, "off service", "discharged", None, None, None, None, "removed", None, None, None],
+   == [None, "off service", "discharged", None, None, "removed", "discharged", "removed", "discharged", None, None],
    [GS(x) for x in ("P9001", "P9002", "P9003", "P9004", "P9005", "P9006", "P9007", "P9008")])
 ok("g1_no_feed_or_census_nothing_gone", recon.gone_state([], CEN)("P9008") is None and recon.gone_state(FP, None)("P9002") is None
    and recon.gone_state(FP, {"patients": []})("P9002") is None)
@@ -244,7 +248,7 @@ ROWS = {
     "G": ["09/12/26", "P9001", "Alpha Example", "updates", "missing", "updates_nonid misses the ICU transfer", "note", "rejected",
           "Not in the sources", "", "Y"],
     "H": ["09/12/26", "P9007", "Golf Example", "issues", "disagree", "Late culture not in the block", "note", "rejected",
-          "Watch, the block is final", "", "Y"],                                                       # Watch: stays open
+          "Watch, the block is final", "", "Y"],                                                       # Watch: closes as discharged
     "I": ["09/12/26", "P9008", "Hotel Example", "issues", "disagree", "Still on the list", "note", "rejected",
           "Removed in the app", "", "Y"],                                                              # no feed row: removed
     "K": ["09/12/26", "P9001", "Alpha Example", "updates", "disagree", "ICU transfer missing from updates", "note", "rejected",
@@ -319,29 +323,30 @@ def ick(it):   # closure key of a run item: its text without the reply, "row N" 
 
 
 item_off_key = ick(ITEM_OFF)
-ok("g2_run2_off_service_close", ac2 is not None and sorted(x[0] for x in ac2) == sorted([rk("A"), rk("B"), rk("I"), item_off_key])
+ok("g2_run2_off_service_close", ac2 is not None and sorted(x[0] for x in ac2) == sorted([rk("A"), rk("B"), rk("H"), rk("I"), item_off_key])
    and {x[0]: x[4] for x in ac2} == {rk("A"): "auto-closed: patient off service after 2 runs",
                                      rk("B"): "auto-closed: patient discharged after 2 runs",
+                                     rk("H"): "auto-closed: patient discharged after 2 runs",
                                      rk("I"): "auto-closed: patient removed after 2 runs",
                                      item_off_key: "auto-closed: patient off service after 2 runs"}, ac2)
-ok("g2_watch_and_census_stay_open", any("Late culture" in x for x in held_text(j2)) and any("Fever resolved" in x for x in held_text(j2)))
+ok("g2_watch_closes_census_stays_open", not any("Late culture" in x for x in held_text(j2)) and any("Fever resolved" in x for x in held_text(j2)))
 ok("g3_row_shape", all(len(x) == 6 and x[1] == "'11/12/26" and x[3] == "" and x[5] == "" and x[2] for x in ac2)
    and any(x[2].startswith("Gemini review row 2 (P9002") for x in ac2), ac2)
 ok("g2_run2_rule_not_yet_and_census_kept", not j2["need"] and sum("P9004" in x for x in held_text(j2)) == 1
-   and any("should be in updates" in x for x in held_text(j2)) and len(held_text(j2)) == 10
+   and any("should be in updates" in x for x in held_text(j2)) and len(held_text(j2)) == 9
    and any("both called Active" in x for x in held_text(j2)), held_text(j2))
 settled = section(t2, "SETTLED BY THE RUN", "CHECKED, IN AGREEMENT")
 ok("g3_settled_one_counted_line", "SETTLED BY THE RUN (1)" in t2 and settled.count("\n- ") == 1
-   and "- Gemini disputes auto-closed today: 4 (patient discharged 1, patient off service (signed off patients "
-   "still followed included) 2, patient removed 1); each written to Answered Items"
+   and "- Gemini disputes auto-closed today: 5 (patient discharged 2, patient off service 2, "
+   "patient removed 1); each written to Answered Items"
    in settled and not re.search(r"Bravo|Charlie|Hotel|P900", settled), settled)
-ok("g6_first_run_note", "FIRST RUN: [note] auto-close: 4 held disputes closed on the first run" in l2
-   and "AUTOCLOSE FIRST RUN: [note] auto-close: 4 held disputes closed on the first run" in o2 and s2.get("autoclose_since") == "2026-12-11"
+ok("g6_first_run_note", "FIRST RUN: [note] auto-close: 5 held disputes closed on the first run" in l2
+   and "AUTOCLOSE FIRST RUN: [note] auto-close: 5 held disputes closed on the first run" in o2 and s2.get("autoclose_since") == "2026-12-11"
    and "autoclose_since" not in s1, (l2, o2))
 ok("g3_json_log_and_summary", [x["key"] for x in j2["auto_closed"]] == [x[0] for x in ac2] and all(x["runs"] == 2 for x in j2["auto_closed"])
-   and "AUTO-CLOSED WITH GEMINI (Chris 18.12.2026: written to Answered Items) (4)" in l2 and "[%s]" % rk("A") in l2
-   and o2.strip().splitlines()[-1].endswith("; 4 Gemini dispute(s) auto-closed") is False
-   and "; 4 Gemini dispute(s) auto-closed" in o2, (l2, o2))
+   and "AUTO-CLOSED WITH GEMINI (Chris 18.12.2026: written to Answered Items) (5)" in l2 and "[%s]" % rk("A") in l2
+   and o2.strip().splitlines()[-1].endswith("; 5 Gemini dispute(s) auto-closed") is False
+   and "; 5 Gemini dispute(s) auto-closed" in o2, (l2, o2))
 ok("g3_closed_not_needs_you_nor_held", not any("Still Active" in x["text"] or "Pneumonia" in x["text"] or "calls the patient" in x["text"]
                                                or "Still on the list" in x["text"]
                                                for x in j2["need"] + j2["routed"]), j2)
@@ -356,13 +361,13 @@ ok("g2_run3_rule_close", sorted(x[0] for x in ac3) == sorted([rk("D"), rk("E"), 
        rk("F"): "auto-closed: rule as_list_wins after 3 runs (spec 2: the pharmacy AS list wins over a handoff for restricted "
                 "and broad spectrum drugs and admission dates)"}, ac3)
 need3 = section(t3, "NEEDS YOU", "SETTLED BY THE RUN")
-ok("g2_run3_others_surface", sorted(x["key"] for x in j3["need"]) == sorted([rk("C"), rk("G"), rk("H"), rk("K"), rk("L"),
+ok("g2_run3_others_surface", sorted(x["key"] for x in j3["need"]) == sorted([rk("C"), rk("G"), rk("K"), rk("L"),
                                                              recon.hold_id("Run", "run_item", ITEM_OTHER[9:]),
                                                              recon.hold_id("Run", "run_item", ITEM_TWO[9:])])
    and all("Unsolved with Gemini for 3 runs" in x["text"] for x in j3["need"])
    and not re.search(r"Still Active|Pneumonia|should be in updates|reads oddly|AS list admission date 02/12|calls the patient", need3)
-   and "ICU transfer missing" in need3 and "renal" in need3 and "Late culture" in need3, need3)
-ok("g3_closed_before_not_chris", "4 Gemini dispute(s) auto-closed on an earlier run, not repeated (no new fact since)" in t3
+   and "ICU transfer missing" in need3 and "renal" in need3 and "Late culture" not in need3, need3)
+ok("g3_closed_before_not_chris", "5 Gemini dispute(s) auto-closed on an earlier run, not repeated (no new fact since)" in t3
    and "already answered by Chris" not in t3 and "3 (rule abx_line_grammar 1, rule as_list_wins 1, "
    "rule updates_nonid 1)" in t3 and "FIRST RUN" not in l3 and "AUTOCLOSE FIRST RUN" not in o3, t3)
 ok("g3_closed_items_leave_the_counter", not any(v["key"] in (item_off_key,) or "Still Active" in v["text"] for v in s3["held"].values()), s3["held"])
@@ -377,7 +382,7 @@ ok("g4_new_fact_reopens_from_1", any(x["text"].endswith("seen on the ward 12/12 
                                      for x in j4["routed"])
    and any("seen on the AS list 12/12" in x["text"] and x["runs"] == 1 for x in j4["routed"]) and ac4 is None, j4["routed"])
 ok("g4_reason_only_stays_closed", not any("should be in updates" in x["text"] for x in j4["routed"] + j4["need"])
-   and "5 Gemini dispute(s) auto-closed on an earlier run" in t4, t4)
+   and "6 Gemini dispute(s) auto-closed on an earlier run" in t4, t4)
 t5, j5, s5, ac5, o5, l5 = day("2026-12-14", rows4, it4, "5", tk=ON)
 ok("g4_reopened_closes_again_on_its_own_count", ac5 is not None and len(ac5) == 2 and all("after 2 runs" in x[4] for x in ac5), ac5)
 # a run item closed on day 2 whose text changes on day 3 counts from 1 (its hold is still in the state); a count only
@@ -459,6 +464,97 @@ day("2026-12-10", [], [QI], "q1", state="st_q.json")
 _, jq2, _, acq2, _, _ = day("2026-12-11", [], [QI], "q2", state="st_q.json")
 ok("g4_dispute_gemini_side_only", acq2 is None and [x.get("runs") for x in jq2["routed"]] == [2], (acq2, jq2["routed"]))
 
+# ======================================================================= G8 off the list, whatever the date (23.12.2026)
+FP8 = [["P9101", "2001", "Alpha Example", "Active"], ["P9102", "2002", "Bravo Example", "Watch 02/11/26"],
+       ["P9103", "2003", "Charlie Example", "Active"], ["P9104", "2004", "Delta Example", "Discharged 01/11/26"],
+       ["P9105", "MRN 002001", "Alpha Example", "Off service 03/11/26"], ["P9106", "", "Echo Example", "Discharged 01/10/26"],
+       ["P9107", "2007", "Foxtrot Example", "Off service 09/12/26"], ["P9111", "2011", "Golf Example", "Active"]]
+CEN8 = {"patients": [{"pid": "P9101", "mrn": "2001", "name": "Alpha Example"}, {"pid": "P9112", "mrn": "", "name": "Hotel Example"}],
+        "cs_id_offlist": [{"pid": "P9107", "name": "Foxtrot Example", "doc": "signed off"}]}
+ST8 = {"patients": {"P9110": {"mrn": "2001"}, "P9111": {"mrn": "2011", "active": True}, "P9113": {"mrn": ""}},
+       "merged": {"P9108": "P9118", "P9118": "P9101", "P9109": "P9104"}}
+WANT8 = {"P9101": None, "P9102": "discharged",          # on the list; Watch, left weeks ago
+         "P9103": "removed", "P9104": "discharged",     # still Active in the feed of before the removal; Discharged
+         "P9105": None, "P9106": "discharged",          # the earlier stay of a patient on the list (MRN); no MRN matches nobody
+         "P9107": None, "P9108": None,                  # signed off, still followed; merged twice, into a listed record
+         "P9109": "discharged", "P9110": None,          # merged into a record off the list; the MRN from the state only
+         "P9111": None, "P9112": None,                  # active in the state; on the list, no MRN, no feed row yet
+         "P9113": "removed", "P9199": "removed"}   # an empty MRN; unknown everywhere
+
+
+def bad8(mod):
+    g = mod.gone_state(FP8, CEN8, ST8)
+    return {k: g(k) for k in WANT8 if g(k) != WANT8[k]}
+
+
+ok("g8_gone_state", not bad8(recon), bad8(recon))
+import importlib.util  # noqa: E402
+RSRC = open(os.path.join(I, "recon.py"), encoding="utf-8").read()
+
+
+def mutant(i, a, b):
+    """The toolkit with one line of recon.py changed: (its folder, its recon module)."""
+    assert RSRC.count(a) == 1, (i, RSRC.count(a), a)
+    d = P("mut_%s" % i)
+    shutil.copytree(I, d)
+    open(os.path.join(d, "recon.py"), "w", encoding="utf-8").write(RSRC.replace(a, b))
+    sp = importlib.util.spec_from_file_location("recon_mut_%s" % i, os.path.join(d, "recon.py"))
+    m = importlib.util.module_from_spec(sp)
+    sp.loader.exec_module(m)
+    return d, m
+
+
+for i, (a, b, hit) in enumerate([
+        ('"Discharged", "Watch")', '"Discharged")', {"P9102"}),
+        ('to in listed or ', '', {"P9112"}),
+        (' or to in followed', '', {"P9107"}),
+        ('mrns & (', 'set() & (', {"P9105", "P9110"}),
+        ('for m, _ in rows}', 'for m, _ in []}', {"P9105"}),
+        ('(recs.get(to) or {}).get("mrn"))}):', '"")}):', {"P9110"}),
+        (' for k in listed}) - {""}', ' for k in listed})', {"P9106", "P9113"}),
+        ('to = merged_pid(pid, state)', 'to = pid', {"P9108"}),
+        ('for _ in merged:', 'for _ in list(merged)[:1]:', {"P9108"}),
+        (' | {k for k, r in recs.items() if r.get("active")}', '', {"P9111"})]):
+    got8 = set(bad8(mutant(i, a, b)[1]))
+    ok("g8_mutant_%d_dies" % i, hit <= got8, (a, got8))
+
+# recon over three runs: the old Watch dispute closes on its second run, the followed and the listed ones stay open; on
+# the third its patient is only followed again (a handoff Cs ID row): it stays closed; back on the census it returns, counted from 1
+R8 = lambda pid, s: ["01/11/26", pid, "Some Example", "issues", "disagree", s, "note", "rejected", "Not in the sources", "", "Y"]
+ROWS8 = [R8("P9102", "Old stay point"), R8("P9107", "Followed point"), R8("P9105", "Earlier stay point"), R8("P9108", "Merged point")]
+k8 = lambda r: recon.hold_id("Gemini review", "review", "%s|%s|%s" % (r[0], r[1], r[5]))
+FEED8 = P("feed8")
+J(os.path.join(FEED8, "patients.json"), {"values": [["pid", "MRN", "Name", "Status"]] + FP8})
+J(P("cen8.json"), CEN8)
+J(P("cen8_followed.json"), dict(CEN8, cs_id_offlist=CEN8["cs_id_offlist"] + [{"pid": "P9102", "name": "Bravo Example", "doc": "Floors"}]))
+J(P("cen8_back.json"), dict(CEN8, patients=CEN8["patients"] + [{"pid": "P9102", "mrn": "2002", "name": "Bravo Example"}]))
+
+
+def three(tag, tk=None):
+    J(P("st8_%s.json" % tag), dict(ST8, date="2026-12-09"))
+    J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
+    a = dict(state="st8_%s.json" % tag, feed=FEED8, tk=tk)
+    day("2026-12-10", ROWS8, [], tag + "1", census=P("cen8.json"), **a)
+    r2 = day("2026-12-11", ROWS8, [], tag + "2", census=P("cen8.json"), **a)
+    r3 = day("2026-12-12", ROWS8, [], tag + "3", census=P("cen8_followed.json"), **a)
+    return r2, r3, day("2026-12-13", ROWS8, [], tag + "4", census=P("cen8_back.json"), **a)
+
+
+r2, r3, r4 = three("h")
+ok("g8_old_watch_closes", [(x[0], x[4]) for x in r2[3] or []] == [(k8(ROWS8[0]), "auto-closed: patient discharged after 2 runs")]
+   and "auto-closed today: 1 (patient discharged 1)" in r2[0], (r2[3], r2[0]))
+ok("g8_followed_or_listed_surface", sorted(x["key"] for x in r3[1]["need"]) == sorted(k8(r) for r in ROWS8[1:]), r3[1]["need"])
+ok("g8_closed_stays_closed_when_only_followed", r3[3] is None and "1 Gemini dispute(s) auto-closed on an earlier run" in r3[0]
+   and not any("Old stay point" in x["text"] for x in r3[1]["need"] + r3[1]["routed"]), r3[0])
+ok("g8_back_on_the_list_returns", [x["runs"] for x in r4[1]["routed"] if "Old stay point" in x["text"]] == [1] and r4[3] is None, r4[1])
+mb = mutant("back", 'merged_pid(dpid, stt) in {p.get("pid") for p in cen["patients"]})', 'gone_state(fpr, cen, stt)(dpid) is None)')[0]
+ok("g8_mutant_back_dies", any("Old stay point" in x["text"] for x in three("mb", mb)[1][1]["need"]))
+PRE = pinned_tree.extract(_REPO, pinned_tree.BEFORE_AUTOCLOSE_OFF_LIST, P("pre_tree"), paths=())
+if PRE:
+    ok("g8_before_the_change_watch_surfaced", any(x["key"] == k8(ROWS8[0]) for x in three("pre", PRE)[1][1]["need"]))
+else:
+    print(pinned_tree.skip_note(pinned_tree.BEFORE_AUTOCLOSE_OFF_LIST, "g8 (before the change)"))
+
 # ======================================================================= G5 old state loading
 J(P("st_old.json"), {"date": "2026-12-09", "patients": {}})
 ref = pinned_tree.BEFORE_GEMINI_AUTOCLOSE
@@ -487,9 +583,9 @@ else:
     J(P("st_old.json"), st)
 J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"]]})
 t6, j6, s6, ac6, o6, l6 = day("2026-12-10", rows, its, "old", state="st_old.json")
-ok("g5_old_state_closes_on_first_run", sorted(x[0] for x in ac6) == sorted([rk("A"), rk("B"), rk("I"), item_off_key])
-   and all("after 6 runs" in x[4] for x in ac6) and "auto-close: 4 held disputes closed on the first run" in o6
-   and sorted(x["key"] for x in j6["need"]) == sorted([rk("C"), rk("D"), rk("E"), rk("F"), rk("G"), rk("H"), rk("K"), rk("L"),
+ok("g5_old_state_closes_on_first_run", sorted(x[0] for x in ac6) == sorted([rk("A"), rk("B"), rk("H"), rk("I"), item_off_key])
+   and all("after 6 runs" in x[4] for x in ac6) and "auto-close: 5 held disputes closed on the first run" in o6
+   and sorted(x["key"] for x in j6["need"]) == sorted([rk("C"), rk("D"), rk("E"), rk("F"), rk("G"), rk("K"), rk("L"),
    recon.hold_id("Run", "run_item", ITEM_OTHER[9:]), recon.hold_id("Run", "run_item", ITEM_TWO[9:])]) and all("for 6 runs" in x["text"] for x in j6["need"]), (ac6, j6["need"]))
 
 # ======================================================================= G6 run.py post on the stage
