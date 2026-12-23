@@ -268,6 +268,19 @@ def iso_from_ddmm(ddmm_s, year):
         return None
 
 
+def live_pid(state, pid):
+    """The pid that now carries this patient: the state's "merged" map (state_merge.py) followed to its end. A pid that
+    has a record in the state, one never merged and a loop stay as they are."""
+    st = state if isinstance(state, dict) else {}
+    merged, patients, p, seen = st.get("merged") or {}, st.get("patients") or {}, pid, set()
+    while p in merged and p not in patients:
+        if p in seen:
+            return pid
+        seen.add(p)
+        p = merged[p]
+    return p
+
+
 def jload(p):
     with open(p, encoding="utf-8") as f:
         return json.load(f)

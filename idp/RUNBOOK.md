@@ -111,6 +111,14 @@ replays. A full base, with the reason, when neither file has it (e.g. the state 
 then edited, or `in/chain.txt` holds an older `CHAIN OK` line first), or when `in/chain.txt` is missing or has no
 `CHAIN OK` line with a sha256. Test: `tests/test_patch_base.py`.
 
+**Gemini disputes after a merge (Chris 23.12.2026).** When an old record is merged into a newer one, its open Gemini
+disputes follow it. prep's `out/review_open.txt`, the reconciliation email, the run log and the Short Points gate read
+a row's pid through the state's `merged` map to the live pid (`common.live_pid`, chains followed), and auto-close
+judges the dispute by the live patient, so it closes when that patient is off service and stays open while Active. The
+Gemini Review tab is never rewritten, replies go by row number, and keys keep the pid as written, so the count goes on
+and an answered item stays answered (also when a run item now names the live pid). What was closed under the old pid
+stays closed. `out/vqueue.txt` prints the Verification tab as it is. Test: `tests/test_merged_disputes.py`.
+
 post then writes **`out/post_ops/`**: the Drive and
 Sheets writes the agent performs, in order, one file each (`NN_<what>.json`: a list of `{range, values}`
 update_values ops, or for `state_parts` a list of `{title, path, bytes}` create_file entries), and
