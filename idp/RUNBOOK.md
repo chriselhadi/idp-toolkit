@@ -382,7 +382,27 @@ else one first seen later with the same MRN and a like name (`NAME_MRN_SIM`, the
 or alias never counts). The steps are followed to the end of the chain, or to the first live record: the settled line names
 that final record. It holds when the final record is itself off the list: that record alone is read for re-entry, under its
 own name or that of any earlier record of the chain (an app removal: the re-add question, as above). Unchanged: a namesake with no MRN on
-either side, an old record removed in the app (its re-add question), and the roster, AS list and handoff paths.
+either side, and an old record removed in the app (its re-add question).
+
+**Newer record: a roster line, AS row or handoff row goes to it too (Chris 22.12.2026, match.py `Registry.newest`).** When
+one of these rows matches an old record off the list (`Registry.find`: MRN, exact name or close name), it goes to the
+patient's newer record (`newer_record`, above), so one patient never holds two pids: a live newer record takes the row; one
+off the list re-enters by the rules above, under its own pid (an app removal: the question, or a new pid when back new on
+the AS list, PR 74's rule on that record). Once a row went to a record on the list, the
+patient's old records removed in the app are no longer followed as signed off (`so_gone`), from the day after their own
+removal. Forwarding is flagged, not asked: when the row's name is not one the newer record carries, or a handoff row's name
+scores under 0.5 against it (its text then reaches no packet), the run writes one line per row name and run in
+`out/flags.txt`, `read as <pid> (<name>): a row names '<row name>', which matches the old record <old pid>: check the MRN if
+two patients`, for the synthesis step to judge; none beside a settled line of that record. It repeats daily for a handoff
+row and for a record off the list; a roster or AS name on the list becomes an alias and is flagged on the first day only (a
+same-day re-run flags it again, state `read_as`). A wrong merge of two relatives on one mistyped MRN shows there; the way
+out is to correct the MRN. The old record keeps the row when: the row's MRN is not the newer record's (a
+namesake); a handoff row under a close name states an age over 1 year from the newer record's and fits the old one's; the chain ends on a closed stay whose successor is no longer in the state; or the old record was removed in the
+app and the newer one is off the list for another reason, or was removed in the app earlier (an app removal sticks: the
+question about the old pid, or a new pid). An MRN shared by two names that are not alike stays two patients. Known limits: a
+live record with no MRN is never the newer one, so an AS row carrying the old record's MRN still reopens the old record
+beside it (the likeliest in practice); nor is a record first seen on the same day as the old one, or a live one first seen
+earlier.
 
 **Membership rules (Chris 16.12.2026, match.py, state_io.py).**
 - Sign-off by plan text: only the record's latest plan edit in the window is read. "Signed off" (not "signed
