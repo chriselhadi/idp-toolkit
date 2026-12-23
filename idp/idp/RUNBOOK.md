@@ -1049,14 +1049,14 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      point: "Gemini review", "Gemini's point", rejected, partly, disagree, dispute) closes instead of surfacing when
      its patient is off the list and it was raised on 2 runs, whenever the patient left (Chris 23.12.2026: removed in
      the app, died, discharged, archived). Today's census decides, not the feed: neither the pid, nor the record it
-     was merged into (the state's "merged"), nor another record with its MRN is on it. A patient signed off and still
-     followed (census `cs_id_offlist`, "signed off is not gone") is not off the list: the dispute stays open until
-     they leave every source. The Feed Patients row only names the reason: Off service; Discharged or Watch (a final
+     was merged into (the state's "merged"), nor a newer record of the patient (match.newer_record), nor another one
+     with its MRN is on it. Census `cs_id_offlist` is not the list: signed off patients still followed and AS list
+     patients off the ID list are off it, so their disputes close. The Feed Patients row only names the reason: Off service; Discharged or Watch (a final
      block, for weeks after the stay: before 23.12.2026 it kept the dispute open) read discharged; no row (a pid Gemini
      mistyped too), or a row still Active in the feed written before the removal, read removed.
      A run item names exactly one pid, read without the run's reply, and is a dispute only by its own side (the run's reply never makes one). A dispute closed because its patient was gone
-     comes back while the patient, or the record it was merged into, is on the census (the feed and the census both
-     read; being followed off the list brings nothing back); closed again, it writes no new row (counted under
+     comes back while its own pid is on the census (the feed and the census both read; a merge or a new record
+     brings nothing back); closed again, it writes no new row (counted under
      CHECKED, its first reason stands). Rule closures ship switched off (`recon.AUTOCLOSE_RULES_ON = False`, fourth review 18.12.2026: free
      text keyword matching cannot yet tell whether Gemini or the run is right); the code, table and tests stay. Only
      with the switch on, it also closes when a spec rule settles it and it was raised on 3 runs (`recon.AUTOCLOSE_RULES`,
@@ -1076,8 +1076,8 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      KPC, CRAB, NDM, carbapenemase, anaphylaxis and the like) and, for the two format rules, a drug name (with the
      toolkit's list, common._DRUGS) keep it open. The run's reply is cut at "; Claude", ". Claude:", " Claude:", a dash
      before Claude, any "Claude:" token, "Claude's", "our reply", "our reason", "; our", "; run", "; we", ". we",
-     ". reply" or ". reason". The SETTLED line's classes read exactly `patient discharged`, `patient off service`,
-     `patient removed` (`rule <name>` only with the switch on). Unclear stays open; fewer closures is fine. The closed item text in the rows, the run
+     ". reply" or ". reason". The SETTLED line's classes read exactly `patient discharged`, `patient off service
+     (signed off patients still followed included)`, `patient removed` (`rule <name>` only with the switch on). Unclear stays open; fewer closures is fine. The closed item text in the rows, the run
      log and recon.json carries no dose and no dash.
      recon writes each closure to out/autoclose_rows.json, an Answered Items row with "Applied as" `auto-closed:
      patient off service|discharged|removed after N runs` or `auto-closed: rule <name> after N runs (<cite>)`; post

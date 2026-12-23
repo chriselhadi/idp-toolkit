@@ -22,8 +22,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "GEMINI AUTOCLO
       Items after out/answered_rows.json in the one append op, a key the tab already holds is not appended again
   G8  every patient off the list, whatever the date (Chris 23.12.2026): old Watch rows, a row still Active in the feed
       written before the removal and a pid merged into an off list record close; the patient on the list under another
-      pid (merged, same MRN), active in the state or signed off and still followed stays open; a closed dispute stays
-      closed when its patient is only followed again; the code before that change left the Watch row open; mutants
+      pid (merged, newer record, same MRN) or active in the state stays open; signed off and still followed closes; a
+      closed dispute stays closed when its pid is merged into a listed one; the code before that change left the Watch row open; mutants
   G7  differential: with no dispute to close, recon (the routing inputs over several days) and run.py build and post
       on the stage give the same files as the code before this change
 """
@@ -337,8 +337,8 @@ ok("g2_run2_rule_not_yet_and_census_kept", not j2["need"] and sum("P9004" in x f
    and any("both called Active" in x for x in held_text(j2)), held_text(j2))
 settled = section(t2, "SETTLED BY THE RUN", "CHECKED, IN AGREEMENT")
 ok("g3_settled_one_counted_line", "SETTLED BY THE RUN (1)" in t2 and settled.count("\n- ") == 1
-   and "- Gemini disputes auto-closed today: 5 (patient discharged 2, patient off service 2, "
-   "patient removed 1); each written to Answered Items"
+   and "- Gemini disputes auto-closed today: 5 (patient discharged 2, patient off service (signed off patients "
+   "still followed included) 2, patient removed 1); each written to Answered Items"
    in settled and not re.search(r"Bravo|Charlie|Hotel|P900", settled), settled)
 ok("g6_first_run_note", "FIRST RUN: [note] auto-close: 5 held disputes closed on the first run" in l2
    and "AUTOCLOSE FIRST RUN: [note] auto-close: 5 held disputes closed on the first run" in o2 and s2.get("autoclose_since") == "2026-12-11"
@@ -468,17 +468,25 @@ ok("g4_dispute_gemini_side_only", acq2 is None and [x.get("runs") for x in jq2["
 FP8 = [["P9101", "2001", "Alpha Example", "Active"], ["P9102", "2002", "Bravo Example", "Watch 02/11/26"],
        ["P9103", "2003", "Charlie Example", "Active"], ["P9104", "2004", "Delta Example", "Discharged 01/11/26"],
        ["P9105", "MRN 002001", "Alpha Example", "Off service 03/11/26"], ["P9106", "", "Echo Example", "Discharged 01/10/26"],
-       ["P9107", "2007", "Foxtrot Example", "Off service 09/12/26"], ["P9111", "2011", "Golf Example", "Active"]]
-CEN8 = {"patients": [{"pid": "P9101", "mrn": "2001", "name": "Alpha Example"}, {"pid": "P9112", "mrn": "", "name": "Hotel Example"}],
-        "cs_id_offlist": [{"pid": "P9107", "name": "Foxtrot Example", "doc": "signed off"}]}
-ST8 = {"patients": {"P9110": {"mrn": "2001"}, "P9111": {"mrn": "2011", "active": True}, "P9113": {"mrn": ""}},
-       "merged": {"P9108": "P9118", "P9118": "P9101", "P9109": "P9104"}}
+       ["P9107", "2007", "Foxtrot Example", "Off service 09/12/26"], ["P9111", "2011", "Golf Example", "Active"],
+       ["P9115", "2015", "India Example", "Off service 01/12/26"], ["P9117", "", "Juliet Example", "Off service 02/12/26"],
+       ["P9120", "", "Kilo Example", "Off service 04/12/26"], ["P9123", "2012", "Hotel Example", "Watch 03/11/26"]]
+CEN8 = {"patients": [{"pid": "P9101", "mrn": "2001", "name": "Alpha Example"}, {"pid": "P9112", "mrn": "", "name": "Hotel Example"},
+                     {"pid": "P9115", "mrn": "", "name": "India Example"}],
+        "cs_id_offlist": [{"pid": "P9107", "name": "Foxtrot Example", "doc": "signed off"},
+                          {"pid": "P9114", "name": "Lima Example", "doc": "AS list"}]}
+ST8 = {"patients": {"P9110": {"mrn": "2001"}, "P9111": {"mrn": "2011", "active": True}, "P9113": {"mrn": ""},
+                    "P9112": {"mrn": "2012"}, "P9114": {"mrn": "2014"}, "P9117": {"mrn": "", "superseded_by": "P9112"}},
+       "merged": {"P9115": "P9104", "P9120": "P9121", "P9108": "P9118", "P9118": "P9101", "P9109": "P9104"}}
 WANT8 = {"P9101": None, "P9102": "discharged",          # on the list; Watch, left weeks ago
          "P9103": "removed", "P9104": "discharged",     # still Active in the feed of before the removal; Discharged
          "P9105": None, "P9106": "discharged",          # the earlier stay of a patient on the list (MRN); no MRN matches nobody
-         "P9107": None, "P9108": None,                  # signed off, still followed; merged twice, into a listed record
+         "P9107": "off service", "P9108": None,         # signed off, still followed: off the list; merged twice, into a listed record
          "P9109": "discharged", "P9110": None,          # merged into a record off the list; the MRN from the state only
          "P9111": None, "P9112": None,                  # active in the state; on the list, no MRN, no feed row yet
+         "P9114": "removed", "P9115": None,             # AS list, off the ID list; on the list with a leftover merge, no MRN
+         "P9117": None, "P9120": "off service",         # replaced by a listed record, no MRN; merged into a record with no feed row
+         "P9123": None,                                 # the MRN of a listed patient held only in the state
          "P9113": "removed", "P9199": "removed"}   # an empty MRN; unknown everywhere
 
 
@@ -506,8 +514,11 @@ def mutant(i, a, b):
 
 for i, (a, b, hit) in enumerate([
         ('"Discharged", "Watch")', '"Discharged")', {"P9102"}),
-        ('to in listed or ', '', {"P9112"}),
-        (' or to in followed', '', {"P9107"}),
+        ('{pid, to, to in recs and newer_record(recs, to)} & listed or ', '', {"P9115", "P9117"}),
+        ('{pid, to, to in', '{to, to in', {"P9115"}),
+        ('to, to in recs and newer_record(recs, to)}', 'to}', {"P9117"}),
+        (' or st.get(pid) or []', ' or []', {"P9120"}),
+        (' | {mrn_norm((recs.get(k) or {}).get("mrn")) for k in listed}', '', {"P9123"}),
         ('mrns & (', 'set() & (', {"P9105", "P9110"}),
         ('for m, _ in rows}', 'for m, _ in []}', {"P9105"}),
         ('(recs.get(to) or {}).get("mrn"))}):', '"")}):', {"P9110"}),
@@ -518,15 +529,14 @@ for i, (a, b, hit) in enumerate([
     got8 = set(bad8(mutant(i, a, b)[1]))
     ok("g8_mutant_%d_dies" % i, hit <= got8, (a, got8))
 
-# recon over three runs: the old Watch dispute closes on its second run, the followed and the listed ones stay open; on
-# the third its patient is only followed again (a handoff Cs ID row): it stays closed; back on the census it returns, counted from 1
+# recon over four runs: the old Watch dispute and the followed patient's close on their second run, the listed ones stay
+# open; on the third the Watch pid is merged into a listed one: it stays closed; back on the census it returns, counted from 1
 R8 = lambda pid, s: ["01/11/26", pid, "Some Example", "issues", "disagree", s, "note", "rejected", "Not in the sources", "", "Y"]
 ROWS8 = [R8("P9102", "Old stay point"), R8("P9107", "Followed point"), R8("P9105", "Earlier stay point"), R8("P9108", "Merged point")]
 k8 = lambda r: recon.hold_id("Gemini review", "review", "%s|%s|%s" % (r[0], r[1], r[5]))
 FEED8 = P("feed8")
 J(os.path.join(FEED8, "patients.json"), {"values": [["pid", "MRN", "Name", "Status"]] + FP8})
 J(P("cen8.json"), CEN8)
-J(P("cen8_followed.json"), dict(CEN8, cs_id_offlist=CEN8["cs_id_offlist"] + [{"pid": "P9102", "name": "Bravo Example", "doc": "Floors"}]))
 J(P("cen8_back.json"), dict(CEN8, patients=CEN8["patients"] + [{"pid": "P9102", "mrn": "2002", "name": "Bravo Example"}]))
 
 
@@ -536,19 +546,24 @@ def three(tag, tk=None):
     a = dict(state="st8_%s.json" % tag, feed=FEED8, tk=tk)
     day("2026-12-10", ROWS8, [], tag + "1", census=P("cen8.json"), **a)
     r2 = day("2026-12-11", ROWS8, [], tag + "2", census=P("cen8.json"), **a)
-    r3 = day("2026-12-12", ROWS8, [], tag + "3", census=P("cen8_followed.json"), **a)
+    st = jl(P("st8_%s.json" % tag))
+    st["merged"]["P9102"] = "P9101"
+    J(P("st8_%s.json" % tag), st)
+    r3 = day("2026-12-12", ROWS8, [], tag + "3", census=P("cen8.json"), **a)
     return r2, r3, day("2026-12-13", ROWS8, [], tag + "4", census=P("cen8_back.json"), **a)
 
 
 r2, r3, r4 = three("h")
-ok("g8_old_watch_closes", [(x[0], x[4]) for x in r2[3] or []] == [(k8(ROWS8[0]), "auto-closed: patient discharged after 2 runs")]
-   and "auto-closed today: 1 (patient discharged 1)" in r2[0], (r2[3], r2[0]))
-ok("g8_followed_or_listed_surface", sorted(x["key"] for x in r3[1]["need"]) == sorted(k8(r) for r in ROWS8[1:]), r3[1]["need"])
-ok("g8_closed_stays_closed_when_only_followed", r3[3] is None and "1 Gemini dispute(s) auto-closed on an earlier run" in r3[0]
+ok("g8_old_watch_and_followed_close", [(x[0], x[4]) for x in r2[3] or []] == [(k8(ROWS8[0]), "auto-closed: patient discharged after 2 runs"),
+                                                              (k8(ROWS8[1]), "auto-closed: patient off service after 2 runs")]
+   and "auto-closed today: 2 (patient discharged 1, patient off service (signed off patients still followed included) 1)" in r2[0], (r2[3], r2[0]))
+ok("g8_listed_surface", sorted(x["key"] for x in r3[1]["need"]) == sorted(k8(r) for r in ROWS8[2:]), r3[1]["need"])
+ok("g8_closed_stays_closed_when_merged", r3[3] is None and "2 Gemini dispute(s) auto-closed on an earlier run" in r3[0]
    and not any("Old stay point" in x["text"] for x in r3[1]["need"] + r3[1]["routed"]), r3[0])
 ok("g8_back_on_the_list_returns", [x["runs"] for x in r4[1]["routed"] if "Old stay point" in x["text"]] == [1] and r4[3] is None, r4[1])
-mb = mutant("back", 'merged_pid(dpid, stt) in {p.get("pid") for p in cen["patients"]})', 'gone_state(fpr, cen, stt)(dpid) is None)')[0]
-ok("g8_mutant_back_dies", any("Old stay point" in x["text"] for x in three("mb", mb)[1][1]["need"]))
+for i, b in (("gone", 'gone_state(fpr, cen, stt)(dpid) is None)'), ("merged", 'merged_pid(dpid, stt) in {p.get("pid") for p in cen["patients"]})')):
+    mb = mutant("back_" + i, 'dpid in {p.get("pid") for p in cen["patients"]})', b)[0]
+    ok("g8_mutant_back_%s_dies" % i, any("Old stay point" in x["text"] for x in three("mb_" + i, mb)[1][1]["need"]))
 PRE = pinned_tree.extract(_REPO, pinned_tree.BEFORE_AUTOCLOSE_OFF_LIST, P("pre_tree"), paths=())
 if PRE:
     ok("g8_before_the_change_watch_surfaced", any(x["key"] == k8(ROWS8[0]) for x in three("pre", PRE)[1][1]["need"]))
