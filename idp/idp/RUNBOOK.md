@@ -35,7 +35,7 @@ changes membership, and owns its patient over a cardio/neuro row only when it li
 `roster.txt`, `as_today.json` (or `--as-missing`), `as_yday.json`, `last_delta_sent.txt` (dd.mm.yyyy),
 `email_today.txt`, `service_list.json`, `cultures.txt`, `cx_archive.json`, `cx_historical.json`, `reg_Verification.json`,
 `feed_now/` (feed tabs, `review.json`, `rules.json`, `answered.json`), `recon_prev.txt`, `recon_reply.txt`,
-`roster_yday.txt`, `chain.txt` (the stdout of `drive_state.py unpackchain`, saved as it printed). Steps: feed snapshot (`in/feed_now` copied to `in/feed_before` before any feed
+`roster_yday.txt`, `chain.txt` (the stdout of `drive_state.py unpackchain`, saved as it printed), `state_chain.json` (unpackchain writes it next to `state.json`). Steps: feed snapshot (`in/feed_now` copied to `in/feed_before` before any feed
 write), parse_wards, parse_ams x2 + merge, edits collect, state_merge --find (report only), regjoin2,
 match.py, `out/day_updates.txt` and `out/app_handoffs.txt`, cultures.py, cultures_hist.py, idp10 base, idp11 vqueue
 (written to `out/vqueue.txt`), idp11 review, `recon_reply.py prev` (builds `in/recon_prev.json` from
@@ -99,7 +99,18 @@ out/run_log.txt --keep-state`; before the state patch since 29.11.2026, so its "
 checks_R text `out/recon.txt`, then drive_state patch or a full base (T5: post decides; a full base
 on a cold start, PATCH LARGE, or from `in/chain.txt`: 6 or more patches already follow the base, the chain fell
 back to an older base (`chain: fallback to base X` / `chain: base X incomplete ... skipped`), or the chain's base
-is dated today; `state base: FULL BASE: <reasons>`). It then writes **`out/post_ops/`**: the Drive and
+is dated today; `state base: FULL BASE: <reasons>`).
+
+**State merge and the patch (23.12.2026).** The patch is built on the state the Drive chain unpacks to, never on an
+edited `in/state.json`. `drive_state.py unpackchain ... in/state.json` also writes the same state to
+`in/state_chain.json` and prints its sha256 on the `CHAIN OK` line. `state_merge.py` and `run.py absence-reset` edit
+only `in/state.json`; never edit `in/state_chain.json`. post takes the file with that sha256 as the patch base, so a
+merge travels as ordinary patch ops (the duplicate pid deleted, `merged` and the aliases set) and the next chain
+replays. A full base, with the reason, when neither file has it (e.g. the state was unpacked elsewhere, copied in and
+then edited, or `in/chain.txt` holds an older `CHAIN OK` line first), or when `in/chain.txt` is missing or has no
+`CHAIN OK` line with a sha256. Test: `tests/test_patch_base.py`.
+
+post then writes **`out/post_ops/`**: the Drive and
 Sheets writes the agent performs, in order, one file each (`NN_<what>.json`: a list of `{range, values}`
 update_values ops, or for `state_parts` a list of `{title, path, bytes}` create_file entries), and
 `INDEX.txt`:

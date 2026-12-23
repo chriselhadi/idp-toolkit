@@ -254,7 +254,9 @@ ok("t5_fallback_full_base", rc == 0 and "because: the chain fell back to the old
    and files[0]["title"].startswith("IDP State 2026-09-07 (part 1 of"), idx)
 rc, o, idx, files = post_state("CHAIN OK: base 2026-09-07 + 0 patch(es) - -> state dated 2026-09-07, 10 patients\n")
 ok("t5_same_day_base_full", rc == 0 and "because: the chain's base is dated today (2026-09-07)" in idx, idx)
-rc, o, idx, files = post_state("CHAIN OK: base 2026-09-05 + 1 patch(es) 2026-09-06 -> state dated 2026-09-06, 10 patients\n")
+import drive_state  # noqa: E402  (23.12.2026: a patch needs the state's sha256 on the CHAIN OK line)
+rc, o, idx, files = post_state("CHAIN OK: base 2026-09-05 + 1 patch(es) 2026-09-06 -> state dated 2026-09-06, 10 patients, sha256=%s\n"
+                               % drive_state._sha(J(P("in", "state.json"))))
 ok("t5_no_trigger_patch_tried", rc == 0 and "state patch: PATCH OK" in o and "patches already follow" not in idx
    and "fell back" not in idx, (o, idx))
 os.remove(CH)

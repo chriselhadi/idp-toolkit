@@ -36,6 +36,7 @@ BEFORE_AS_READD = "decd05e725bf02238ecab3fe950ce076541ce1dd"   # before a remove
 BEFORE_FEED_AS_FACTS = "d489b3021bc75764a9d739c65b421a642d2718d8"   # before Feed CrCl and Weight from the AS list only (Chris 22.12.2026)
 BEFORE_NEWER_RECORD = "d489b3021bc75764a9d739c65b421a642d2718d8"   # before an update email never reopens an old record when the patient has a newer one, the end of the chain of records (Chris 22.12.2026)
 BEFORE_FIND_NEWER = "b17df440fcea96cd54462a8676b33da93dbb5fa1"   # before Registry.find returns the newer record of a patient (Chris 22.12.2026)
+BEFORE_PATCH_BASE = "5b38545fbc7481bf844a4d2371a794287c031f64"   # before the state patch is built on the unmerged chain state (23.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
 # block omission are gone). Every pinned commit above predates that change; each older differential compares its OWN
@@ -590,13 +591,17 @@ def _state_line(l):
     return l
 
 
+# 23.12.2026: a run without in/chain.txt writes a full base for that reason; before, the fixture's patch was tried and too large
+FULL_WHY = re.compile(r"PATCH LARGE \(the patch is over 60% of the full state\)|no CHAIN OK line with a sha256 in in/chain\.txt")
+
+
 def without_feed_tabs(outputs):
     """{relpath: bytes} with IDP Feed schema 8 (Chris 17.12.2026) taken out, for a differential against a commit before
     it: the state's synth '_wa' and top-level 'off_list' (state json files; the packed parts joined into one part1.txt
     on every side, since the longer lines move the part boundaries, headers and manifest sizes masked), the Feed
     Patients columns AC and AD, and the text of CrCl and Weight on every side (_no_as_facts) (feed ops, coalesced post ops, feed_desired.json, the read ranges in INDEX.txt), the
     three tab op files (out/feed/tab_*_ops.json, feed_tabs_desired.json, post_ops NN_feed_wa|off_list|as_list.json with
-    their INDEX lines, READS rows and FEED TABS block; later files renumbered), the Schema text masked on every side,
+    their INDEX lines, READS rows and FEED TABS block; later files renumbered), the full base reason (FULL_WHY), the Schema text masked on every side,
     the FEED TABS and FEED NOTE note lines. Outputs without them come back with only the masks applied."""
     res = {}
     parts = {}
@@ -679,6 +684,7 @@ def without_feed_tabs(outputs):
             l = re.sub(r"(get_values 'Feed Patients'!A)1:", r"\g<1>2:", l)   # the header row (see _fp_ops)
             l = re.sub(r"'Schema'!A1:D\d+", "'Schema'!A1:D-", l)
             l = re.sub(r"\| \d+ file\(s\) \|", "| - file(s) |", l)
+            l = FULL_WHY.sub("(full base reason)", l)
             out.append(l)
         for i, l in enumerate(out):
             m = _READS_HDR.match(l)

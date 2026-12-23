@@ -436,6 +436,9 @@ python3 "$T/tests/test_newer_record.py" "$I" "$W/newer_record" "$D1" "$D2" || fa
 # ---------------- The allowed recipient from configuration, fail closed (06.12.2026) ----------------
 python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "tests/test_recipient.py failed"
 
+# ---------------- The state patch is built on the unmerged chain state (23.12.2026): state_merge, absence-reset ----------------
+python3 "$T/tests/test_patch_base.py" "$I" "$W/patch_base" "$W/stages/stage" || fail patch_base "tests/test_patch_base.py failed"
+
 # ---------------- Recipient headers checked strictly: every recipient header, one plain address (07.12.2026) ----------------
 python3 "$T/tests/test_recipient_headers.py" "$I" "$W/recipient_headers" || fail recipient_headers "tests/test_recipient_headers.py failed"
 

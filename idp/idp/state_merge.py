@@ -7,7 +7,8 @@
 The duplicate's name and aliases become aliases of the primary, its MRN fills an empty primary MRN,
 abx_history and pendings_state entries the primary lacks are added, first_seen takes the earlier date,
 and the duplicate is removed from "patients" (its pid is kept in "merged": {dup: primary}).
-Run it after CHAIN OK and before match.py; the next state patch carries the merge.
+Run it after CHAIN OK and before match.py; the next state patch carries the merge: post builds it on the unmerged state
+unpackchain kept next to the state (in/state_chain.json; never edit that file).
 """
 import sys, json, os
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
