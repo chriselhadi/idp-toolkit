@@ -63,7 +63,7 @@ _spec = importlib.util.spec_from_file_location("idp10", os.path.join(HERE, "idp1
 I = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(I)
 clean, ddmm, jload, sheet_safe = I.clean, I.ddmm, I.jload, I.sheet_safe
 sys.path.insert(0, HERE)
-from common import live_pid  # noqa: E402
+from state_merge import live_pid  # noqa: E402
 _dm = I._dm   # datamodel (stage 2, 10.12.2026): the Segments column reads the line with parse_abx
 _sspec = importlib.util.spec_from_file_location("state_io", os.path.join(HERE, "state_io.py"))
 _SIO = importlib.util.module_from_spec(_sspec); _sspec.loader.exec_module(_SIO)

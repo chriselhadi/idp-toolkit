@@ -113,7 +113,7 @@ then edited, or `in/chain.txt` holds an older `CHAIN OK` line first), or when `i
 
 **Gemini disputes after a merge (Chris 23.12.2026).** When an old record is merged into a newer one, its open Gemini
 disputes follow it. prep's `out/review_open.txt`, the reconciliation email, the run log and the Short Points gate read
-a row's pid through the state's `merged` map to the live pid (`common.live_pid`, chains followed), and auto-close
+a row's pid through the state's `merged` map to the live pid (`state_merge.live_pid`, chains followed), and auto-close
 judges the dispute by the live patient, so it closes when that patient is off service and stays open while Active. The
 Gemini Review tab is never rewritten, replies go by row number, and keys keep the pid as written, so the count goes on
 and an answered item stays answered (also when a run item now names the live pid). What was closed under the old pid

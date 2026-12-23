@@ -47,7 +47,7 @@ import argparse, importlib.util, json, os, re, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from common import DRUG_SHORT, live_pid  # noqa: E402
+from state_merge import live_pid  # noqa: E402
 
 TAB = "Short Points"
 HDR = ["pid", "Kind", "Original", "Short", "Suggested answer"]
@@ -224,6 +224,7 @@ def check(synth_p, cards_p, review_p, sp_p, census_p="MISSING", state_p="MISSING
     i10 = _load("idp10")
     chk = _load("checks_R")
     cg = _load("coverage_gate")
+    from common import DRUG_SHORT
     from datamodel import drug_canon
     dm = {"short": DRUG_SHORT, "canon": drug_canon}
     stems = tuple(s for s in cg.DRUGS if len(s) >= 4)

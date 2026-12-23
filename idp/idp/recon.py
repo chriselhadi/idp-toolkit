@@ -106,7 +106,7 @@ summary next to it. Exit 0 always; prints RECON OK with counts.
 """
 import argparse, datetime as dt, hashlib, json, os, re, sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from common import live_pid
+from state_merge import live_pid
 
 
 def load(p):

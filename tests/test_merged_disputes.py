@@ -4,7 +4,7 @@
 Usage: test_merged_disputes.py <toolkit idp/idp dir> <workdir>
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "MERGED DISPUTES TESTS OK" at the end.
 
-  L  common.live_pid: a chain, a loop, a pid that still has a record, no merge, no state
+  L  state_merge.live_pid: a chain, a loop, a pid that still has a record, no merge, no state
   R  recon over several days, merged by state_merge.py after day 2: the review row, the run item and the Verification
      finding surface under the live pid with their count and key; an answer and an earlier auto-closure hold; a run item
      rewritten with the live pid keeps both; the live patient off service closes the dispute; membership items untouched
@@ -23,7 +23,7 @@ shutil.rmtree(W, ignore_errors=True)
 os.makedirs(W)
 sys.path.insert(0, os.path.join(_REPO, "tests"))
 sys.path.insert(0, I)
-import common  # noqa: E402
+import state_merge  # noqa: E402
 import pinned_tree  # noqa: E402
 import recon  # noqa: E402
 
@@ -55,9 +55,9 @@ def run(*args):
 # ======================================================================= L the chain
 CH = {"merged": {"P9001": "P9002", "P9002": "P9003", "P9011": "P9012", "P9012": "P9011", "P9021": "P9003"},
       "patients": {"P9003": {}, "P9021": {}}}
-ok("l_live_pid", [common.live_pid(CH, x) for x in ("P9001", "P9002", "P9003", "P9011", "P9021", "P9099", "")]
+ok("l_live_pid", [state_merge.live_pid(CH, x) for x in ("P9001", "P9002", "P9003", "P9011", "P9021", "P9099", "")]
    == ["P9003", "P9003", "P9003", "P9011", "P9021", "P9099", ""])
-ok("l_no_state", [common.live_pid(x, "P9001") for x in (None, {}, [], {"merged": None})] == ["P9001"] * 4)
+ok("l_no_state", [state_merge.live_pid(x, "P9001") for x in (None, {}, [], {"merged": None})] == ["P9001"] * 4)
 
 # ======================================================================= R recon over several days
 HDR = ["Date", "pid", "Patient", "Field", "View", "Statement", "Evidence", "Claude reply", "Claude reason", "Resolved", "Escalated"]
@@ -183,7 +183,7 @@ ok("s_old_pid_fails", x[0] == 1, x)
 
 # ======================================================================= M mutants
 MUTANTS = [
-    ("single_hop", "common.py", "    while p in merged and p not in patients:\n", "    if p in merged and p not in patients:\n"),
+    ("single_hop", "state_merge.py", "    while p in merged and p not in patients:\n", "    if p in merged and p not in patients:\n"),
     ("row_shown_as_written", "recon.py", "show=line(live(r[1].strip()))", "show=line(r[1])"),
     ("keys_from_the_live_pid", "recon.py", 'add("review", "Gemini review", line(r[1]), show=line(live(r[1].strip())), hold="%s|%s|%s" % (r[0].strip(), r[1].strip(),',
      'add("review", "Gemini review", line(live(r[1])), hold="%s|%s|%s" % (r[0].strip(), live(r[1].strip()),'),
