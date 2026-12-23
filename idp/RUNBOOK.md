@@ -116,7 +116,9 @@ disputes follow it. prep's `out/review_open.txt`, the reconciliation email, the 
 a row's pid through the state's `merged` map to the live pid (`state_merge.live_pid`, chains followed), and auto-close
 judges the dispute by the live patient, so it closes when that patient is off service and stays open while Active. The
 Gemini Review tab is never rewritten, replies go by row number, and keys keep the pid as written, so the count goes on
-and an answered item stays answered (also when a run item now names the live pid). What was closed under the old pid
+and an answered item stays answered (also when a run item left with Gemini, or
+tagged `[gemini]`, now names the live pid; an untagged membership item is asked again under a new pid). One point (same
+date, field, view and statement) in rows of both pids is one item. What was closed under the old pid
 stays closed. `out/vqueue.txt` prints the Verification tab as it is. Test: `tests/test_merged_disputes.py`.
 
 post then writes **`out/post_ops/`**: the Drive and

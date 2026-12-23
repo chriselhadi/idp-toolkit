@@ -115,7 +115,9 @@ disputes follow it. prep's `out/review_open.txt`, the reconciliation email, the 
 a row's pid through the state's `merged` map to the live pid (`state_merge.live_pid`, chains followed), and auto-close
 judges the dispute by the live patient, so it closes when that patient is off service and stays open while Active. The
 Gemini Review tab is never rewritten, replies go by row number, and keys keep the pid as written, so the count goes on
-and an answered item stays answered (also when a run item now names the live pid). What was closed under the old pid
+and an answered item stays answered (also when a run item left with Gemini, or
+tagged `[gemini]`, now names the live pid; an untagged membership item is asked again under a new pid). One point (same
+date, field, view and statement) in rows of both pids is one item. What was closed under the old pid
 stays closed. `out/vqueue.txt` prints the Verification tab as it is. Test: `tests/test_merged_disputes.py`.
 
 post then writes **`out/post_ops/`**: the Drive and
@@ -1060,8 +1062,7 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      patients still followed included) or Discharged, or it has no Feed Patients row at all (removed: a pid Gemini
      mistyped also counts as removed and closes); a run item names exactly one pid, read without the run's reply, and
      is a dispute only by its own side (the run's reply never makes one). A dispute closed because its patient was gone
-     comes back while the feed and the census, both read, show the patient not Off service or Discharged (on the
-     census, Active, Watch or mixed); closed again, it writes no new row (counted under CHECKED, its first reason
+     comes back while the patient, by the pid as written, is on the census (the feed and the census both read); closed again, it writes no new row (counted under CHECKED, its first reason
      stands). Rule closures ship switched off (`recon.AUTOCLOSE_RULES_ON = False`, fourth review 18.12.2026: free
      text keyword matching cannot yet tell whether Gemini or the run is right); the code, table and tests stay. Only
      with the switch on, it also closes when a spec rule settles it and it was raised on 3 runs (`recon.AUTOCLOSE_RULES`,

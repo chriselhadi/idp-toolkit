@@ -69,17 +69,35 @@ def row(pid, statement):
     return ["09/12/26", pid, "Alpha Example", "issues", "disagree", statement, "note", "rejected", "Not in the notes", "", "Y"]
 
 
+# the same points again under the live pid (TWIN, TWIN_ANS), and one new under both (NEW_OLD, NEW_LIVE)
 OPEN, ANSWERED, CLOSED = row(OLD, "Fever resolved"), row(OLD, "Mero stopped"), row(OLD, "Still on the list")
-ROWS = [OPEN, ANSWERED, CLOSED]
+TWIN, TWIN_ANS = row(LIVE, OPEN[5]), row(LIVE, ANSWERED[5])
+NEW_OLD, NEW_LIVE = row(OLD, "Drain is out"), row(LIVE, "Drain is out")
+CLOSED_2, TWIN_CLOSED = row(OLD, "Line is in"), row(LIVE, "Line is in")   # held, then auto-closed just before the merge
+ROWS = [OPEN, ANSWERED, CLOSED, CLOSED_2]
+FIELDS = [row(OLD, "Not charted"), row(LIVE, "Not charted")[:3] + ["plan"] + row(LIVE, "Not charted")[4:]]   # two fields, two points
+MERGED_ROWS = {3: [OPEN, TWIN_ANS, CLOSED, CLOSED_2, ANSWERED, TWIN, TWIN_CLOSED, NEW_OLD, NEW_LIVE] + FIELDS,
+               4: [OPEN, TWIN_ANS, CLOSED, CLOSED_2, ANSWERED, TWIN, TWIN_CLOSED, NEW_LIVE] + FIELDS}   # Gemini took the old row away
 ITEM = "[gemini] Gemini review row 12, %s Alpha Example lines (rejected): Gemini calls the line removed"
 ITEM_ANS = "[gemini] Gemini review row 13, %s Alpha Example micro (rejected): Gemini reads the culture as final"
 ITEM_BOTH = "[gemini] Gemini point: %s and %s are one stay, disputed" % (OLD, LIVE)
+ITEM_CK = "[gemini] Gemini review row 14, %s Alpha Example plan (rejected): closed by its fact"
+ITEM_K = "[gemini] Gemini review row 15, %s Alpha Example plan (rejected): answered by its item key"
+ITEM_ORDER = "[gemini] Gemini review row 16, %s Alpha Example plan (rejected): answered old, held live"
+ITEM_PAIR = "[gemini] Gemini review row 17, %s and %s (rejected): one bed for two patients"
+ITEM_MEMBER = "[gemini] Gemini review row 18, %s Alpha Example (rejected): still listed after the discharge"
+OLD2, LIVE2 = "P9011", "P9012"
 MERGE = "[membership] merge %s into %s" % (OLD, LIVE)
 VQ = "== For Chris (disputed, or open more than 2 days) ==\nrow 7 G-0912-01 disputed %s | Alpha Example Fellow: XX in the source\n" % OLD
 VKEY = recon.hold_id("Verification", "verification", "G-0912-01")
 rk = lambda r: recon.hold_id("Gemini review", "review", "%s|%s|%s" % (r[0], r[1], r[5]))
 ik = lambda t: recon.hold_id("Run", "run_item", t[len("[gemini] "):])
 ANSWERS = [[rk(ANSWERED), "11/12/26", "x", "leave it", "applied", ""], [ik(ITEM_ANS % OLD), "11/12/26", "x", "leave it", "applied", ""],
+           [recon.run_item_close_key("Run: " + (ITEM_CK % OLD)[9:]), "11/12/26", "x", "", "auto-closed: patient removed after 2 runs", ""],
+           [recon.item_key("Run", "run_item", "Run: " + (ITEM_K % OLD)[9:]), "11/12/26", "x", "leave it", "applied", ""],
+           [ik(ITEM_ORDER % OLD), "11/12/26", "x", "leave it", "applied", ""],
+           [ik(ITEM_PAIR % (OLD, OLD2)), "11/12/26", "x", "leave it", "applied", ""],
+           [recon.item_key("Run", "run_item", "Run: " + (ITEM_MEMBER % OLD)[9:]), "11/12/26", "x", "leave it", "applied", ""],
            [rk(CLOSED), "11/12/26", "x", "", "auto-closed: patient removed after 2 runs", ""]]
 
 
@@ -88,10 +106,9 @@ def scenario(tk, w, merge=True, live_status="Active", rename=True):
     shutil.rmtree(w, ignore_errors=True)
     st = os.path.join(w, "state.json")
     rec = lambda n: {"name": n, "aliases": [], "mrn": ""}
-    J(st, {"date": "2026-12-09", "patients": {OLD: rec("Alpha Example"), MID: rec("Alpha Exampel"), LIVE: rec("Alpha Example")}})
-    J(os.path.join(w, "review.json"), {"values": [HDR] + ROWS})
+    J(st, {"date": "2026-12-09", "patients": {OLD: rec("Alpha Example"), MID: rec("Alpha Exampel"), LIVE: rec("Alpha Example"),
+                                              OLD2: rec("Bravo Example"), LIVE2: rec("Bravo Example")}})
     open(os.path.join(w, "vqueue.txt"), "w").write(VQ)
-    J(os.path.join(w, "answered.json"), {"values": [ANS_HDR] + ANSWERS})
     J(os.path.join(w, "census.json"), {"patients": [{"pid": p, "name": "Alpha Example"} for p in ((LIVE,) if live_status == "Active" else ())]
                                        + [{"pid": "P9090", "name": "Zulu Other"}]})
     J(os.path.join(w, "feed", "patients.json"), {"values": [["pid", "MRN", "Name", "Status"], [LIVE, "", "Alpha Example", live_status]]})
@@ -100,10 +117,16 @@ def scenario(tk, w, merge=True, live_status="Active", rename=True):
         if n == 3 and merge:
             run(os.path.join(tk, "state_merge.py"), st, OLD, MID)
             run(os.path.join(tk, "state_merge.py"), st, MID, LIVE)
+            run(os.path.join(tk, "state_merge.py"), st, OLD2, LIVE2)
         census, feed = os.path.join(w, "census.json"), os.path.join(w, "feed")
         extra = ["--census", census, "--feed-dir", feed] if n >= 3 else []   # before the merge nothing counts as gone
         p = LIVE if n >= 3 and rename else OLD   # after the merge the agent writes the live pid
-        open(os.path.join(w, "items.txt"), "w").write("\n".join([ITEM % p, ITEM_ANS % p, ITEM_BOTH, MERGE]) + "\n")
+        J(os.path.join(w, "review.json"), {"values": [HDR] + (MERGED_ROWS[n] if n >= 3 and merge else ROWS)})
+        J(os.path.join(w, "answered.json"), {"values": [ANS_HDR] + ANSWERS + (
+            [[rk(CLOSED_2), "11/12/26", "x", "", "auto-closed: patient removed after 2 runs", ""]] if n >= 3 else [])})
+        open(os.path.join(w, "items.txt"), "w").write("\n".join([ITEM % p, ITEM_ANS % p, ITEM_BOTH, MERGE, ITEM_CK % p, ITEM_K % p,
+                                                                 ITEM_ORDER % LIVE, ITEM_PAIR % (p, LIVE2 if p == LIVE else OLD2),
+                                                                 ITEM_MEMBER % p]) + "\n")
         o = run(os.path.join(tk, "recon.py"), "--date", d, "--out", os.path.join(w, "recon.txt"), "--state", st, "--keep-state",
                 "--review", os.path.join(w, "review.json"), "--items", os.path.join(w, "items.txt"), "--vqueue", os.path.join(w, "vqueue.txt"),
                 "--resolved", os.path.join(w, "answered.json"), *extra)
@@ -137,8 +160,12 @@ def checks(tk, w):
         "item_rewritten_keeps_count": (s.get(ik(ITEM % OLD), "").startswith("Unsolved with Gemini for 3 runs") and LIVE in s[ik(ITEM % OLD)]
                                        and OLD not in s[ik(ITEM % OLD)], s),
         "only_the_open_ones_surface": (set(s) == {rk(OPEN), VKEY, ik(ITEM % OLD), ik(ITEM_BOTH)}, s),
-        "answered_and_closed_stay_so": (not re.search("Still on the list|Mero stopped|culture as final",
+        "answered_and_closed_stay_so": (not re.search("Still on the list|Mero stopped|culture as final|by its fact|by its item key|answered old|one bed|after the discharge",
                                                       json.dumps([a[n]["j"][x] for n in (3, 4) for x in ("need", "routed")])), a[3]["j"]),
+        "one_point_two_pids_once": (all([sum(q in x["text"] for x in a[n]["j"]["need"] + a[n]["j"]["routed"]) for q in ("Fever resolved", "Drain is out", "Line is in", "Not charted")]
+                                        == [1, 1, 1, 2] for n in (3, 4)), a[4]["j"]),
+        "twin_counts": ([[x["runs"] for x in a[n]["j"]["routed"] if q in x["text"]] for q in ("Drain is out", "Line is in") for n in (3, 4)]
+                        == [[1], [2], [1], [2]], a[4]["j"]["routed"]),
         "both_pids_named_as_written": (ITEM_BOTH[len("[gemini] "):] in s.get(ik(ITEM_BOTH), ""), s),
         "membership_untouched": ("Run: " + MERGE[len("[membership] "):] in need, need),
         "active_closes_nothing": (not a[3]["ac"] and not a[4]["ac"], (a[3]["ac"], a[4]["ac"])),
@@ -157,6 +184,15 @@ for k, (c, d) in checks(I, os.path.join(W, "r")).items():
 r = scenario(I, os.path.join(W, "r_old"), rename=False)   # the agent still writes the old pid
 ok("r_old_spelling_too", set(surfaced(r[3])) == {rk(OPEN), VKEY, ik(ITEM % OLD), ik(ITEM_BOTH)}
    and LIVE in surfaced(r[3])[ik(ITEM % OLD)], surfaced(r[3]))
+for x in ("[]", "[1]", '"text"', '{"merged": [], "patients": {}}'):   # a state that is no JSON object, as before this change
+    d = os.path.join(W, "r_bad")
+    os.makedirs(d, exist_ok=True)
+    open(os.path.join(d, "state.json"), "w").write(x)
+    J(os.path.join(d, "review.json"), {"values": [HDR] + ROWS})
+    open(os.path.join(d, "items.txt"), "w").write(ITEM % OLD + "\n")
+    o = run(os.path.join(I, "recon.py"), "--date", "2026-12-12", "--out", os.path.join(d, "recon.txt"), "--state", os.path.join(d, "state.json"),
+            "--review", os.path.join(d, "review.json"), "--items", os.path.join(d, "items.txt"))
+    ok("r_bad_state " + x[:12], "RECON OK" in o, o)
 src = open(os.path.join(I, "run.py"), encoding="utf-8").read()
 ok("v_prep_passes_state", re.search(r'"review", S\.p\("in", "feed_now", "review\.json"\).*\n\s*"--state", S\.opt\("in", "state\.json"\)', src))
 
@@ -184,17 +220,28 @@ ok("s_old_pid_fails", x[0] == 1, x)
 # ======================================================================= M mutants
 MUTANTS = [
     ("single_hop", "state_merge.py", "    while p in merged and p not in patients:\n", "    if p in merged and p not in patients:\n"),
-    ("row_shown_as_written", "recon.py", "show=line(live(r[1].strip()))", "show=line(r[1])"),
-    ("keys_from_the_live_pid", "recon.py", 'add("review", "Gemini review", line(r[1]), show=line(live(r[1].strip())), hold="%s|%s|%s" % (r[0].strip(), r[1].strip(),',
-     'add("review", "Gemini review", line(live(r[1])), hold="%s|%s|%s" % (r[0].strip(), live(r[1].strip()),'),
+    ("row_shown_as_written", "recon.py", "show=line(live(own))", "show=line(r[1])"),
+    ("keys_from_the_live_pid", "recon.py", "kp = row_pid(date, own, point)", "kp = live(own)"),
     ("gone_by_the_old_pid", "recon.py", '"pid": lpid,', '"pid": dpid,'),
-    ("closed_reopens", "recon.py", "gone_state(fpr, cen)(dpid) is None", "gone_state(fpr, cen)(lpid) is None"),
-    ("no_old_spelling", "recon.py", "            text = as_known(scope, kind, text)\n", ""),
+    ("closed_reopens", "recon.py", 'dpid in {p.get("pid") for p in cen["patients"]}', 'lpid in {p.get("pid") for p in cen["patients"]}'),
+    ("no_old_spelling", "recon.py", "show, text = text, as_known(scope, kind, text)", "pass"),
     ("answers_only", "recon.py", "for known in (resolved, prev_held)", "for known in (resolved,)"),
     ("held_only", "recon.py", "for known in (resolved, prev_held)", "for known in (prev_held,)"),
     ("both_pids_collapse", "recon.py", "if len({live(p) for p in pids}) == len(pids):", "if True:"),
-    ("membership_mapped", "recon.py", '            need.append({"n": len(need) + 1, "key": k, "text": text})',
+    ("membership_mapped", "recon.py", '            need.append({"n": len(need) + 1, "key": k, "text": show or text})',
      '            need.append({"n": len(need) + 1, "key": k, "text": R_PID.sub(lambda m: live(m.group()), text)})'),
+    ("answers_after_held", "recon.py", "for known in (resolved, prev_held)", "for known in (prev_held, resolved)"),
+    ("no_close_key", "recon.py", ", run_item_close_key(t)} & set(known)", "} & set(known)"),
+    ("no_item_key", "recon.py", "{item_key(scope, kind, t), hold_id(", "{hold_id("),
+    ("one_pid_at_a_time", "recon.py", "itertools.product(*([p] + others(p) for p in pids))",
+     "[pids] + [[q if x == p else x for x in pids] for p in pids for q in others(p)]"),
+    ("tag_ignored", "recon.py", '(route == "gemini" or tagged)', 'route == "gemini"'),
+    ("twins_kept", "recon.py", "*r[3:6]), own) != own:", "*r[3:6]), own) != own and False:"),
+    ("fields_merged", "recon.py", "live(own), *r[3:6])", "live(own), point)"),
+    ("twin_answer_lost", "recon.py", "return h in resolved and h not in autoclosed, 0", "return False, 0"),
+    ("twin_count_lost", "recon.py", 'len((prev_held.get(h) or {}).get("dates") or [])', "0"),
+    ("closed_twin_counts", "recon.py", "0 if h in autoclosed else len(", "len("),
+    ("closed_hides_twin", "recon.py", 'if hold_id("Gemini review", "review", hold) not in autoclosed and points', "if points"),
     ("review_open_as_written", "idp11.py", "[live_pid(st, r[1].strip())]", "[r[1]]"),
 ]
 for name, f, a, b in MUTANTS:
