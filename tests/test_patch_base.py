@@ -150,8 +150,9 @@ r = day("nosha", I, None, nosha)
 ok("nosha_warns_and_patches", "no CHAIN OK line with a sha256" in r["post"] and is_patch(r) and replays(r, 2), r["post"])
 
 # ======================================================================= M mutant, D the code before this change
-MUT = os.path.join(W, "mutant")
+MUT = os.path.join(W, "mutant", "idp", "idp")
 shutil.copytree(I, MUT)
+shutil.copytree(os.path.join(_REPO, "tools"), os.path.join(W, "mutant", "tools"))   # run.py finds tools/ beside idp/
 src = open(os.path.join(MUT, "run.py"), encoding="utf-8").read()
 a = '"patch", base_p, '
 ok("m_snippet_once", src.count(a) == 1)
@@ -160,7 +161,7 @@ r = day("mutant_run", MUT, "merge")
 ok("m_killed", is_patch(r) and "patch %s sha mismatch" % DATE in r["chain"] and r["next"] != r["new"], r["chain"])
 
 ref = pinned_tree.BEFORE_PATCH_BASE
-OLD = pinned_tree.extract(_REPO, ref, os.path.join(W, "before_tree"))
+OLD = pinned_tree.extract(_REPO, ref, os.path.join(W, "before_tree"), paths=("idp/idp", "tools"))
 if OLD:
     r = day("before_merge", OLD, "merge")
     ok("d_before_broken", merged(r) and is_patch(r) and "patch %s sha mismatch" % DATE in r["chain"] and r["next"] != r["new"], r["chain"])
