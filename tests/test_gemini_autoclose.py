@@ -615,6 +615,9 @@ if OLD:
 
     m1, m2, br = run_stage(OLD, P("d_main1")), run_stage(OLD, P("d_main2")), run_stage(I, P("d_branch"))
     for st in ("build", "post"):
+        for x in (m1, m2, br):   # the full base reason of a run without in/chain.txt changed on 23.12.2026
+            x[st][1].update({k: pinned_tree.FULL_WHY.sub("(full base reason)", v.decode()).encode()
+                             for k, v in x[st][1].items() if k.endswith("post_ops/INDEX.txt")})
         raw = sorted(k for k in set(m1[st][1]) | set(br[st][1]) if m1[st][1].get(k) == m2[st][1].get(k) != br[st][1].get(k))
         ok("g7_%s_only_feed_files_differ_unfiltered" % st, all(FEED_FILE.search(k) for k in raw), raw)
         mo, m2o, bo = (without_as_facts(x[st][1]) for x in (m1, m2, br))

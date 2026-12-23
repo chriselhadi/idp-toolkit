@@ -8,7 +8,9 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "PATCH BASE TES
 Each case: a chain (base 05.09. + patch 06.09.), unpackchain into in/state.json, an edit, prep / build / post, then
 unpackchain of base + old patch + the new files: it must equal out/state_new.json.
   merge, reset, plain   replayed as a patch; plain (no edit) gives the patch the old code gives
-  nocopy, stale         edited, but no usable in/state_chain.json: a full base; nosha: an old CHAIN OK line, a WARN
+  badcopy               no edit, a bad in/state_chain.json: still a patch, on in/state.json
+  nocopy, stale         edited, but no usable in/state_chain.json: a full base
+  nosha, nochain        edited, no sha256 in in/chain.txt or no such file: a full base
   M, D                  a mutant of run.py and the code before this change: the merge case does not replay
 """
 import json, os, re, shutil, subprocess, sys
@@ -134,9 +136,11 @@ def stale(d):
     J(os.path.join(d, "state_chain.json"), s5)
 
 
+b = day("badcopy", I, None, stale)
+ok("badcopy_replays_as_patch", is_patch(b) and replays(b, 2), (b["index"], b["chain"]))
 for name, tweak in (("nocopy", lambda d: os.remove(os.path.join(d, "state_chain.json"))), ("stale", stale)):
     r = day(name, I, "merge", tweak)
-    ok(name + "_full_base", "State: FULL BASE" in r["index"] and "in/state.json was edited after unpackchain" in r["index"]
+    ok(name + "_full_base", "State: FULL BASE" in r["index"] and "neither in/state.json nor in/state_chain.json has the sha256" in r["index"]
        and replays(r, 0) and merged(r), (r["index"], r["chain"]))
 
 
@@ -146,19 +150,29 @@ def nosha(d):
     open(c, "w").write(re.sub(r", sha256=\w+", "", t))
 
 
-r = day("nosha", I, None, nosha)
-ok("nosha_warns_and_patches", "no CHAIN OK line with a sha256" in r["post"] and is_patch(r) and replays(r, 2), r["post"])
+for name, tweak in (("nosha", nosha), ("nochain", lambda d: os.remove(os.path.join(d, "chain.txt")))):
+    r = day(name, I, "merge", tweak)
+    ok(name + "_full_base", "State: FULL BASE" in r["index"] and "no CHAIN OK line with a sha256 in in/chain.txt" in r["index"]
+       and replays(r, 0) and merged(r), (r["index"], r["chain"]))
 
 # ======================================================================= M mutant, D the code before this change
 MUT = os.path.join(W, "mutant", "idp", "idp")
 shutil.copytree(I, MUT)
 shutil.copytree(os.path.join(_REPO, "tools"), os.path.join(W, "mutant", "tools"))   # run.py finds tools/ beside idp/
 src = open(os.path.join(MUT, "run.py"), encoding="utf-8").read()
-a = '"patch", base_p, '
-ok("m_snippet_once", src.count(a) == 1)
-open(os.path.join(MUT, "run.py"), "w", encoding="utf-8").write(src.replace(a, '"patch", S.p("in", "state.json"), '))
+
+
+def mutate(name, a, b):
+    ok("m_%s_snippet_once" % name, src.count(a) == 1)
+    open(os.path.join(MUT, "run.py"), "w", encoding="utf-8").write(src.replace(a, b))
+
+
+mutate("copy_only", "for p in (st, drive_state.chain_copy(st)):", "for p in (drive_state.chain_copy(st),):")
+r = day("mutant_copy_only", MUT, None, stale)
+ok("m_copy_only_killed", not is_patch(r), r["index"])
+mutate("edited_state", '"patch", base_p, ', '"patch", S.p("in", "state.json"), ')
 r = day("mutant_run", MUT, "merge")
-ok("m_killed", is_patch(r) and "patch %s sha mismatch" % DATE in r["chain"] and r["next"] != r["new"], r["chain"])
+ok("m_edited_state_killed", is_patch(r) and "patch %s sha mismatch" % DATE in r["chain"] and r["next"] != r["new"], r["chain"])
 
 ref = pinned_tree.BEFORE_PATCH_BASE
 OLD = pinned_tree.extract(_REPO, ref, os.path.join(W, "before_tree"), paths=("idp/idp", "tools"))

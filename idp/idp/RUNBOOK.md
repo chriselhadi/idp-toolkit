@@ -106,9 +106,9 @@ edited `in/state.json`. `drive_state.py unpackchain ... in/state.json` also writ
 `in/state_chain.json` and prints its sha256 on the `CHAIN OK` line. `state_merge.py` and `run.py absence-reset` edit
 only `in/state.json`; never edit `in/state_chain.json`. post takes the file with that sha256 as the patch base, so a
 merge travels as ordinary patch ops (the duplicate pid deleted, `merged` and the aliases set) and the next chain
-replays. Neither file has it (e.g. the state was unpacked elsewhere, copied in and then edited): a full base, with the
-reason. No `CHAIN OK` line with a sha256 in `in/chain.txt`: WARN, the patch is built on `in/state.json` as before. Test:
-`tests/test_patch_base.py`.
+replays. A full base, with the reason, when neither file has it (e.g. the state was unpacked elsewhere, copied in and
+then edited, or `in/chain.txt` holds an older `CHAIN OK` line first), or when `in/chain.txt` is missing or has no
+`CHAIN OK` line with a sha256. Test: `tests/test_patch_base.py`.
 
 post then writes **`out/post_ops/`**: the Drive and
 Sheets writes the agent performs, in order, one file each (`NN_<what>.json`: a list of `{range, values}`

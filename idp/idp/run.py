@@ -29,7 +29,8 @@ out/verification_requests.json; "Applied as" in out/answered_rows.json; addrule 
 last_run_utc and the NEW / READMISSION lines of the base; a failed base no longer stops the later steps (prep still
 ends STAGE FAIL: base; --skip-base skips it). post writes state["last_run_utc"], turns out/verification_requests.json
 into C- rows, and writes a full base when 6+ patches follow the base, the chain fell back, or the base is dated today.
-The state patch is built on the state the chain unpacked to (in/state_chain.json once in/state.json was edited).
+The state patch is built on the state the chain unpacked to (in/state_chain.json once in/state.json was edited);
+when in/chain.txt does not give that state's sha256, or no file has it, post writes a full base.
 
 Each step prints one summary line ("  <step>: <its result line>"); its full output goes to out/stage_logs/.
 A failed gate prints "STAGE FAIL: <step>: <reason>" and exits 1; a finished stage prints "STAGE OK: <stage> ...".
@@ -1052,7 +1053,7 @@ def post(a, S):
 def patch_base(S):
     """(state file tomorrow's patch is built on, full base reasons). The patch must start from the state the Drive chain
     unpacks to, not from in/state.json once state_merge or absence-reset edited it: the file whose sha256 is the one on
-    the CHAIN OK line of in/chain.txt, in/state.json or its untouched copy in/state_chain.json; neither: a full base."""
+    the CHAIN OK line of in/chain.txt, in/state.json or its untouched copy in/state_chain.json; neither, or no such line: a full base."""
     st = S.p("in", "state.json")
     if not S.has("in", "state.json"):
         return st, []
@@ -1060,12 +1061,11 @@ def patch_base(S):
     text = open(S.p("in", "chain.txt"), encoding="utf-8", errors="ignore").read() if S.has("in", "chain.txt") else ""
     m = re.search(r"CHAIN OK: .* sha256=([0-9a-f]{64})", text)
     if not m:
-        S.note("state", "WARN: no CHAIN OK line with a sha256 in in/chain.txt: the patch is built on in/state.json unchecked")
-        return st, []
+        return st, ["no CHAIN OK line with a sha256 in in/chain.txt"]
     for p in (st, drive_state.chain_copy(st)):
         if os.path.exists(p) and drive_state._sha(jload(p, {})) == m.group(1):
             return p, []
-    return st, ["in/state.json was edited after unpackchain and in/state_chain.json is not the chain's state"]
+    return st, ["neither in/state.json nor in/state_chain.json has the sha256 of the CHAIN OK line in in/chain.txt"]
 
 
 def full_base_reasons(S, D):
