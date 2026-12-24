@@ -23,6 +23,7 @@ Every command prints one final line ending in OK or FAILED.
 import sys, os, re, json, copy, argparse, pprint, datetime as dt
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import datamodel as _dm  # noqa: E402  stage 2 (10.12.2026): abx lines with a regimen change
+from state_merge import keep_links  # noqa: E402
 
 REG_HEADER = ["Key", "Status", "FELLOW", "Plan", "Plan Date", "Pt name", "MRN", "Age", "Room", "weight",
               "Creatinine", "CrCl", "Date of Admission", "Date of ID Consultation", "Chief complaint", "PMH",
@@ -642,6 +643,7 @@ def cmd_strip(a):
                           "until": (dt.date.fromisoformat(rec.get("last_seen") or a.date) + dt.timedelta(days=WATCH_MAX_DAYS)).isoformat()}
             _lo = (dt.date.fromisoformat(rec.get("first_seen") or rec.get("last_seen") or a.date) - dt.timedelta(days=5)).isoformat()
             watch[pid]["seen"] = sorted({spec_key(s) for s in patient_specimens(cx, watch[pid]) if (s.get("collected") or "") < _lo})  # OVERLAY_10b watch: every result of the stay goes to Late cultures
+        keep_links(state, pid)
         del state["patients"][pid]
         print("removed %s %s from state (in the register as %s)" % (pid, rec.get("name"), e["key"]))
     json.dump(state, open(a.state, "w", encoding="utf-8"), ensure_ascii=False)

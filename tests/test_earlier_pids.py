@@ -10,6 +10,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "EARLIER PIDS T
   B  the contract: header, schema version, Schema row, Meta note, run.py's read range
   C  the first run on a 30 column read: header A1:AE1, only the rows with a cell, no Feed Changes, NOTE and GRID, the
      schema 8 tabs still mandatory; on 31 columns a rerun writes nothing, a later change is logged, feedcheck sees it
+  E  records that leave the state (pid_links): P1, P2, P3, P1 then P2 FINAL (idp11 final): P3 still shows both, P2's Watch
+     row its own; the state_io purge; no link, no key; an older state loads; the patch chain replays with and without the key
   M  mutants of the code
   D  against the code before (pinned_tree.BEFORE_EARLIER_PIDS): the feed on the patients of A, and post on the stage, are
      the same but for this column; post on the stage with a 30 column read: INDEX.txt names the grid first
@@ -170,6 +172,90 @@ def feedcheck(nowd):
 ok("c_feed_match", "FEED MATCH" in feedcheck(P("now31_full")))
 ok("c_feed_mismatch_without_the_column", "MISMATCH Feed Patients P9013" in feedcheck(NOW30) and "MISMATCH Feed Patients P9051" not in feedcheck(NOW30))
 
+# ======================================================================= E links of records that left the state
+def tool(tree, *args):
+    r = subprocess.run([sys.executable] + [os.path.join(tree, args[0])] + list(args[1:]), capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout + r.stderr
+
+
+def chain_state():
+    return {"date": "2026-12-22", "patients": {
+        "P9201": rec(1, False, superseded_by="P9202"), "P9202": rec(1, False, superseded_by="P9203", readmitted_from="P9201"),
+        "P9203": rec(1, readmitted_from="P9202"), "P9204": rec(2, False)}, "pad": ["x" * 300] * 40}
+
+
+def final(tree, d, st, pid, day):
+    """The state after pid's block is FINAL (idp11 final), dated day."""
+    idx = J(os.path.join(d, "index.json"), {"values": [X.INDEX_HDR, ["900001", "Invented", "", "MRN 900001 | %s | 01/12/26 to 22/12/26" % pid,
+                                                                     "", "", "", "", "", "Y"]]})
+    p = J(os.path.join(d, "%s.json" % day), dict(st, date=day))
+    rc, o = tool(tree, "idp11.py", "final", p, idx, "MISSING", "--date", "2026-12-28")
+    s = json.load(open(p))
+    return s if rc == 0 and pid not in s["patients"] and pid in s["watch"] else {"failed": o}
+
+
+def links(tree, name):
+    """{check: right?} of the chain P9201, P9202, P9203 while its records leave the state."""
+    d = P(name)
+    s0 = chain_state()
+    s1 = final(tree, d, s0, "P9201", "2026-12-23")
+    s2 = final(tree, d, s1, "P9202", "2026-12-24") if "patients" in s1 else s1
+    if "patients" not in s2:
+        return {"runs": False, "detail": (s1, s2)}
+    c0, c1, c2 = ((lambda c: {p: c.get(p) for p in ("P9201", "P9202", "P9203")})(cells(feed(tree, name + "_f%d" % i, NOW31, s)[2])) for i, s in enumerate((s0, s1, s2)))
+    # the purge: P9201 and P9202 quiet for more than PURGE_DAYS, with no archive note to wait for
+    sp1 = json.loads(json.dumps(s0))
+    for p in ("P9201", "P9202"):
+        sp1["patients"][p].update(last_seen="2026-12-01", archived_reason="AS list standing therapy")
+        sp1["patients"][p].pop("archive_note_sent")
+    syn = os.path.join(d, "synth.py")
+    open(syn, "w").write("SYNTH = {'P9203': {'name': 'Invented', 'one_liner': '60M', 'issues': [], 'abx_other': [], 'pendings': [], 'updates': []}}\nWA = {}\n")
+    rc, o = tool(tree, "state_io.py", "finalize", J(os.path.join(d, "p_in.json"), sp1), syn,
+                 J(os.path.join(d, "p_cen.json"), {"patients": [{"pid": "P9203", "name": "Invented", "room": "1", "group": "x"}]}), "MISSING", "2026-12-24", os.path.join(d, "p_out.json"))
+    pu = json.load(open(os.path.join(d, "p_out.json"))) if rc == 0 else {}
+    pc = cells(feed(tree, name + "_purge", NOW31, pu)[2]) if pu else {}
+    s0["patients"].pop("P9201")   # it left the state before this change: only P9202's own link names it
+    lost = final(tree, d, s0, "P9202", "2026-12-24").get("pid_links")
+    return {"runs": True, "earlier_record_already_gone": lost == {"P9201": "P9202", "P9202": "P9203"}, "before": c0 == c1 == {"P9201": "", "P9202": "P9201", "P9203": "P9201, P9202"}, "after_p1_and_p2_final": c2 == {"P9201": "", "P9202": "P9201", "P9203": "P9201, P9202"},
+            "key": s2.get("pid_links") == {"P9201": "P9202", "P9202": "P9203"},
+            "purge": pu and not {"P9201", "P9202"} & set(pu["patients"]) and pc.get("P9203") == "P9201, P9202" or (rc, o[-600:], pc)}
+
+
+L = links(I, "e")
+for k, v in L.items():
+    ok("e_" + k, v is True, L)
+s4 = final(I, P("e4"), chain_state(), "P9204", "2026-12-23")
+ok("e_no_link_no_key", "patients" in s4 and "pid_links" not in s4, s4)
+ok("e_older_state_loads", "pid_links" not in STATE and cells(feed(I, "e_old", NOW31)[2]) == WANT)
+ok("e_link_to_a_merged_record", X.earlier_pids({"merged": {"P9201": "P9207"}, "pid_links": {"P9201": "P9202"}})("P9202") == "P9201, P9207")
+
+
+def chain(tree, name, states):
+    """unpackchain of a full base of the first state and a patch per later one: (exit code, output, state)."""
+    d = P(name)
+    fs = [J(os.path.join(d, "s%d.json" % i), s) for i, s in enumerate(states)]
+    os.makedirs(os.path.join(d, "in"))
+    dirs = [os.path.join(d, "base")] + [os.path.join(d, "p%d" % i) for i in range(1, len(fs))]
+    out = [tool(tree, "state_io.py", "pack", fs[0], dirs[0])] + [tool(tree, "drive_state.py", "patch", fs[i - 1], fs[i], dirs[i]) for i in range(1, len(fs))]
+    for x in dirs:
+        for f in os.listdir(x):
+            if f.endswith(".txt"):
+                shutil.copy(os.path.join(x, f), os.path.join(d, "in", os.path.basename(x) + "_" + f))
+    rc, o = tool(tree, "drive_state.py", "unpackchain", os.path.join(d, "in"), os.path.join(d, "out.json"))
+    return max([rc] + [c for c, _ in out]), o, json.load(open(os.path.join(d, "out.json")))
+
+
+S0 = chain_state()
+S1 = final(I, P("e5"), S0, "P9201", "2026-12-23")
+S2 = final(I, P("e5"), S1, "P9202", "2026-12-24")
+rc, o, st = chain(I, "e_chain", [S0, S1, S2])
+ok("e_patch_chain_replays_with_the_key", rc == 0 and "CHAIN OK: base 2026-12-22 + 2 patch(es)" in o and "mismatch" not in o and st == S2 and st["pid_links"], o)
+rc, o, st = chain(I, "e_base", [S2])
+ok("e_full_base_holds_the_key", rc == 0 and "CHAIN OK" in o and st == S2, o)
+OLDER = [S0, dict(S0, date="2026-12-23", x=1)]
+rc, o, st = chain(I, "e_chain_old", OLDER)
+ok("e_older_chain_unchanged", rc == 0 and "+ 1 patch(es)" in o and st == OLDER[1], o)
+
 # ======================================================================= M mutants
 SRC = open(os.path.join(I, "idp11.py"), encoding="utf-8").read()
 
@@ -184,10 +270,10 @@ def right(tree, out):
 
 ok("m_the_code_itself_is_right", right(I, "m_self"))
 for name, a, b in (
-        ("no_merged", 'in (state.get("merged") or {}).items():\n        prev', 'in ():\n        prev'),
+        ("no_merged", '*(state.get("merged") or {}).items(), ', ''),
         ("no_superseded", 'if rec.get("superseded_by"):\n            prev', 'if False:\n            prev'),
         ("no_readmitted", 'if rec.get("readmitted_from"):\n', 'if False:\n'),
-        ("readmitted_not_live", 'live_pid(state, rec["readmitted_from"])', 'rec["readmitted_from"]'),
+        ("readmitted_not_live", "(pid, live_pid(state, old))", "(pid, old)"),
         ("later_pid_kept", " if pid not in walk(q)]", "]"),
         ("one_step", "            todo += new\n", ""),
         ("no_seen_guard", "prev.get(todo.pop(), set()) - seen", "prev.get(todo.pop(), set())"),
@@ -202,6 +288,19 @@ for name, a, b in (
     shutil.copytree(I, mt, ignore=shutil.ignore_patterns("__pycache__"))
     open(os.path.join(mt, "idp11.py"), "w", encoding="utf-8").write(SRC.replace(a, b))
     ok("m_killed_" + name, not right(mt, "out_" + name))
+    shutil.rmtree(mt)
+
+for name, f, a, b in (
+        ("strip_forgets", "idp10.py", "        keep_links(state, pid)\n", ""), ("purge_forgets", "state_io.py", "        keep_links(state, pid)\n", ""),
+        ("no_superseded_link", "state_merge.py", 'if rec.get("superseded_by"):\n', "if False:\n"),
+        ("no_readmitted_link", "state_merge.py", 'if rec.get("readmitted_from"):\n', "if False:\n"),
+        ("links_not_read", "idp11.py", 'state.get("pid_links") or {}', "{}")):
+    src = open(os.path.join(I, f), encoding="utf-8").read()
+    ok("m_once_" + name, src.count(a) == 1, src.count(a))
+    mt = P("mut_" + name)
+    shutil.copytree(I, mt, ignore=shutil.ignore_patterns("__pycache__"))
+    open(os.path.join(mt, f), "w", encoding="utf-8").write(src.replace(a, b))
+    ok("m_killed_" + name, not all(v is True for v in links(mt, "out_" + name).values()))
     shutil.rmtree(mt)
 
 # ======================================================================= D only this column changes

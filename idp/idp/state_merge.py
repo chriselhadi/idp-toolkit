@@ -28,6 +28,16 @@ def live_pid(state, pid):
     return p
 
 
+def keep_links(state, pid):
+    """Call before this record leaves the state: its links to the stay before and after it stay in the state's "pid_links"
+    {earlier pid: later pid}, so "Earlier pid(s)" (idp11.earlier_pids) keeps the chain (Chris 24.12.2026)."""
+    rec = state["patients"][pid]
+    if rec.get("superseded_by"):
+        state.setdefault("pid_links", {})[pid] = rec["superseded_by"]
+    if rec.get("readmitted_from"):
+        state.setdefault("pid_links", {}).setdefault(rec["readmitted_from"], pid)
+
+
 def main():
     if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
         print(__doc__); return 2

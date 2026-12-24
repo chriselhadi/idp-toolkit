@@ -523,9 +523,10 @@ def fill_none_documented(row):
 
 def earlier_pids(state):
     """A function pid -> its 'Earlier pid(s)' cell (schema 9, Chris 24.12.2026): the other pids of the same patient before
-    it, ascending: the record it was readmitted from, the ones superseded by it, the ones merged into it, and theirs."""
-    prev = {}
-    for old, new in (state.get("merged") or {}).items():
+    it, ascending: the record it was readmitted from, the ones superseded by it, the ones merged into it, and theirs;
+    "pid_links" holds the links of records that have left the state (state_merge.keep_links)."""
+    prev, links = {}, state.get("pid_links") or {}
+    for old, new in [*(state.get("merged") or {}).items(), *links.items()]:
         prev.setdefault(new, set()).add(old)
     for pid, rec in (state.get("patients") or {}).items():
         if rec.get("superseded_by"):
@@ -541,8 +542,9 @@ def earlier_pids(state):
             todo += new
         return seen - {pid}
     # a record readmitted from may be merged into another since: that one is earlier too, unless it comes after this pid
-    live = {pid: live_pid(state, rec["readmitted_from"]) for pid, rec in (state.get("patients") or {}).items() if rec.get("readmitted_from")}
-    for pid, q in [(pid, q) for pid, q in live.items() if pid not in walk(q)]:
+    back = [(pid, rec["readmitted_from"]) for pid, rec in (state.get("patients") or {}).items() if rec.get("readmitted_from")]
+    live = [(pid, live_pid(state, old)) for pid, old in back + [(new, old) for old, new in links.items()]]
+    for pid, q in [(pid, q) for pid, q in live if pid not in walk(q)]:
         prev[pid].add(q)
     return lambda pid: ", ".join(sorted(walk(pid), key=lambda p: (len(p), p)))   # P9999 before P10000
 

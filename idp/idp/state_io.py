@@ -12,6 +12,7 @@ from email import policy
 sys.path.insert(0, os.path.dirname(__file__))
 from common import jload, jdump, iso_from_ddmm, strip_doses  # OVERLAY_6 4a
 from validate_synth import load_synth, ABX_RE, PEND_RE
+from state_merge import keep_links
 
 
 DAYBLOCK_RE = re.compile(r"(?=(?:^|\s)\d{2}/\d{2}(?:\s+sources?\b|\s*:))")
@@ -180,6 +181,7 @@ def finalize(state_p, synth_p, census_p, as_p, today, out_p):
     for pid in purged:
         print("purged %s %s (last seen %s)" % (pid, state["patients"][pid]["name"][:30],
                                                state["patients"][pid].get("last_seen")))
+        keep_links(state, pid)
         del state["patients"][pid]
     if purged:
         print("purged %d discharged record(s); history lives on the AMS sheet and in sent emails" % len(purged))
