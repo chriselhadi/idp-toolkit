@@ -709,7 +709,7 @@ if OLD:
     diff = sorted(k for k in a_ if a_[k] != b_[k])
     ok("g7_recon_days_identical", not diff and b"Unsolved with Gemini for 3 runs" in b_["2/recon.txt"], [(k, a_[k][:400], b_[k][:400]) for k in diff[:2]])
     # build and post on the stage, no dispute; only Feed Patients CrCl and Weight and the Meta note changed since
-    # (Chris 22.12.2026), so only those are taken out, on every side
+    # (Chris 22.12.2026), so only those are taken out, on every side; and Earlier pid(s) (AE, Chris 24.12.2026), first
     FEED_FILE = re.compile(r"(^|/)(feed_desired|ops|\d\d_feed_ops|schema_feed_ops|\d\d_feed_schema)\.json$")
     note = lambda tk: json.loads(subprocess.run([PY, "-c", "import json, idp11; print(json.dumps(idp11.META_NOTE))"], cwd=tk,
                                                 capture_output=True, text=True, check=True).stdout)
@@ -730,6 +730,8 @@ if OLD:
         for x in (m1, m2, br):   # the full base reason of a run without in/chain.txt changed on 23.12.2026
             x[st][1].update({k: pinned_tree.FULL_WHY.sub("(full base reason)", v.decode()).encode()
                              for k, v in x[st][1].items() if k.endswith("post_ops/INDEX.txt")})
+            now9 = pinned_tree.without_earlier_pids(x[st][1])
+            x[st][1].clear(); x[st][1].update(now9)
         raw = sorted(k for k in set(m1[st][1]) | set(br[st][1]) if m1[st][1].get(k) == m2[st][1].get(k) != br[st][1].get(k))
         ok("g7_%s_only_feed_files_differ_unfiltered" % st, all(FEED_FILE.search(k) for k in raw), raw)
         mo, m2o, bo = (without_as_facts(x[st][1]) for x in (m1, m2, br))

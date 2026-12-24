@@ -430,6 +430,9 @@ python3 "$T/tests/test_removed_as_readd.py" "$I" "$W/removed_as_readd" "$D1" "$D
 # ---------------- Feed CrCl and Weight from the AS list only (Chris 22.12.2026); mutants; vs the code before it ----------------
 python3 "$T/tests/test_feed_as_facts.py" "$I" "$W/feed_as_facts" || fail feed_as_facts "tests/test_feed_as_facts.py failed"
 
+# ---------------- Feed Patients Earlier pid(s), schema 9 (Chris 24.12.2026); mutants; vs the code before it ----------------
+python3 "$T/tests/test_earlier_pids.py" "$I" "$W/earlier_pids" "$W/stages/stage" || fail earlier_pids "tests/test_earlier_pids.py failed"
+
 # ---------------- An update email never reopens an old record when the patient has a newer one (Chris 22.12.2026), and every other row goes to the newer one; mutants; vs the code before it ----------------
 python3 "$T/tests/test_newer_record.py" "$I" "$W/newer_record" "$D1" "$D2" || fail newer_record "tests/test_newer_record.py failed"
 

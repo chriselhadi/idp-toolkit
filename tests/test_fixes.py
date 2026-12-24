@@ -217,8 +217,9 @@ ok("idp11_dates_ddmmyy", X.dmy("2026-10-29") == "29/10/26")
 hdr = X.TABS["Feed Patients"][0]
 # schema 7 (stage 2 of the dose and frequency design, Chris 10.12.2026): Feed Antimicrobials gains Segments after Updated
 # schema 8 (Chris 17.12.2026): Feed Patients gains Updates other (AC) and Listed since (AD) after Updated (AB)
-ok("idp11_feed_header_v8", hdr[-9:] == ["AMS block", "IM", "Steroids", "Lines", "Not applied", "Updates today", "Updated",
-                                        "Updates other", "Listed since"] and X.SCHEMA_VERSION == "8" and hdr.index("Updated") == 27
+# schema 9 (Chris 24.12.2026): and Earlier pid(s) (AE) after them
+ok("idp11_feed_header_v9", hdr[-10:] == ["AMS block", "IM", "Steroids", "Lines", "Not applied", "Updates today", "Updated",
+                                        "Updates other", "Listed since", "Earlier pid(s)"] and X.SCHEMA_VERSION == "9" and hdr.index("Updated") == 27
    and X.TABS["Feed Antimicrobials"][0] == ["pid", "Drug", "Line", "Issue", "Start", "End", "Running", "Updated", "Segments"]
    and X.TABS["Feed Cultures"][0][:10] == ["pid", "Collected", "Specimen", "SID", "Summary", "Organisms", "S", "R", "Pattern", "Status"]
    and X.TABS["Feed Daily Report"][0][:5] == ["pid", "Date", "Bench no.", "Specimen", "Preliminary result"])

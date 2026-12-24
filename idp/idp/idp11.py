@@ -51,6 +51,9 @@ Feed AS List append only (feed --as-today --delta --new-to-service). feed writes
 outdir/feed_tabs_desired.json; their reads (nowdir wa.json off_list.json as_list.json) are optional until the Feed
 Patients read carries AC/AD, required after (--strict); feedcheck --tabs checks them. Schema version 8.
 
+24.12.2026 (Chris): Feed Patients gains "Earlier pid(s)" (AE) after Listed since, on every row: the earlier pids of the
+same patient (earlier_pids), so a reader links earlier stays and merged records to this pid. Schema version 9.
+
 29.10.2026 (Chris): every admission must have a register block from its first day on the service. The feed gives
 Gemini each pid on its first morning (Status Active); checkreg checks coverage (every Feed pid has exactly one Index
 Key) and writes "missing block" rows to Verification; Feed Patients carries "AMS block" (sheet!first row of a hand-made
@@ -74,7 +77,8 @@ TABS = {
     "Feed Patients": (["pid", "MRN", "Name", "Status", "Room", "Fellow", "UC", "First seen", "Last seen", "Age",
                        "Date of Admission", "CrCl", "Weight", "One-liner", "ID issues", "ID plan", "Status line", "Imaging",
                        "Micro recap", "Pendings", "Conflicts", "AMS block", "IM", "Steroids", "Lines", "Not applied",
-                       "Updates today", "Updated", "Updates other", "Listed since"], 1, "patients"),
+                       "Updates today", "Updated", "Updates other", "Listed since", "Earlier pid(s)"], 1, "patients"),
+    # schema 9 (Chris 24.12.2026): "Earlier pid(s)" appended after Listed since, on every row (earlier_pids).
     # schema 8 (Chris 17.12.2026, the emails' content in Drive): "Updates other" (the Recap's 'Update (other)' line, pooled
     # as the Recap prints it) and "Listed since" (dd/mm/yy, the first day of the current listing: the ID list's (new) or a
     # re-entry, which First seen misses) appended after Updated, so A..AB keep their place; both on Active rows only.
@@ -103,7 +107,7 @@ REVIEW = ["Date", "pid", "Patient", "Field", "View", "Statement", "Evidence", "C
 REVIEW_GEMINI = 7          # columns A..G are Gemini's; the run writes only H..K
 REVIEW_VIEWS = ("agree", "disagree", "missing", "suggestion")
 REVIEW_REPLIES = ("accepted", "rejected", "partly")
-SCHEMA_VERSION = "8"        # bump whenever any header of IDP Feed or of the register changes; never rename a header without it
+SCHEMA_VERSION = "9"        # bump whenever any header of IDP Feed or of the register changes; never rename a header without it
 META_NOTE = ("Open a register block for a pid on its FIRST morning in Feed Patients (Status Active), not at discharge. "
              "AMS block = sheet!first row of a hand-made block in the AMS workbook for the same admission: reconcile into "
              "that admission, never a second block. Age comes from the pharmacy AS list (by MRN; the AMS block's age only when the AS list has none); admission date comes from the AS list, else that block; CrCl and Weight (kg) come from the AS list of the day only, empty when it has no row for the patient, never from the AMS block; read that block there for the "
@@ -114,7 +118,10 @@ META_NOTE = ("Open a register block for a pid on its FIRST morning in Feed Patie
              "Updates other (AC) and Listed since (AD) after Updated, A..AB unchanged; read every tab by its header. New tabs, "
              "never a reason to open a register block: Feed WA (the WhatsApp Handout card lines), Feed Off List (today's patients "
              "off the ID list: signed off, consult only, AS list; never a Feed Patients row of its own), Feed AS List (one row "
-             "per AS list order and list date, the AS List Delta Report's content, append only).")
+             "per AS list order and list date, the AS List Delta Report's content, append only). Schema 9: Feed Patients gains "
+             "Earlier pid(s) (AE) after Listed since, A..AD unchanged: the earlier pids of the same patient (earlier stays and "
+             "merged records), joined by ', ', empty when none is known; a stay whose record left the state before the "
+             "readmission is not linked; link their blocks and rows to this pid; one block per pid; never join the blocks of an earlier pid into this one.")
 COLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 # schema 8 (Chris 17.12.2026): every fact the five emails state already in Drive. Three tabs outside TABS: no Feed
@@ -514,6 +521,34 @@ def fill_none_documented(row):
     return row
 
 
+def earlier_pids(state):
+    """A function pid -> its 'Earlier pid(s)' cell (schema 9, Chris 24.12.2026): the other pids of the same patient before
+    it, ascending: the record it was readmitted from, the ones superseded by it, the ones merged into it, and theirs;
+    "pid_links" holds the links of records that have left the state (state_merge.keep_links)."""
+    prev, links = {}, state.get("pid_links") or {}
+    for old, new in [*(state.get("merged") or {}).items(), *links.items()]:
+        prev.setdefault(new, set()).add(old)
+    for pid, rec in (state.get("patients") or {}).items():
+        if rec.get("superseded_by"):
+            prev.setdefault(rec["superseded_by"], set()).add(pid)
+        if rec.get("readmitted_from"):
+            prev.setdefault(pid, set()).add(rec["readmitted_from"])
+
+    def walk(pid):
+        seen, todo = {pid}, [pid]
+        while todo:
+            new = prev.get(todo.pop(), set()) - seen
+            seen |= new
+            todo += new
+        return seen - {pid}
+    # a record readmitted from may be merged into another since: that one is earlier too, unless it comes after this pid
+    back = [(pid, rec["readmitted_from"]) for pid, rec in (state.get("patients") or {}).items() if rec.get("readmitted_from")]
+    live = [(pid, live_pid(state, old)) for pid, old in back + [(new, old) for old, new in links.items()]]
+    for pid, q in [(pid, q) for pid, q in live if pid not in walk(q)]:
+        prev[pid].add(q)
+    return lambda pid: ", ".join(sorted(walk(pid), key=lambda p: (len(p), p)))   # P9999 before P10000
+
+
 def build(state, census, ams, cx, today, infeed=(), backlog=10, as_today=None):
     from match import mrn_norm
     rows = {t: [] for t in TABS}
@@ -643,6 +678,9 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10, as_today=None):
         for s in stay_specimens(cx, w.get("mrn"), w.get("name"), w.get("aliases"), None, None):
             if (s.get("collected") or "") >= (dt.date.fromisoformat(w["discharged"]) - dt.timedelta(days=30)).isoformat():
                 rows["Feed Cultures"].append(lab_row(pid, s))
+    earlier, at = earlier_pids(state), TABS["Feed Patients"][0].index("Earlier pid(s)") - 1   # - 1: a row has no Updated yet
+    for r in rows["Feed Patients"]:   # every row: active, departed, backfill, watch
+        r += [""] * (at - len(r)) + [earlier(r[0])]
     out = {}
     for t, (hdr, nkey, _) in TABS.items():
         seen, lst = {}, []
@@ -982,14 +1020,18 @@ def cmd_feed(a):
     print("FEED TABS: rows %s (tab_*_ops.json, feed_tabs_desired.json; no Feed Changes rows)" % ", ".join(tsum))
     for l in tlines:
         print(l)
-    if pnow and not new_tabs_required(a.nowdir):
-        print("FEED NOTE: the Feed Patients read has no 'Updates other' and 'Listed since' header: today's ops migrate the tab "
-              "to schema 8 (header, AC and AD of every row, no Feed Changes rows for them); read 'Feed Patients'!A1:AD5000 from "
-              "now on (a read to AB makes every run a migration and AC, AD changes are never logged)")
+    fp_hdr = TABS["Feed Patients"][0]
+    lack = [h for h in fp_hdr if h not in [x.strip() for x in pnow[0]]] if pnow else []
+    if lack:   # its own test, not new_tabs_required: a schema 8 read lacks AE only and its three tabs stay mandatory
+        last = col(len(fp_hdr))
+        print("FEED NOTE: the Feed Patients read has no '%s' header: today's ops migrate the tab to schema %s (header, these "
+              "columns of every row that has them, no Feed Changes rows for them); read 'Feed Patients'!A1:%s5000 from now on (a "
+              "narrower read makes every run a migration and changes of these columns are never logged)"
+              % ("', '".join(lack), SCHEMA_VERSION, last))
         print("FEED GRID: before op 1 of the feed ops the writer runs get_spreadsheet on the feed; 'Feed Patients' "
               "gridProperties.columnCount under %d: update_spreadsheet {\"appendDimension\": {\"sheetId\": <its sheetId>, "
-              "\"dimension\": \"COLUMNS\", \"length\": <%d minus that count>}} first (AC and AD lie past a 28 column grid)"
-              % (len(TABS["Feed Patients"][0]), len(TABS["Feed Patients"][0])))
+              "\"dimension\": \"COLUMNS\", \"length\": <%d minus that count>}} first (%s lies past a narrower grid)"
+              % (len(fp_hdr), len(fp_hdr), last))
     return 0
 
 
@@ -1572,6 +1614,7 @@ def schema_rows(which):
                 ["Meta", "Key", "Key | Value", "schema_version, status (live), last_run (dd/mm/yy), tabs (note for Gemini)"],
                 ["Feed Patients", "pid", j(fp), "One row per admission the ID service follows (pid = one admission); the official copy of the day's round for every reader (AMS app, Gemini, audit). Written by the morning run, changed rows only. IM, Steroids, Lines, Not applied and Updates today are the recap card lines. On Active rows, Steroids, Lines, IM, Not applied, Pendings, Conflicts, ID plan, Imaging and Micro recap say \"none documented\" when nothing is recorded (an empty cell is not \"clear\"). AMS block = sheet!first row of a hand-made AMS workbook block for the same admission, blank if none."],
                 ["Feed Patients", "Updates other (AC), Listed since (AD)", "", "Schema 8, appended after Updated (A..AB keep their place). Updates other = the Recap's 'Update (other)' line (non-ID updates, pooled over the weekend as the Recap prints them), joined by ' ; '. Listed since = dd/mm/yy, the first day of the current listing on the ID list: the (new) day, or the re-entry day of a patient back on the list (First seen keeps the first day ever). Both on Active rows only."],
+                ["Feed Patients", "Earlier pid(s) (AE)", "", "Schema 9, appended after Listed since (A..AD keep their place), on every row whatever its Status. The earlier pids of the same patient, joined by ', ', ascending: the stay this pid was readmitted from, every pid closed by or merged into it, and their own earlier pids in turn; empty when none is known; a stay whose record left the state before the readmission is not linked. An earlier pid may have no Feed Patients row any more. One block per pid; never join the blocks of an earlier pid into this one."],
                 ["Feed Patients", "Status = Active", "", "On the ID list today. Gemini opens the register block on the first morning it appears."],
                 ["Feed Patients", "Status = Off service dd/mm/yy", "", "Off the ID list but still seen on the AS list, a handoff or an update email; dd/mm/yy = last day on the service."],
                 ["Feed Patients", "Status = Discharged dd/mm/yy", "", "No source shows the patient any more (dd/mm/yy = last day seen), or a past admission fed back in by the backfill; Gemini finalises the block."],

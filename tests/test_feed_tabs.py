@@ -8,11 +8,11 @@ Usage: test_feed_tabs.py <toolkit idp/idp dir> <workdir> <stage dir of test_stag
 Prints "CHECK <name> OK" per check; exit 1 on the first failure; "FEED TABS TESTS OK" at the end.
 
   F1  schema 8: SCHEMA_VERSION, Feed Patients A..AB unchanged with AC, AD after Updated, the Schema rows and the Meta
-      note name the new columns and tabs, run.py reads Feed Patients A1:AD5000 and each new tab as wide as its header
+      note name the new columns and tabs, run.py reads Feed Patients A1:AE5000 and each new tab as wide as its header
   F2  Feed Patients AC (the pooled 'Update (other)' as the Recap prints it, else the unpooled list) and AD (census
       listed_since, a re-entry later than First seen; else the record's listed_since, else first seen); both blank on a
       departed row; watch and backfill rows padded
-  F3  the first run at schema 8: a schema 7 Feed Patients read gets the header A1:AD1, every row its AC and AD, no Feed
+  F3  the first run at schema 8: a schema 7 Feed Patients read gets the header A1:AE1, every row its AC and AD, no Feed
       Changes row for them, the FEED NOTE line, no FEED FAILED with --strict while the new tabs are not read (a FEED TAB
       line each); a rerun on the migrated tab writes nothing there; once the read carries AC, AD a missing new tab read
       is FEED FAILED (idp11 --strict) and STAGE FAIL (run.py gate)
@@ -84,18 +84,18 @@ OLD_FP = ["pid", "MRN", "Name", "Status", "Room", "Fellow", "UC", "First seen", 
           "AMS block", "IM", "Steroids", "Lines", "Not applied", "Updates today", "Updated"]   # schema 7, A..AB
 
 # ======================================================================= F1 schema 8
-ok("f1_schema_version_8", X.SCHEMA_VERSION == "8")
-ok("f1_feed_patients_appended", FP[:28] == OLD_FP and FP[28:] == ["Updates other", "Listed since"] and X.col(len(FP)) == "AD"
+ok("f1_schema_version", X.SCHEMA_VERSION == "9")   # 9: Earlier pid(s) (AE), Chris 24.12.2026, tests/test_earlier_pids.py
+ok("f1_feed_patients_appended", FP[:28] == OLD_FP and FP[28:] == ["Updates other", "Listed since", "Earlier pid(s)"] and X.col(len(FP)) == "AE"
    and X.stamp_at(FP) == 27, FP)
 sch = X.schema_rows("feed")
 txt = json.dumps(sch)
 ok("f1_schema_rows", all(any(r[0] == t and r[2] == " | ".join(h) for r in sch) for t, (h, _, _, _) in X.EXTRA_TABS.items())
    and any(r[0] == "Feed Patients" and r[1] == "Updates other (AC), Listed since (AD)" and "Listed since = dd/mm/yy" in r[3] for r in sch)
-   and "schema_version 8" in txt, [r for r in sch if r[0].startswith("Feed")])
+   and "schema_version 9" in txt, [r for r in sch if r[0].startswith("Feed")])
 ok("f1_meta_note", all(t in X.META_NOTE for t in X.EXTRA_TABS) and "Updates other (AC)" in X.META_NOTE
-   and X.meta_op(D)["values"][1] == ["schema_version", "8"])
+   and X.meta_op(D)["values"][1] == ["schema_version", "9"])
 src = open(os.path.join(I, "run.py"), encoding="utf-8").read()
-ok("f1_read_range_ad", "'Feed Patients'!A1:AD5000" in src and "A1:AB5000" not in src)
+ok("f1_read_range_ae", "'Feed Patients'!A1:AE5000" in src and "A1:AB5000" not in src and "A1:AD5000" not in src)
 rd = {t: c for t, c, _ in re.findall(r"'(Feed [A-Za-z ]+)'!A1:([A-Z]+)(\d+)", " ".join(RUN.FEED_TAB_READS))}
 ok("f1_new_tab_reads_as_wide_as_headers", rd == {t: X.col(len(h)) for t, (h, _, _, _) in X.EXTRA_TABS.items()}
    and [x[1] for x in RUN.FEED_TAB_FILES] == list(RUN.SCHEMA8_TABS) == [v[1] for v in X.EXTRA_TABS.values()], rd)
@@ -137,7 +137,7 @@ ST, CEN = fixture()
 # ======================================================================= F2 Feed Patients AC and AD
 des = X.build(ST, CEN, None, {"specimens": []}, D)
 fp = {r[0]: r for r in des["Feed Patients"]}
-ok("f2_rows_29_wide", all(len(r) == 29 for r in des["Feed Patients"]), [len(r) for r in des["Feed Patients"]])
+ok("f2_rows_30_wide", all(len(r) == 30 for r in des["Feed Patients"]), [len(r) for r in des["Feed Patients"]])
 ok("f2_ac_pooled_as_the_recap", fp["P9001"][27] == "15/12: walked ; 17/12: physio started", fp["P9001"][26:])
 ok("f2_ac_unpooled_fallback", fp["P9002"][27] == "17/12: CT done", fp["P9002"][26:])
 ok("f2_ad_census_listed_since", fp["P9001"][28] == "'01/12/26", fp["P9001"][26:])
@@ -148,13 +148,13 @@ ok("f2_ad_reentry_census", X.build(ST, c2, None, {"specimens": []}, D)["Feed Pat
 s2 = copy.deepcopy(ST)
 s2["patients"]["P9002"].pop("listed_since")
 ok("f2_ad_first_seen_fallback", {r[0]: r for r in X.build(s2, CEN, None, {"specimens": []}, D)["Feed Patients"]}["P9002"][28] == "'01/11/26")
-ok("f2_departed_blank", fp["P9003"][3].startswith("Off service") and fp["P9003"][27:] == ["", ""], fp["P9003"])
+ok("f2_departed_blank", fp["P9003"][3].startswith("Off service") and fp["P9003"][27:] == ["", "", ""], fp["P9003"])
 s3 = copy.deepcopy(ST)
 s3["watch"] = {"P9100": {"mrn": "900100", "name": "Watch Feedtab", "discharged": "2026-12-10"}}
 s3["backfill"] = {"P9101": {"mrn": "900101", "name": "Back Feedtab", "first": "2026-11-01", "last": "2026-11-05"}}
 b3 = {r[0]: r for r in X.build(s3, CEN, None, {"specimens": []}, D)["Feed Patients"]}
-ok("f2_watch_backfill_padded", len(b3["P9100"]) == 29 and len(b3["P9101"]) == 29 and b3["P9100"][27:] == ["", ""]
-   and b3["P9101"][27:] == ["", ""], (b3.get("P9100"), b3.get("P9101")))
+ok("f2_watch_backfill_padded", len(b3["P9100"]) == 30 and len(b3["P9101"]) == 30 and b3["P9100"][27:] == ["", "", ""]
+   and b3["P9101"][27:] == ["", "", ""], (b3.get("P9100"), b3.get("P9101")))
 
 
 # ======================================================================= F3 the first run at schema 8
@@ -185,11 +185,11 @@ ops = json.load(open(P("f3", "o1", "ops.json")))
 pops = [x for x in ops if x["range"].startswith("'Feed Patients'")]
 chg = [v for x in ops if x["range"].startswith("'Feed Changes'") for v in x["values"]]
 ok("f3_strict_ok_without_new_reads", rc == 0 and "FEED FAILED" not in o, o)
-ok("f3_header_ad", pops and pops[0] == {"range": "'Feed Patients'!A1:AD1", "values": [FP]}, pops[:1])
+ok("f3_header_ae", pops and pops[0] == {"range": "'Feed Patients'!A1:AE1", "values": [FP]}, pops[:1])
 wrote = [v for x in pops[1:] for v in x["values"]]
 # every row whose AC or AD is not blank is rewritten with them (a departed row's are blank: the cells stay empty)
 ok("f3_every_row_gets_ac_ad", sorted(v[:27] + v[28:] for v in wrote) == sorted(r for r in des["Feed Patients"] if any(r[27:]))
-   and all(len(v) == 30 and v[27] == TODAY for v in wrote) and len(wrote) == 2, json.dumps(wrote)[:800])
+   and all(len(v) == 31 and v[27] == TODAY for v in wrote) and len(wrote) == 2, json.dumps(wrote)[:800])
 ok("f3_no_feed_changes_rows", not [c for c in chg if c[2] == "Feed Patients"], chg)
 ok("f3_feed_note_and_tab_lines", "FEED NOTE: the Feed Patients read has no 'Updates other'" in o
    and all(("FEED TAB %s: " % t) in o for t in X.EXTRA_TABS), o)   # Feed AS List too: its header even with no AS row
@@ -491,8 +491,8 @@ ok("f8_schema7_read_post_ok_tab_block", r.returncode == 0
    and "FIRST see FEED TABS" not in idx7.split("\n02 | ")[1].split("\n\n")[0]
    and "  feed: FEED NOTE: the Feed Patients read has no" in r.stdout, r.stdout[-1500:] + idx7[-2500:])
 # the migration day: AC and AD may lie past a 28 column grid; the writer widens it first, once (appendDimension)
-ok("f8_schema7_read_grid_line", "\nFeed Patients grid (one time; nothing to do once it has 30 columns): before op 1 of the feed ops "
-   "the writer runs get_spreadsheet on the feed; 'Feed Patients' gridProperties.columnCount under 30: update_spreadsheet "
+ok("f8_schema7_read_grid_line", "\nFeed Patients grid (one time; nothing to do once it has 31 columns): before op 1 of the feed ops "
+   "the writer runs get_spreadsheet on the feed; 'Feed Patients' gridProperties.columnCount under 31: update_spreadsheet "
    "{\"appendDimension\"" in idx7 and "Feed Patients grid" not in idx, idx7[:3000])
 
 

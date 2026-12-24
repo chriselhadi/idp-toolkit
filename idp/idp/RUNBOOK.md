@@ -1343,11 +1343,11 @@ Every fact the five emails state is also in the IDP Feed in structured form; the
   else the day's list) and `Listed since` (AD: dd/mm/yy, the first day of the current listing, census `listed_since`:
   the ID list's `(new)` day or a re-entry day, which First seen misses), appended after Updated (A..AB keep their place),
   on Active rows only. `SCHEMA_VERSION` 8; Feed Schema rows and the Meta `tabs` note name the new columns and tabs.
-  Step 14 reads `'Feed Patients'!A1:AD5000`. The first run at schema 8 (a read with no AC/AD header) writes the header
+  Step 14 reads `'Feed Patients'!A1:AD5000` (to AE since schema 9, below). The first run at schema 8 (a read with no AC/AD header) writes the header
   and the AC, AD cells of every row that has them, once, with no Feed Changes rows, and prints `FEED NOTE` (a read
   still ending at AB makes every run such a migration: header and rows rewritten, AC/AD changes never logged). That
   day INDEX.txt also has a FEED PATIENTS GRID line (the 01 row says `FIRST see FEED PATIENTS GRID below`):
-  `get_spreadsheet`, and a 'Feed Patients' grid under 30 columns is widened first (`update_spreadsheet`
+  `get_spreadsheet`, and a 'Feed Patients' grid under 30 columns (31 since schema 9) is widened first (`update_spreadsheet`
   `appendDimension` COLUMNS), since AC and AD lie past a 28 column grid.
 - **Three new tabs**, outside the diffed tabs (no Feed Changes rows), written by post right after `01_feed_ops.json`
   and before Feed Schema and Meta (Meta `last_run` stays the "feed complete" signal):
@@ -1370,7 +1370,7 @@ Every fact the five emails state is also in the IDP Feed in structured form; the
   A tab absent after a migration day that stopped part way: the STAGE FAIL text says addSheet it, save its read, run
   again. A tab not read, or the migration day's grid: the `01_feed_ops.json` row says `FIRST see FEED TABS below`, and
   the FEED TABS block (before op 1, nothing written yet, so post can still run again): load
-  `mcp__Google_Sheets__update_spreadsheet` with ToolSearch, `get_spreadsheet`; a Feed Patients grid under 30 columns:
+  `mcp__Google_Sheets__update_spreadsheet` with ToolSearch, `get_spreadsheet`; a Feed Patients grid under 31 columns:
   `appendDimension` (one time); no tab: addSheet (grid given), then the ops as written; the tab there: read it into
   `in/feed_now` and run post again. Feed AS List stops at row 50000 (grid and read cap): `FEED FAILED`.
 - **FEED MATCH.** After the last new tab file: re-read every Feed tab (FEED_READS plus the three) and
@@ -1388,3 +1388,27 @@ Every fact the five emails state is also in the IDP Feed in structured form; the
 grams and pounds converted, 0 or another unit empty; only a list dated the run date counts; over several rows the CrCl with the newest date in its text and the
 weight of the newest order), never from the AMS block. No AS row today, an empty AS cell or a missing AS
 list: the cell is empty (the state keeps no AS CrCl or weight). Test: `tests/test_feed_as_facts.py`.
+
+## IDP Feed schema 9: Feed Patients `Earlier pid(s)` (Chris 24.12.2026)
+
+`Feed Patients` gains `Earlier pid(s)` (AE), appended after Listed since (A..AD keep their place), on every row whatever
+its Status, so the AMS app and Gemini link a patient's earlier stays and merged records to the current pid.
+- **Content** (`idp11.earlier_pids`, from the state): the pid's `readmitted_from`, every pid whose `superseded_by` is this
+  pid, every pid the `merged` map sends to it, and their own earlier pids in turn (a loop ends, a pid never lists
+  itself; a record merged into a later pid of the chain does not bring that later pid); joined by `, `, ascending;
+  empty when none is known; a stay whose record left the state before the readmission is not linked.
+- **State key `pid_links`** `{earlier pid: later pid}` (additive; absent until the first link, an older state loads without
+  it): `state_merge.keep_links` writes a record's two links there before `idp10 strip` (FINAL), the `state_io finalize`
+  purge or a merge (`state_merge.py`) deletes it, so a chain survives. It only grows. Links of records
+  that left the state before 24.12.2026 are not recovered.
+- **Reads.** Step 14 and every FEED MATCH re-read take `'Feed Patients'!A1:AE5000`. The three schema 8 tabs stay
+  mandatory on the migration day (that test looks at AC and AD only).
+- **First run at schema 9** (a read whose header has no `Earlier pid(s)`, 30 columns): nothing stops. post prints
+  `FEED NOTE`; the `01_feed_ops.json` row says `FIRST see FEED TABS below`, and that block has the line `Feed Patients
+  grid (one time; nothing to do once it has 31 columns)`: `get_spreadsheet`, then `update_spreadsheet` `appendDimension`
+  COLUMNS by 31 minus the count. The ops then write the header `A1:AE1` and only the rows with a non empty cell, with no Feed
+  Changes rows. A read to AD on that day (a reader that refuses a range past the grid) gives the same migration; a read
+  that keeps ending at AD makes every run one, and changes of the column are never logged.
+- `SCHEMA_VERSION` 9 (Feed and Register Schema text, Meta); Feed Schema has its own row, the Meta `tabs` note names it.
+- Tests: `tests/test_earlier_pids.py` (in run_e2e.sh), the differential against `pinned_tree.BEFORE_EARLIER_PIDS`
+  (`pinned_tree.without_earlier_pids`).
