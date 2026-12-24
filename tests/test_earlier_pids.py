@@ -64,15 +64,17 @@ STATE = {"date": D, "patients": {
     "P9013": rec(2, readmitted_from="P9012"),                                                        # a chain of three
     "P9021": rec(3),                                            # P9022 merged into it, P9023 into P9022, neither has a record
     "P9031": rec(4), "P9033": rec(4, readmitted_from="P9032"),   # readmitted from a record merged into P9031 since
+    "P9120": rec(12, False, superseded_by="P9130", readmitted_from="P9110"),
+    "P9130": rec(12, readmitted_from="P9120"),   # P9110 merged into P9130, the end of its own chain
     "P9041": rec(5, superseded_by="P9042", readmitted_from="P9042"), "P9042": rec(5, superseded_by="P9041", readmitted_from="P9041"),
     "P9051": rec(6),                                                                                 # none
     "P9999": rec(7, False, superseded_by="P10001"), "P10000": rec(7, False, superseded_by="P10001"), "P10001": rec(7),
     "P9061": rec(8, readmitted_from="P9060"),                    # the record it came from has left the state
     "P9071": rec(9, False, superseded_by="P9072")},              # only the earlier side of the link is there (P9072: backfill)
-    "merged": {"P9022": "P9021", "P9023": "P9022", "P9032": "P9031", "P9081": "P9082"},
+    "merged": {"P9022": "P9021", "P9023": "P9022", "P9032": "P9031", "P9110": "P9130", "P9081": "P9082"},
     "watch": {"P9082": {"mrn": "900010", "name": "Invented Watch", "discharged": "2026-12-20"}},
     "backfill": {"P9072": {"mrn": "900009", "name": "Invented Backfill", "first": "2026-11-01", "last": "2026-11-05"}}}
-WANT = {"P9001": "", "P9002": "P9001", "P9011": "", "P9012": "P9011", "P9013": "P9011, P9012", "P9021": "P9022, P9023",
+WANT = {"P9120": "P9110", "P9130": "P9110, P9120", "P9001": "", "P9002": "P9001", "P9011": "", "P9012": "P9011", "P9013": "P9011, P9012", "P9021": "P9022, P9023",
         "P9031": "P9032", "P9033": "P9031, P9032", "P9041": "P9042", "P9042": "P9041", "P9051": "", "P9999": "", "P10000": "",
         "P10001": "P9999, P10000", "P9061": "P9060", "P9071": "", "P9072": "P9071", "P9082": "P9081"}
 CEN = {"patients": [{"pid": k, "name": r["name"], "mrn": r["mrn"], "tags": []} for k, r in STATE["patients"].items() if r["active"]]}
@@ -110,7 +112,7 @@ ok("a_runs", rc == 0, o)
 got = cells(des)
 status = {r[0]: r[3].split(" ")[0] for r in des["Feed Patients"]}
 for name, pids in (("single_readmission", ("P9001", "P9002")), ("chain_of_three", ("P9011", "P9012", "P9013")), ("merged", ("P9021", "P9031")),
-                   ("readmitted_from_a_merged_record", ("P9033",)), ("loop_ends_and_never_itself", ("P9041", "P9042")), ("none", ("P9051",)),
+                   ("readmitted_from_a_merged_record", ("P9033",)), ("merged_into_a_later_pid", ("P9120", "P9130")), ("loop_ends_and_never_itself", ("P9041", "P9042")), ("none", ("P9051",)),
                    ("ascending_past_p9999", ("P10001",)), ("record_gone_from_the_state", ("P9061",)), ("backfill_row", ("P9072",)),
                    ("watch_row", ("P9082",))):
     ok("a_" + name, all(got[p] == WANT[p] for p in pids), {p: got.get(p) for p in pids})
@@ -121,6 +123,8 @@ ok("a_no_keys_no_cell", X.earlier_pids({})("P1") == "" and X.earlier_pids({"pati
 # ======================================================================= B the contract
 ok("b_header", HDR[-1] == "Earlier pid(s)" and X.col(len(HDR)) == "AE" and HDR[28:30] == ["Updates other", "Listed since"] and UI == 27, HDR)
 ok("b_version_schema_meta", X.SCHEMA_VERSION == "9" and "Earlier pid(s) (AE)" in X.META_NOTE and X.META_NOTE == X.cell(X.META_NOTE)
+   and all("ne block per pid; never join the blocks of an earlier pid into this one" in t for t in
+           (X.META_NOTE, next(r[3] for r in X.schema_rows("feed") if r[1] == "Earlier pid(s) (AE)")))
    and [r[1] for r in X.schema_rows("feed") if r[0] == "Feed Patients"][1:3] == ["Updates other (AC), Listed since (AD)", "Earlier pid(s) (AE)"])
 RSRC = open(os.path.join(I, "run.py"), encoding="utf-8").read()
 ok("b_run_reads_ae", "'Feed Patients'!A1:%s5000 -> in/feed_now/patients.json" % X.col(len(HDR)) in RSRC and "once it has %d columns" % len(HDR) in RSRC)
@@ -182,11 +186,12 @@ ok("m_the_code_itself_is_right", right(I, "m_self"))
 for name, a, b in (
         ("no_merged", 'in (state.get("merged") or {}).items():\n        prev', 'in ():\n        prev'),
         ("no_superseded", 'if rec.get("superseded_by"):\n            prev', 'if False:\n            prev'),
-        ("no_readmitted", 'if rec.get("readmitted_from"):   #', 'if False:   #'),
+        ("no_readmitted", 'if rec.get("readmitted_from"):\n', 'if False:\n'),
         ("readmitted_not_live", 'live_pid(state, rec["readmitted_from"])', 'rec["readmitted_from"]'),
+        ("later_pid_kept", " if pid not in walk(q)]", "]"),
         ("one_step", "            todo += new\n", ""),
         ("no_seen_guard", "prev.get(todo.pop(), set()) - seen", "prev.get(todo.pop(), set())"),
-        ("lists_itself", "sorted(seen - {pid},", "sorted(seen,"),
+        ("lists_itself", "return seen - {pid}", "return seen"),
         ("text_order", "key=lambda p: (len(p), p)))   # P9999", "key=lambda p: p))   # P9999"),
         ("active_only", "+ [earlier(r[0])]", '+ [earlier(r[0]) if r[3] == "Active" else ""]'),
         ("tabs_optional_again", 'SCHEMA8_COLS = ("Updates other", "Listed since")', 'SCHEMA8_COLS = ("Updates other", "Listed since", "Earlier pid(s)")'),

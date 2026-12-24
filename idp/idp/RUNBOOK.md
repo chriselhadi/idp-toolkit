@@ -1395,7 +1395,7 @@ list: the cell is empty (the state keeps no AS CrCl or weight). Test: `tests/tes
 its Status, so the AMS app and Gemini link a patient's earlier stays and merged records to the current pid.
 - **Content** (`idp11.earlier_pids`, from the state): the pid's `readmitted_from`, every pid whose `superseded_by` is this
   pid, every pid the `merged` map sends to it, and their own earlier pids in turn (a loop ends, a pid never lists
-  itself); joined by `, `, ascending; empty when none. A link is known only while the state holds it: once a middle
+  itself; a record merged into a later pid of the chain does not bring that later pid); joined by `, `, ascending; empty when none. A link is known only while the state holds it: once a middle
   record is purged from the state, the pids behind it leave the cell.
 - **Reads.** Step 14 and every FEED MATCH re-read take `'Feed Patients'!A1:AE5000`. The three schema 8 tabs stay
   mandatory on the migration day (that test looks at AC and AD only).
