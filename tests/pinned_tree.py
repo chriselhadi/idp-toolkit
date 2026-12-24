@@ -38,6 +38,7 @@ BEFORE_NEWER_RECORD = "d489b3021bc75764a9d739c65b421a642d2718d8"   # before an u
 BEFORE_FIND_NEWER = "b17df440fcea96cd54462a8676b33da93dbb5fa1"   # before Registry.find returns the newer record of a patient (Chris 22.12.2026)
 BEFORE_PATCH_BASE = "5b38545fbc7481bf844a4d2371a794287c031f64"   # before the state patch is built on the unmerged chain state (23.12.2026)
 BEFORE_AUTOCLOSE_OFF_LIST = "4102db480ea03d0fda3d2eb3b5e333959015c96e"   # before the auto-close reads the list, not the feed status (Chris 23.12.2026)
+BEFORE_EARLIER_PIDS = "a8071041746c749a789190ce2f3250f275bf4bab"   # before IDP Feed schema 9: Feed Patients Earlier pid(s), AE (Chris 24.12.2026)
 BEFORE_MERGED_DISPUTES = "4102db480ea03d0fda3d2eb3b5e333959015c96e"   # before Gemini disputes follow a merged record to its live pid (Chris 23.12.2026)
 
 # Chris 14.12.2026: an update email never removes a patient (match.removal_cause rules (2) sign off line and (3) roster
@@ -563,21 +564,21 @@ def _no_as_facts(r):
     return r[:11] + ["", ""] + r[13:] if isinstance(r, list) and len(r) > 12 else r
 
 
-def _fp_ops(ops):
-    """Feed Patients ops cut back to A..AB (schema 7): the range end and every row (null rows stay null); and the header
+def _fp_ops(ops, width=28, last="AB", facts=_no_as_facts):
+    """Feed Patients ops cut back to A..AB (schema 7; or `width` columns, to `last`): the range end and every row (null rows stay null); and the header
     row taken out of every Feed Patients op on every side (a stage read written by this code carries the schema 8
     header, so the code before rewrites it as a migration: that row is the one expected difference)."""
     out = []
     for op in ops if isinstance(ops, list) else []:
-        m = re.match(r"^('Feed Patients'!A)(\d+):(A[BD])(\d+)$", op.get("range") or "") if isinstance(op, dict) else None
+        m = re.match(r"^('Feed Patients'!A)(\d+):(A[BDE])(\d+)$", op.get("range") or "") if isinstance(op, dict) else None
         if m:
-            vals = [_no_as_facts(r[:28]) if isinstance(r, list) and r[:1] != ["pid"] else r[:28] if isinstance(r, list) else r for r in op.get("values") or []]
+            vals = [facts(r[:width]) if isinstance(r, list) and r[:1] != ["pid"] else r[:width] if isinstance(r, list) else r for r in op.get("values") or []]
             r1 = int(m.group(2))
             if r1 == 1 and vals and isinstance(vals[0], list) and vals[0][:1] == ["pid"] and "Updated" in vals[0]:
                 vals, r1 = vals[1:], 2
             if not vals:
                 continue
-            op = dict(op, range="%s%d:AB%s" % (m.group(1), r1, m.group(4)), values=vals)
+            op = dict(op, range="%s%d:%s%s" % (m.group(1), r1, last, m.group(4)), values=vals)
             op.pop("parts", None)   # coalesce bookkeeping: the header op merged with the rows on the migrating side
         out.append(op)
     return out
@@ -601,7 +602,7 @@ def without_feed_tabs(outputs):
     """{relpath: bytes} with IDP Feed schema 8 (Chris 17.12.2026) taken out, for a differential against a commit before
     it: the state's synth '_wa' and top-level 'off_list' (state json files; the packed parts joined into one part1.txt
     on every side, since the longer lines move the part boundaries, headers and manifest sizes masked), the Feed
-    Patients columns AC and AD, and the text of CrCl and Weight on every side (_no_as_facts) (feed ops, coalesced post ops, feed_desired.json, the read ranges in INDEX.txt), the
+    Patients columns AC to AE (AE: schema 9), and the text of CrCl and Weight on every side (_no_as_facts) (feed ops, coalesced post ops, feed_desired.json, the read ranges in INDEX.txt), the
     three tab op files (out/feed/tab_*_ops.json, feed_tabs_desired.json, post_ops NN_feed_wa|off_list|as_list.json with
     their INDEX lines, READS rows and FEED TABS block; later files renumbered), the full base reason (FULL_WHY), the Schema text masked on every side,
     the FEED TABS and FEED NOTE note lines. Outputs without them come back with only the masks applied."""
@@ -630,7 +631,7 @@ def without_feed_tabs(outputs):
             elif b == "schema_feed_ops.json" or re.match(r"^\d{2}_feed_schema\.json$", b):
                 v = b"(schema masked)"
             elif b == "schema_reg_ops.json" or re.match(r"^\d{2}_register_schema\.json$", b):
-                v = v.replace(b"schema_version 8;", b"schema_version 7;")   # the shared version; the register itself is unchanged
+                v = re.sub(rb"schema_version [89];", b"schema_version 7;", v)   # the shared version; the register itself is unchanged
             elif re.match(r"^\d{2}_state_parts\.json$", b):   # the state files: their titles without the part count
                 o = json.loads(v.decode("utf-8"))
                 v = json.dumps(sorted({re.sub(r" \(part \d+ of \d+\)$", "", x.get("title", "")) for x in o})).encode("utf-8")
@@ -681,8 +682,7 @@ def without_feed_tabs(outputs):
                 l = re.sub(r"(?<=in/readback/)(\d{2})(?=_)", back, l)
                 l = _NN_FILE.sub(back, l)
                 l = re.sub(r"(?<=its Meta op is replaced by )(\d{2})", back, l)
-            l = l.replace("'Feed Patients'!A1:AD5000", "'Feed Patients'!A1:AB5000")
-            l = re.sub(r"('Feed Patients'!A\d+:)AD(\d+)", r"\1AB\2", l)
+            l = re.sub(r"('Feed Patients'!A\d+:)A[DE](\d+)", r"\1AB\2", l)
             l = re.sub(r"(get_values 'Feed Patients'!A)1:", r"\g<1>2:", l)   # the header row (see _fp_ops)
             l = re.sub(r"'Schema'!A1:D\d+", "'Schema'!A1:D-", l)
             l = re.sub(r"\| \d+ file\(s\) \|", "| - file(s) |", l)
@@ -694,4 +694,30 @@ def without_feed_tabs(outputs):
                 out[i] = "READS (%d get_values for %d op(s)): " % (int(m.group(1)) - dropped_reads, int(m.group(2)) - nops) + l[m.end():]
                 break
         res[ik] = "\n".join(out).encode("utf-8")
+    return res
+
+
+# ------------------------------------------------------------------ IDP Feed schema 9 (Chris 24.12.2026)
+def without_earlier_pids(outputs):
+    """{relpath: bytes} with Feed Patients 'Earlier pid(s)' (AE) taken out and nothing else, for a differential against a
+    commit that already has schema 8 (older ones: without_feed_tabs): the feed ops cut to A..AD without their header row
+    (_fp_ops), feed_desired.json, the ranges in INDEX.txt; the Feed Schema and Meta ops masked, the register's version."""
+    res = {}
+    for k, v in outputs.items():
+        b = os.path.basename(k)
+        if b == "feed_desired.json":
+            o = json.loads(v.decode("utf-8"))
+            o["Feed Patients"] = [r[:29] for r in o.get("Feed Patients") or []]
+            v = json.dumps(o, ensure_ascii=True).encode("utf-8")
+        elif b == "ops.json" or re.match(r"^\d{2}_feed_ops\.json$", b):
+            v = json.dumps(_fp_ops(json.loads(v.decode("utf-8")), 30, "AD", lambda r: r), ensure_ascii=True).encode("utf-8")
+        elif b == "schema_feed_ops.json" or re.match(r"^\d{2}_feed_schema\.json$", b):
+            v = b'"(schema masked)"'
+        elif b == "schema_reg_ops.json" or re.match(r"^\d{2}_register_schema\.json$", b):
+            v = v.replace(b"schema_version 9;", b"schema_version 8;")
+        elif k.endswith("post_ops/INDEX.txt"):
+            t = re.sub(r"('Feed Patients'!A\d+:)AE(\d+)", r"\1AD\2", v.decode("utf-8"))
+            t = re.sub(r"(get_values 'Feed Patients'!A)1:", r"\g<1>2:", t)   # the header row (see _fp_ops)
+            v = re.sub(r"'Schema'!A1:D\d+", "'Schema'!A1:D-", t).encode("utf-8")
+        res[k] = v
     return res

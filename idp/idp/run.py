@@ -97,7 +97,7 @@ post (after the sends, out/feed/replies.json, out/review_replies.json and out/an
   read of 'Short Points'!A1:E5000) -> out/feed/short_points_ops.json, the tab rewritten whole; then
   IDP Feed schema 8 (Chris 17.12.2026): idp11 feed also gives the Feed WA, Feed Off List and Feed AS List ops
   (NN_feed_wa|feed_off_list|feed_as_list.json right after NN_feed_ops.json, the last with FEED MATCH --tabs; a FEED
-  TABS block when a tab was not read); then
+  TABS block when a tab was not read, or on the day Feed Patients is widened: schema 9, 24.12.2026, 31 columns); then
   out/post_ops/NN_<what>.json and out/post_ops/INDEX.txt: the Drive/Sheets writes in order, their target and how to
   verify each; the last Drive file is the state (base or patch parts). No IDP Culture Alerts Drive file since
   13.12.2026 (Chris): post still rebuilds the local run log file out/culture_alerts.txt with build's function
@@ -854,7 +854,7 @@ def short_points_ops(S, D):
 
 
 # ------------------------------------------------------------------ post
-FEED_READS = ["'Feed Patients'!A1:AD5000 -> in/feed_now/patients.json", "'Feed Antimicrobials'!A1:I20000 -> antimicrobials.json",
+FEED_READS = ["'Feed Patients'!A1:AE5000 -> in/feed_now/patients.json", "'Feed Antimicrobials'!A1:I20000 -> antimicrobials.json",
               "'Feed Micro'!A1:G20000 -> micro.json", "'Feed Cultures'!A1:M20000 -> labcx.json",
               "'Feed Daily Report'!A1:F20000 -> dailyreport.json", "'Feed Changes'!A1:A100000 -> changes.json"]
 # schema 8 (Chris 17.12.2026): the three tabs outside idp11 TABS; optional reads until the migration (idp11
@@ -1302,8 +1302,8 @@ def write_post_ops(a, S):
         L += ["", "FEED TABS (before op 1 of %s; nothing is written yet): load the tool with ToolSearch "
               "select:mcp__Google_Sheets__update_spreadsheet,mcp__Google_Sheets__batch_clear_values (the second one only for "
               "Short Points), get_spreadsheet on the IDP Feed, then each line below" % fe[0][1]]
-        if getattr(a, "feed_grid", ""):   # one time: the migration widens a 28 column grid
-            L += ["Feed Patients grid (one time; nothing to do once it has 30 columns): " + a.feed_grid[len("FEED GRID: "):]]
+        if getattr(a, "feed_grid", ""):   # one time: the migration widens a narrower grid (28 columns at schema 7, 30 at 8)
+            L += ["Feed Patients grid (one time; nothing to do once it has 31 columns): " + a.feed_grid[len("FEED GRID: "):]]
         L += ["%s: %s" % (tab, tl[tab].split(": ", 1)[1]) for _, _, tab in FEED_TAB_FILES if tab in tl]
     L += ["", "A failed write: retry once; a second failure is a FAIL for the closing note. Never write a cell no op names."]
     open(os.path.join(d, "INDEX.txt"), "w", encoding="utf-8").write("\n".join(L) + "\n")

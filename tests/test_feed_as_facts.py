@@ -175,7 +175,7 @@ OLD = pinned_tree.extract(_REPO, pinned_tree.BEFORE_FEED_AS_FACTS, os.path.join(
 if OLD:
     old = feed(OLD, "old")
     ok("d_before_was_the_ams_block", set(facts(old).values()) == {("33", "99 kg")}, facts(old))
-    cut = lambda rows: {k: [v for i, v in enumerate(r) if i not in (CR, WT)] for k, r in rows.items()}
+    cut = lambda rows: {k: [v for i, v in enumerate(r[:29]) if i not in (CR, WT)] for k, r in rows.items()}   # [:29]: before Earlier pid(s), 24.12.2026
     ok("d_other_columns_identical", cut(old) == cut(new))
     o, n = (json.load(open(os.path.join(W, d, "feed_desired.json"))) for d in ("old", "new"))
     ok("d_other_tabs_identical", all(o[t] == n[t] for t in o if t != "Feed Patients") and set(o) == set(n))
