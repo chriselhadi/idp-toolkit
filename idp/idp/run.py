@@ -667,7 +667,8 @@ def prep_steps(a, S):
     else:
         S.note("vqueue", "no in/reg_Verification.json: Verification not read")
     if S.has("in", "feed_now", "review.json"):
-        S.run("review", [T("idp11.py"), "review", S.p("in", "feed_now", "review.json"), S.p("out"), "--date", D])
+        S.run("review", [T("idp11.py"), "review", S.p("in", "feed_now", "review.json"), S.p("out"), "--date", D,
+                         "--state", S.opt("in", "state.json")])
     # Chris's reply to yesterday's reconciliation
     if S.has("in", "recon_prev.txt"):
         S.run("recon_prev", [T("recon_reply.py"), "prev", S.p("in", "recon_prev.txt"), S.p("in", "recon_prev.json")], ok="PREV OK")

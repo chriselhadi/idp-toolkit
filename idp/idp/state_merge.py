@@ -15,6 +15,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from common import name_sim
 
 
+def live_pid(state, pid):
+    """The pid that now carries this patient: the state's "merged" map followed to its end. A pid that
+    has a record in the state, one never merged and a loop stay as they are."""
+    st = state if isinstance(state, dict) else {}
+    merged, patients, p, seen = st.get("merged") or {}, st.get("patients") or {}, pid, set()
+    while p in merged and p not in patients:
+        if p in seen:
+            return pid
+        seen.add(p)
+        p = merged[p]
+    return p
+
+
 def main():
     if len(sys.argv) < 3 or sys.argv[1] in ("-h", "--help"):
         print(__doc__); return 2

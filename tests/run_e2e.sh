@@ -439,6 +439,9 @@ python3 "$T/tests/test_recipient.py" "$I" "$W/recipient" || fail recipient "test
 # ---------------- The state patch is built on the unmerged chain state (23.12.2026): state_merge, absence-reset ----------------
 python3 "$T/tests/test_patch_base.py" "$I" "$W/patch_base" "$W/stages/stage" || fail patch_base "tests/test_patch_base.py failed"
 
+# ---------------- Gemini disputes of a merged record follow it to the live pid (Chris 23.12.2026) ----------------
+python3 "$T/tests/test_merged_disputes.py" "$I" "$W/merged_disputes" || fail merged_disputes "tests/test_merged_disputes.py failed"
+
 # ---------------- Recipient headers checked strictly: every recipient header, one plain address (07.12.2026) ----------------
 python3 "$T/tests/test_recipient_headers.py" "$I" "$W/recipient_headers" || fail recipient_headers "tests/test_recipient_headers.py failed"
 
