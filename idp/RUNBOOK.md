@@ -1156,11 +1156,12 @@ list: the cell is empty (the state keeps no AS CrCl or weight). Test: `tests/tes
 its Status, so the AMS app and Gemini link a patient's earlier stays and merged records to the current pid.
 - **Content** (`idp11.earlier_pids`, from the state): the pid's `readmitted_from`, every pid whose `superseded_by` is this
   pid, every pid the `merged` map sends to it, and their own earlier pids in turn (a loop ends, a pid never lists
-  itself; a record merged into a later pid of the chain does not bring that later pid); joined by `, `, ascending; empty when none.
+  itself; a record merged into a later pid of the chain does not bring that later pid); joined by `, `, ascending;
+  empty when none is known; a stay whose record left the state before the readmission is not linked.
 - **State key `pid_links`** `{earlier pid: later pid}` (additive; absent until the first link, an older state loads without
-  it): `state_merge.keep_links` writes a record's two links there before `idp10 strip` (FINAL) or the `state_io finalize`
-  purge deletes it, so a chain survives. It only grows. Links of records that left the state before 24.12.2026 are not
-  recovered.
+  it): `state_merge.keep_links` writes a record's two links there before `idp10 strip` (FINAL), the `state_io finalize`
+  purge or a merge (`state_merge.py`) deletes it, so a chain survives. It only grows. Links of records
+  that left the state before 24.12.2026 are not recovered.
 - **Reads.** Step 14 and every FEED MATCH re-read take `'Feed Patients'!A1:AE5000`. The three schema 8 tabs stay
   mandatory on the migration day (that test looks at AC and AD only).
 - **First run at schema 9** (a read whose header has no `Earlier pid(s)`, 30 columns): nothing stops. post prints

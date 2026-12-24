@@ -125,8 +125,8 @@ ok("a_no_keys_no_cell", X.earlier_pids({})("P1") == "" and X.earlier_pids({"pati
 # ======================================================================= B the contract
 ok("b_header", HDR[-1] == "Earlier pid(s)" and X.col(len(HDR)) == "AE" and HDR[28:30] == ["Updates other", "Listed since"] and UI == 27, HDR)
 ok("b_version_schema_meta", X.SCHEMA_VERSION == "9" and "Earlier pid(s) (AE)" in X.META_NOTE and X.META_NOTE == X.cell(X.META_NOTE)
-   and all("ne block per pid; never join the blocks of an earlier pid into this one" in t for t in
-           (X.META_NOTE, next(r[3] for r in X.schema_rows("feed") if r[1] == "Earlier pid(s) (AE)")))
+   and all(t in s for s in (X.META_NOTE, next(r[3] for r in X.schema_rows("feed") if r[1] == "Earlier pid(s) (AE)"))
+           for t in ("ne block per pid; never join the blocks of an earlier pid into this one", "empty when none is known; a stay whose record left the state before the readmission is not linked"))
    and [r[1] for r in X.schema_rows("feed") if r[0] == "Feed Patients"][1:3] == ["Updates other (AC), Listed since (AD)", "Earlier pid(s) (AE)"])
 RSRC = open(os.path.join(I, "run.py"), encoding="utf-8").read()
 ok("b_run_reads_ae", "'Feed Patients'!A1:%s5000 -> in/feed_now/patients.json" % X.col(len(HDR)) in RSRC and "once it has %d columns" % len(HDR) in RSRC)
@@ -197,7 +197,7 @@ def final(tree, d, st, pid, day):
 def links(tree, name):
     """{check: right?} of the chain P9201, P9202, P9203 while its records leave the state."""
     d = P(name)
-    s0 = chain_state()
+    s0 = dict(chain_state(), pid_links={"P9205": "P9206"})   # another patient's link, kept by every later write
     s1 = final(tree, d, s0, "P9201", "2026-12-23")
     s2 = final(tree, d, s1, "P9202", "2026-12-24") if "patients" in s1 else s1
     if "patients" not in s2:
@@ -214,10 +214,15 @@ def links(tree, name):
                  J(os.path.join(d, "p_cen.json"), {"patients": [{"pid": "P9203", "name": "Invented", "room": "1", "group": "x"}]}), "MISSING", "2026-12-24", os.path.join(d, "p_out.json"))
     pu = json.load(open(os.path.join(d, "p_out.json"))) if rc == 0 else {}
     pc = cells(feed(tree, name + "_purge", NOW31, pu)[2]) if pu else {}
+    # a duplicate merged away: P9215, readmitted from P9214 whose record is gone, merged into P9216
+    mp = J(os.path.join(d, "merge.json"), {"date": D, "patients": {"P9215": rec(5, readmitted_from="P9214"), "P9216": rec(5)}})
+    rc, _ = tool(tree, "state_merge.py", mp, "P9215", "P9216")
+    ms = json.load(open(mp))
+    dup_ok = rc == 0 and list(ms["patients"]) == ["P9216"] and cells(feed(tree, name + "_merge", NOW31, ms)[2]).get("P9216") == "P9214, P9215"
     s0["patients"].pop("P9201")   # it left the state before this change: only P9202's own link names it
     lost = final(tree, d, s0, "P9202", "2026-12-24").get("pid_links")
-    return {"runs": True, "earlier_record_already_gone": lost == {"P9201": "P9202", "P9202": "P9203"}, "before": c0 == c1 == {"P9201": "", "P9202": "P9201", "P9203": "P9201, P9202"}, "after_p1_and_p2_final": c2 == {"P9201": "", "P9202": "P9201", "P9203": "P9201, P9202"},
-            "key": s2.get("pid_links") == {"P9201": "P9202", "P9202": "P9203"},
+    return {"runs": True, "merged_duplicate": dup_ok, "earlier_record_already_gone": lost == {"P9205": "P9206", "P9201": "P9202", "P9202": "P9203"}, "before": c0 == c1 == {"P9201": "", "P9202": "P9201", "P9203": "P9201, P9202"}, "after_p1_and_p2_final": c2 == {"P9201": "", "P9202": "P9201", "P9203": "P9201, P9202"},
+            "key": s2.get("pid_links") == {"P9205": "P9206", "P9201": "P9202", "P9202": "P9203"},
             "purge": pu and not {"P9201", "P9202"} & set(pu["patients"]) and pc.get("P9203") == "P9201, P9202" or (rc, o[-600:], pc)}
 
 
@@ -292,6 +297,8 @@ for name, a, b in (
 
 for name, f, a, b in (
         ("strip_forgets", "idp10.py", "        keep_links(state, pid)\n", ""), ("purge_forgets", "state_io.py", "        keep_links(state, pid)\n", ""),
+        ("merge_forgets", "state_merge.py", "    keep_links(st, dup)\n", ""),
+        ("link_write_empties_the_key", "state_merge.py", 'state.setdefault("pid_links", {})[pid] =', 'state["pid_links"] = {}\n        state["pid_links"][pid] ='),
         ("no_superseded_link", "state_merge.py", 'if rec.get("superseded_by"):\n', "if False:\n"),
         ("no_readmitted_link", "state_merge.py", 'if rec.get("readmitted_from"):\n', "if False:\n"),
         ("links_not_read", "idp11.py", 'state.get("pid_links") or {}', "{}")):

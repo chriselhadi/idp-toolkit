@@ -72,6 +72,7 @@ def main():
     if (d.get("last_seen") or "") > (p.get("last_seen") or ""):
         p["last_seen"] = d["last_seen"]
     st.setdefault("merged", {})[dup] = pri
+    keep_links(st, dup)
     del P[dup]
     json.dump(st, open(sys.argv[1], "w", encoding="utf-8"), ensure_ascii=False)
     print("state_merge OK: %s (%s) merged into %s (%s)" % (dup, d["name"], pri, p["name"]))
