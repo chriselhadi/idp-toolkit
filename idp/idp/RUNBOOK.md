@@ -1057,13 +1057,18 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
      the count alone); the surfaced line carries the item's hold id as its key, so an answer sticks;
      auto-close (Chris 18.12.2026): a Gemini dispute (a Gemini Review row, or a held run item that reads as a disputed
      point: "Gemini review", "Gemini's point", rejected, partly, disagree, dispute) closes instead of surfacing when
-     its patient is gone and it was raised on 2 runs: the pid is not on today's census, has no Active and no Watch
-     Feed Patients row (Watch: a final block with late cultures arriving), and its rows are Off service (signed off
-     patients still followed included) or Discharged, or it has no Feed Patients row at all (removed: a pid Gemini
-     mistyped also counts as removed and closes); a run item names exactly one pid, read without the run's reply, and
-     is a dispute only by its own side (the run's reply never makes one). A dispute closed because its patient was gone
-     comes back while the patient, by the pid as written, is on the census (the feed and the census both read); closed again, it writes no new row (counted under CHECKED, its first reason
-     stands). Rule closures ship switched off (`recon.AUTOCLOSE_RULES_ON = False`, fourth review 18.12.2026: free
+     its patient is off the list and it was raised on 2 runs, whenever the patient left (Chris 23.12.2026: removed in
+     the app, died, discharged, archived). Today's census decides, not the feed: neither the pid, nor the record it
+     was merged into (the state's "merged"), nor a newer record of the patient (match.newer_record), nor another one
+     with its MRN is on it. Census `cs_id_offlist` is not the list: signed off patients still followed and AS list
+     patients off the ID list are off it, so their disputes close. The Feed Patients row only names the reason: Off
+     service; Discharged or Watch (a final block, for weeks after the stay: before 23.12.2026 it kept the dispute
+     open) read discharged; no row (a pid Gemini mistyped too), or a row still Active in the feed written before the
+     removal, read removed. A run item names exactly one pid, read without the run's reply, and is a dispute only by
+     its own side (the run's reply never makes one). A dispute closed because its patient was gone comes back while
+     its own pid is on the census (the feed and the census both read; a merge or a new record brings nothing back);
+     closed again, it writes no new row (counted under CHECKED, its first reason stands). Rule closures ship switched
+     off (`recon.AUTOCLOSE_RULES_ON = False`, fourth review 18.12.2026: free
      text keyword matching cannot yet tell whether Gemini or the run is right); the code, table and tests stay. Only
      with the switch on, it also closes when a spec rule settles it and it was raised on 3 runs (`recon.AUTOCLOSE_RULES`,
      one table: `updates_nonid` spec 6.4, `abx_line_grammar` spec 6.2, `as_list_wins` spec 2), matched against

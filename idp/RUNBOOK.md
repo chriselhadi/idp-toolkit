@@ -95,7 +95,8 @@ a request already open is not repeated; requests without a Verification read, or
 value_in_source, source or severity: STAGE FAIL), recon.py with every input (`--feed-dir in/feed_before`,
 `--resolved` and `--learned` = this morning's tabs plus today's rows, `--evolution`, `--review`, `--run-log
 out/run_log.txt --keep-state`; before the state patch since 29.11.2026, so its "recon" block travels with the state;
-the Gemini disputes it auto-closes, Chris 18.12.2026, go to `out/autoclose_rows.json` and post appends them to Answered
+the Gemini disputes it auto-closes, Chris 18.12.2026 (since 23.12.2026 of every patient off the list, whenever they
+left, signed off patients still followed included), go to `out/autoclose_rows.json` and post appends them to Answered
 Items after `out/answered_rows.json` in the one answered_rows op, never a key already held),
 checks_R text `out/recon.txt`, then drive_state patch or a full base (T5: post decides; a full base
 on a cold start, PATCH LARGE, or from `in/chain.txt`: 6 or more patches already follow the base, the chain fell

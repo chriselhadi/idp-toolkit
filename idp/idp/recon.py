@@ -71,8 +71,10 @@ suppresses it on later days whatever its text. "recon" also keeps "log", today's
 audit; post runs recon before the state patch so the block travels with tomorrow's state.
 Auto-close of Gemini disputes (Chris 17.12.2026, go 18.12.2026): a Gemini dispute (a Gemini Review row, or a run item
 left with Gemini that reads as a disputed point, R_DISPUTE) is closed by the run instead of surfacing when (1) its
-patient is gone (gone_state(): not on today's --census, no Active or Watch Feed Patients row in --feed-dir, and its
-rows Off service or Discharged, or no row at all: removed, a pid Gemini mistyped included) and its hold counter is at
+patient is off the list, whenever they left (gone_state(), Chris 23.12.2026: not on today's --census, neither the pid, nor
+the record it was merged into, nor a newer record of the patient, nor one with its MRN; signed off patients still followed,
+cs_id_offlist, are off the list; a Watch row, or a row still Active in the feed written before the removal, keeps nothing
+open) and its hold counter is at
 AUTOCLOSE_OFF_RUNS (2) or more, or (2) (only with AUTOCLOSE_RULES_ON, which ships False: free text keyword matching cannot yet tell whether Gemini
 or the run is right) a spec rule of AUTOCLOSE_RULES settles it in the run's favour (read from
 Gemini's statement only, never the run's reply or the item header: every word group matches, a "toward" pattern shows
@@ -84,8 +86,8 @@ out/answered_rows.json), "Applied as" "auto-closed: patient off service|discharg
 "auto-closed: rule <name> after N runs (<cite>)", keyed by the dispute's fact (a review row's hold id: Gemini's date,
 pid and statement; a run item's text without the run's reply, "row N" masked, pids and dates kept), so the same point is skipped from then on (counted under
 CHECKED, never as one of Chris's answers) and a new fact from Gemini is a new key that counts from 1 (the held entry
-keeps "closed_key"; a dispute closed because its patient was gone comes back while the patient,
-by the pid as written, is on the census, the feed and the census both read; closed again, it writes no
+keeps "closed_key"; a dispute closed because its patient was gone comes back while its own pid is on the
+census, the feed and the census both read; closed again, it writes no
 new row and counts under CHECKED, its first reason standing). The closed item text in the rows, the run log and the
 JSON summary carries no dose and no dash. Today's closures are one counted line under SETTLED BY THE RUN, a run log section and
 "auto_closed" in the JSON summary; on the first day with closures the run log and stdout carry "[note] auto-close: <n>
@@ -346,33 +348,36 @@ def autoclose_rule(text, whole=None):
     return None
 
 
-def gone_state(feed_patients, census):
-    """A function pid -> "off service" | "discharged" | "removed" | None for the off service rule. None when the feed
-    or the census was not read, for a pid on today's census, a pid with an Active or Watch row (Watch: a final block
-    with late cultures arriving), or a status of another form. "off service": every row Off service dd/mm/yy (signed
-    off patients still followed included); "discharged": Discharged dd/mm/yy; "removed": no Feed Patients row at all
-    (removed in the app, or a pid unknown everywhere)."""
+def gone_state(feed_patients, census, state=None):
+    """A function live pid (state_merge.live_pid) -> "off service" | "discharged" | "removed" | None (not gone, or
+    the feed or the census was not read). Today's census decides, whatever the date of the removal and whatever the
+    feed says (Chris 23.12.2026): not gone when the pid, a newer record of the patient (match.newer_record) or
+    another one with its MRN is on the list. cs_id_offlist (signed off patients still followed included) is not the
+    list. The Feed Patients rows only name the reason: "off service" every row Off service, "discharged" every row
+    Off service, Discharged or Watch (a final block), "removed" no row, or a row still Active in the feed written
+    before the removal."""
     if not feed_patients or not isinstance(census, dict) or not census.get("patients"):
         return lambda pid: None
-    listed = {p.get("pid") for p in census.get("patients") or []}
+    from match import mrn_norm, newer_record
+    recs = (state or {}).get("patients") or {}
+    listed = {p.get("pid") for p in census["patients"]} | {k for k, r in recs.items() if r.get("active")}
+    mrns = ({mrn_norm(p.get("mrn")) for p in census["patients"]} | {mrn_norm((recs.get(k) or {}).get("mrn")) for k in listed}) - {""}
     st = {}
     for r in feed_patients:
         if len(r) > 3 and r[0]:
-            st.setdefault(r[0].strip(), []).append((r[3] or "").strip())
+            st.setdefault(r[0].strip(), []).append((mrn_norm(r[1]), (r[3] or "").strip()))
 
     def one(pid):
-        if not pid or pid in listed:
+        if not pid:
             return None
-        v = st.get(pid)
-        if not v:
-            return "removed"
-        if any(x == "Active" or x.startswith("Watch") for x in v):
+        rows = st.get(pid) or []
+        if {pid, pid in recs and newer_record(recs, pid)} & listed or mrns & ({m for m, _ in rows} | {mrn_norm((recs.get(pid) or {}).get("mrn"))}):
             return None
-        if all(x.startswith("Off service") for x in v):
+        if rows and all(x.startswith("Off service") for _, x in rows):
             return "off service"
-        if all(x.startswith(("Off service", "Discharged")) for x in v):
+        if rows and all(x.startswith(("Off service", "Discharged", "Watch")) for _, x in rows):
             return "discharged"
-        return None
+        return "removed"
     return one
 
 
@@ -609,7 +614,7 @@ def main():
             lpids = sorted({live(p) for p in pids})
             lpid = lpids[0] if len(lpids) == 1 and R_PID.fullmatch(lpids[0]) else None
         # the census check before the resolved check: a dispute closed because its patient was gone comes back while
-        # the patient is back on today's census; by the pid as written: a merge moves open disputes only
+        # the patient is back on today's census (the pid as written: a merge or a new record moves no closed dispute)
         back = False
         if ck and dpid and (autoclosed.get(ck) or "").startswith(AUTOCLOSE_APPLIED + "patient "):   # disputes only: after step 7
             fpr = (fd or {}).get("Feed Patients")   # the feed and the census both read, else it stays closed
@@ -913,7 +918,7 @@ def main():
     for src in read_today:
         read[src] = sorted(set(read.get(src, []) + [today]))[-15:]
     new_held = {}
-    gone = gone_state((fd or {}).get("Feed Patients"), cen)
+    gone = gone_state((fd or {}).get("Feed Patients"), cen, stt)
     closed = []   # Gemini disputes the run closed today (auto-close, Chris 18.12.2026)
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
