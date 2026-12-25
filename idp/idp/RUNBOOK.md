@@ -1115,7 +1115,8 @@ Each day starts from yesterday's synthesis and amends only what today's sources 
 - Run items may start with a route tag: `[membership]`, `[decision]`, `[clinical]`, `[culture]`, `[gemini]`,
   `[note]`. Membership words, chain items and answer items stay under NEEDS YOU whatever the tag; untagged lines are
   classified by `recon.run_item_route()` (unchanged; clinical words beat technical ones: the card check decides); a
-  line no rule recognises stays under NEEDS YOU.
+  line no rule recognises stays under NEEDS YOU. A late note of the day before, `(late dd/mm) [note] ...`, goes to the
+  run log only, whatever words it holds; any other line with a `(late dd/mm)` prefix is read as untagged text.
 
 ## Chris answers the ID Reconciliation email (28.11.2026)
 - Every NEEDS YOU line ends with a stable key `[k<8 hex>]` (sha1 of scope | kind | text without dates and times);

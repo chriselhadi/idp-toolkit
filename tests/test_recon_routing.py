@@ -184,9 +184,38 @@ ROUTES = [
     ("Possible missing culture: Lima Example ICU4B BCx 20/11", "cards_culture"),
     ("Cultures not updated for Mike Example, discharged per the AMS export", "need"),     # membership first, as on main
     ("[culture] Culture not on file for November Example, remove from list?", "need"),
+    # yesterday's late items: a [note] is history, the run log only, whatever words it holds
+    ("(late 07/12) [note] toolkit PR 12 is not merged", "note"),
+    ("(late 7/12) [NOTE] nothing a rule knows", "note"),
+    ("(late 07/12) [note] Oscar Example 301: discharged, merge of P0001 into P0002", "note"),
+    ("(late 07/12) [note] state chain: patch sha mismatch", "note"),
+    ("(late 07/12) [note] Chris answer [k1234abcd] filed twice", "note"),
+    ("(late 07/12) [note] Oscar Example 301: conflict, plan not applied", "note"),
+    ("(late 07/12) [note] BCx not updated", "note"),
+    # any other late line is read as untagged text, as before
+    ("(late 07/12) [membership] Oscar Example 301: followed by us?", "need"),
+    ("(late 07/12) [decision] Oscar Example 301: off the list?", "need"),
+    ("(late 07/12) [clinical] Oscar Example 301: conflict on the side", "cards_clinical"),
+    ("(late 07/12) [culture] Oscar Example 301 BCx not updated", "need"),
+    ("(late 07/12) [gemini] register blocks missing 3 items", "need"),
+    ("(late 07/12) [tech] PR 12 is not merged", "need"),
+    ("(late 07/12) PR 12 is not merged", "need"),
+    ("(late 07/12) the export was truncated", "note"),
+    ("(late 07/12) Oscar Example 301: a [note] in the text", "need"),
+    ("[note] Oscar Example 301: discharged, merge of P0001 into P0002", "need"),   # today's note: membership first
 ]
 got = [recon.run_item_route(x)[0] for x, _ in ROUTES]
 ok("routes_of_lines", got == [r for _, r in ROUTES], [(x, g) for (x, r), g in zip(ROUTES, got) if g != r])
+write("late.txt", "(late 27/11) [note] Oscar Example 301: PR 12 is not merged, plan not applied\n"
+                  "(late 27/11) [decision] Oscar Example 301: off the list?\n")
+rc, o = run(os.path.join(I, "recon.py"), "--date", "2026-11-28", "--out", P("late_r.txt"), "--items", P("late.txt"))
+jl = json.load(open(P("late_r.json")))
+ok("late_note_run_log_only", rc == 0
+   and [x["text"] for x in jl["need"]] == ["Run: (late 27/11) [decision] Oscar Example 301: off the list?"]
+   and [(x["route"], x["text"]) for x in jl["routed"]]
+   == [("note", "Run: (late 27/11) [note] Oscar Example 301: PR 12 is not merged, plan not applied")]
+   and "PR 12" not in open(P("late_r.txt")).read()
+   and "PR 12" in open(P("run_log.txt")).read().split("RUN NOTES", 1)[1], (o, jl))
 print("RECON ROUTES OK")
 
 # ---------------- B. Gemini items: in the email only once unsolved for 3 runs ----------------

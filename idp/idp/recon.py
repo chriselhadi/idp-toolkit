@@ -58,7 +58,8 @@ Run items (--items) carry an optional route tag in front: [membership] or [decis
 [culture], [gemini], [note] (or [tech]); the tag is dropped before keying. Whatever the tag, a state chain item, an
 item about Chris's answers or rules, and any line with a membership word (possibly gone, discharged, died, re-entered,
 merge, same stay, remove, conflicting MRN, ...) stay under NEEDS YOU; then the tag, else run_item_route()'s rules; a
-line no rule recognises stays under NEEDS YOU.
+line no rule recognises stays under NEEDS YOU. One exception, before all of these: yesterday's late note, "(late dd/mm)
+[note] ...", goes to the run log only; any other late line is read as untagged text.
 Hold counter (--keep-state): the state's top-level "recon" block keeps "runs" (run dates), "read" ({source: dates the
 source of that item kind was read}) and "held" ({hold id: {"dates", "key", "text", "src"}}). The hold id is specific
 to one item (hold_id(): the kind alone only for the one daily count of coverage, register gaps or queue; the log's
@@ -181,10 +182,12 @@ ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" li
 
 
 def run_item_route(t):
-    """(route, text) of one run item line. First, whatever the tag: a state chain item (a lost patch can lose
-    membership changes), an item about Chris's answers or rules, or any membership word stays under NEEDS YOU. Then a
+    """(route, text) of one run item line. A "(late dd/mm) [note]" line is a run note. Then, whatever the tag: a
+    state chain item (a lost patch can lose membership changes), an item about Chris's answers or rules, or any membership word stays under NEEDS YOU. Then a
     leading [tag] gives the route; else the first rule that matches, in this order: culture, Gemini, clinical (also
     when technical words are there too: the card check decides), technical, orphan (technical); else NEEDS YOU. A cards route is only kept when the item is on a card (recon main)."""
+    if re.match(r"\(late \d{1,2}/\d{1,2}\)\s*\[note\]", t, re.I):
+        return "note", t   # history, whatever words it holds; text left as written, so its key is unchanged
     m = re.match(r"^\[(\w+)\]\s*", t)
     tag = m.group(1).lower() if m and m.group(1).lower() in TAGS else None
     if tag:
