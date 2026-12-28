@@ -18,7 +18,8 @@ unchanged):
     line shown once. A course is struck through, "~<course>~", when every segment is closed (in any order) and the
     latest end is before today. Starts are read with segdates.seg_start, ends with segdates.seg_end; a segment may
     carry a "[route ]freq " change prefix (PR 56); an end or start that cannot be read, or a course outside the abx
-    grammar, gets a WA WARN and is never struck. No note, no dose. "~" is only ever the strikethrough marker.
+    grammar, gets a WA WARN and is never struck. A drug never started or off with no date reads "<Drug> OFF".
+    No note, no dose. "~" is only ever the strikethrough marker.
     Placement (Chris 14.12.2026, each issue carries its own antibiotics; third review of PR 68: the writer declares
     the mapping): each numbered WA issue line ends with a tag {iK}, K the 1-based index of the synth issue it
     describes; the tag is never printed (every tag is taken out of every line; one off a numbered line gets a WA WARN).
@@ -59,7 +60,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 import cards
 import wa_align   # do the numbered issue lines line up with the synth issues (PR 68 review, 14.12.2026)
 from segdates import seg_start, seg_end   # course segment dates (PR 55): the start against today, the end against its start
-from validate_synth import ABX_RE
+from validate_synth import ABX_RE, OFF
 from coverage_gate import DRUGS as _GATE_DRUGS
 idl, cen, syn, outp, d = sys.argv[1:6]
 MISSING_P = sys.argv[6] if len(sys.argv) > 6 else os.path.join(os.path.dirname(os.path.abspath(outp)), "missing_cultures.txt")
@@ -124,7 +125,7 @@ def course_text(m, ab):
         return re.sub(r"\s*\([^()]*\)\s*$", "", ab).replace("~", "").strip()
     route, fr, segs = m.group("route") or "", m.group("freq"), m.group("segs").replace("~", "")
     parts = [m.group("drug")] + ([route] if route not in ("", "IV") else [])
-    if fr != "?" and not (fr == "x1" and segs.startswith("x1 ")):
+    if fr != "?" and segs != OFF and not (fr == "x1" and segs.startswith("x1 ")):
         parts.append(fr)
     return " ".join(parts + [segs])
 
@@ -138,7 +139,7 @@ def course_dates(m, ref):
     closed segment's end cannot be read (29/02 in a year without it, an end before its start beyond a new year
     crossing): such a course is never struck. A start is read against today (segdates.seg_start: at most 7 days ahead,
     a start 11 months ago is in the past); an end against its OWN segment start (segdates.seg_end)."""
-    if not m:
+    if not m or m.group("segs") == OFF:   # never started or off: "OFF" says so, no date, no strike
         return None, None
     starts, ends, unknown, is_open = [], [], False, False
     for seg in m.group("segs").split(", "):
@@ -146,6 +147,8 @@ def course_dates(m, ref):
         if not g or g.group(2) == "?":
             if g and g.group(3) and not g.group(4):
                 is_open = True                                         # "?-": open
+            elif g and g.group(3) and seg_start(g.group(4), ref):
+                ends.append(seg_start(g.group(4), ref))                # "?-dd/mm": stopped, start not known
             else:
                 unknown = True
             continue

@@ -179,7 +179,8 @@ if MAIN:
     # stage 2 (10.12.2026): the only other change is a later segment's '[route ]<freq> ' prefix (CSEG)
     old_cseg = r"(?:(?:%s )?%s (%s-(%s)?|\?-)|%s x1 %s)" % (ROUTE, old_frag, DATE, DATE, ROUTE, DATE)
     ok("d1_validator_pattern_rebuilt_as_before", old_abx.pattern.replace("(, %s)*" % SEG, "(, (%s|%s))*" % (SEG, old_cseg))
-       == validate_synth.ABX_RE.pattern.replace(freq.VALIDATOR_FREQ, old_frag))
+       == validate_synth.ABX_RE.pattern.replace(freq.VALIDATOR_FREQ, old_frag)
+       .replace(r"\?-(%s)?)" % DATE, r"\?-)").replace("(?P<segs>OFF|", "(?P<segs>"))   # 28.12.2026: '?-dd/mm' and OFF
     diff = [l for l in LINES if old_abx.match(l) and not validate_synth.ABX_RE.match(l)]
     newly = sorted({l.split()[2] for l in LINES + ok_lines if validate_synth.ABX_RE.match(l) and not old_abx.match(l)})
     ok("d1_validator_accepts_every_old_line", not diff and newly == ["BIW", "TIW"], (diff[:3], newly))

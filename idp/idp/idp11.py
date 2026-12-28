@@ -256,8 +256,14 @@ _NEG = re.compile(r"\b(no growth( so far)?|no organisms?( detected)?|negative|ne
 _CDIFF = re.compile(r"C\.? ?diff\w*[^.;|]*", re.I)
 
 
+_POSITIVE = re.compile(r"\b(pos|positive|grew)\b", re.I)
+_GROWTH = re.compile(r"\b(gnb|gnr|gpc|gpb|cocci|bacilli|yeast|colon(y|ies)|coag\w*)\b", re.I)
+
+
 def lab_summary(s, org):
-    """One line in the card style: what grew (or the negative result) and the deciding AST, no bench shorthand."""
+    """One line in the card style: what grew (or the negative result) and the deciding AST, no bench shorthand. A result
+    that is only partly negative ("ESBL POS; CRE, yeast negative", 28.12.2026) is given as the lab wrote it, its positive
+    parts first, never as "negative"."""
     txt = s.get("result", "") or ""
     cd = [m.group(0).strip() for m in _CDIFF.finditer(txt)]
     if org:
@@ -269,6 +275,11 @@ def lab_summary(s, org):
         return "; ".join([out] + [c for c in dict.fromkeys(cd) if c.lower() not in out.lower()])
     bits = list(cd)
     m = re.search(r"no growth( so far)?", txt, re.I) or _NEG.search(txt)
+    st = s.get("status")
+    if m and not bits and (st in ("POS", "SCREEN+") or _POSITIVE.search(txt) or (st not in ("NEG", "SCREEN-") and _GROWTH.search(txt))):
+        pos = lambda p: bool(_POSITIVE.search(p) or _GROWTH.search(p) and not _NEG.search(p))
+        parts = [p.strip() for p in re.split(r"[;|]|(?<=[a-z)])\. ", txt) if _GROWTH.search(p) or pos(p) or _NEG.search(p)]
+        return "; ".join(sorted(parts, key=pos, reverse=True))[:200]
     if m and not bits:
         bits.append(m.group(0).lower())
     if not bits:
@@ -639,7 +650,7 @@ def build(state, census, ams, cx, today, infeed=(), backlog=10, as_today=None):
             d, spec, res = I.micro_row(line)
             k = (d, spec); mseen[k] = mseen.get(k, 0) + 1
             rows["Feed Micro"].append([pid, d, spec + ("" if mseen[k] == 1 else " #%d" % mseen[k]), res,
-                                       "Preliminary" if "prelim" in res.lower() else "Final", "N"])
+                                       "Preliminary" if _dm.UNSIGNED.search(res) else "Final", "N"])
         for p in sy.get("pendings") or []:
             rows["Feed Micro"].append([pid, "", "Pending: " + p, "", "Pending", "N"])
     for pid, e in bf_rows:
@@ -1365,6 +1376,8 @@ def cmd_checkreg(a):
             found.append(("MRN", b[0][6], p[1], "Feed Patients " + pid, "wrong"))
         drugs = text(22)
         for r in abx.get(pid, []):
+            if r[5] == "OFF":   # never started: nothing to find in the register
+                continue
             terms = drug_terms(r[1])
             hit = [x for x in b if any(t in x[22].lower() for t in terms)]
             if terms and not hit:
@@ -1619,7 +1632,7 @@ def schema_rows(which):
                 ["Feed Patients", "Status = Off service dd/mm/yy", "", "Off the ID list but still seen on the AS list, a handoff or an update email; dd/mm/yy = last day on the service."],
                 ["Feed Patients", "Status = Discharged dd/mm/yy", "", "No source shows the patient any more (dd/mm/yy = last day seen), or a past admission fed back in by the backfill; Gemini finalises the block."],
                 ["Feed Patients", "Status = Watch dd/mm/yy", "", "Block FINAL in Index; late cultures of the stay still arriving (Feed Micro, Late = Y)."],
-                ["Feed Antimicrobials", "pid + Drug", j(TABS["Feed Antimicrobials"][0]), "One row per course; a second course of the same drug is 'Drug #2'. Start/End dd/mm, ~ approximate, ? not documented. Running Y/N. Segments (schema 7) = every segment of the course, 'dd/mm/yy | route | dose | frequency' joined by ' ; ', the regimen in force from that start (a frequency or route change is its own entry; frequency as written, e.g. TIW, TID, q8h, x1 for a single dose); the dose field is empty for now. Updated is not the last column of this tab."],
+                ["Feed Antimicrobials", "pid + Drug", j(TABS["Feed Antimicrobials"][0]), "One row per course; a second course of the same drug is 'Drug #2'. Start/End dd/mm, ~ approximate, ? not documented, End OFF never started or off with no date. Running Y/N. Segments (schema 7) = every segment of the course, 'dd/mm/yy | route | dose | frequency' joined by ' ; ', the regimen in force from that start (a frequency or route change is its own entry; frequency as written, e.g. TIW, TID, q8h, x1 for a single dose); the dose field is empty for now. Updated is not the last column of this tab."],
                 ["Feed Micro", "pid + Collected + Specimen", j(TABS["Feed Micro"][0]), "One row per specimen or pending item. Status: Final | Final dd/mm/yy | Preliminary | Pending. Late = Y: final after discharge."],
                 ["Feed Cultures", "pid + Collected + Specimen + SID", j(TABS["Feed Cultures"][0]), "Every lab specimen of the stay read from Daily Cultures, never dropped: Status 'Final dd/mm/yy' (finalised) or 'Not final, latest dd/mm/yy' (newest reading, still open). Not-final rows stay until their final arrives. Summary = one display line in the card style (organism with S and R, or the negative result); Organisms, S, R = the same parts split out; Pattern = the resistance pattern per organism, same order as Organisms, joined by '; ' (e.g. MRSA, MSSA, methicillin R, VRE, HLAR, ESBL or AmpC or NDM only when the lab wrote it, 3rd-gen ceph R, carbapenem R, DTR, FQ R, aminoglycoside R, T/S R, fluconazole R, echinocandin R, pan-S, no key resistance, AST pending, no AST, AST conflicting, check, AST not split by organism); show it as given, never infer; Notes = the raw bench text, never to be parsed."],
                 ["Feed Daily Report", "pid + Date + Bench no.", j(TABS["Feed Daily Report"][0]), "Bench Daily Report preliminary lines (e.g. 'Blood' / 'GNB') for patients on the ID list, shown only while no Feed Cultures row carries that bench number; the row is cleared once the culture is updated."],

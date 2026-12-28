@@ -172,6 +172,12 @@ R_MEMBER = re.compile(r"(possibly gone|discharged|passed away|deceased|\bdied\b|
                       r"new by standing|off the census|off.list|left the AS list|no ID consult|still listed|room unresolved|"
                       r"\bfollowed\b|\bremove\b|(conflicting|different|two|wrong|duplicate) MRNs?|MRNs? (differ|conflict|mismatch)|"
                       r"duplicate (pid|patient|record|admission)|same (person|patient)|still on (the )?(ID )?list)", re.I)
+# a missing MRN is never asked for nor mentioned in the email (Chris 28.12.2026): the aside is taken out of an item, and
+# an item that is about it goes to the run log; two MRNs that differ stay a question (R_MEMBER)
+_NO_MRN = (r"(?:MRNs?:? ?(?:\?|(?:is |are |was |were )?(?:missing|unknown|blank|empty|not (?:known|given|stated|recorded|on file|found|available)))"
+           r"|(?:no|missing|unknown|blank|without (?:an? )?)\s?MRNs?(?! (?:conflict|match|clash|change)))")
+R_NO_MRN = re.compile(r"(?<!\w)" + _NO_MRN + r"(?!\w)|\basks? (?:for )?(?:the|an?|his|her|their) MRNs?\b", re.I)
+MRN_ASIDE = re.compile(r"\s*\(" + _NO_MRN + r"\)|(?:(?:,| but| and| with| has)+ " + _NO_MRN + r"| without an? MRN)(?=[,:;.)]|$)", re.I)
 R_ORPHAN = re.compile(r"\borphan\b", re.I)
 R_CLINICAL = re.compile(r"(conflict|\bvs\.?\b|not applied|refused|disagree|dispute|to verify|we don't agree)", re.I)
 ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout)"),
@@ -188,12 +194,15 @@ def run_item_route(t):
     when technical words are there too: the card check decides), technical, orphan (technical); else NEEDS YOU. A cards route is only kept when the item is on a card (recon main)."""
     if re.match(r"\(late \d{1,2}/\d{1,2}\)\s*\[note\]", t, re.I):
         return "note", t   # history, whatever words it holds; text left as written, so its key is unchanged
+    t = MRN_ASIDE.sub("", t)
     m = re.match(r"^\[(\w+)\]\s*", t)
     tag = m.group(1).lower() if m and m.group(1).lower() in TAGS else None
     if tag:
         t = t[m.end():].strip()
     if R_CHAIN.search(t) or R_ANSWER.search(t) or R_MEMBER.search(t):
         return "need", t
+    if R_NO_MRN.search(t):
+        return "note", t
     if tag:
         return TAGS[tag], t
     for rx, route in ((R_CULTURE, "cards_culture"), (R_GEMINI, "gemini"), (R_CLINICAL, "cards_clinical"),
@@ -606,6 +615,8 @@ def main():
             k = item_key(scope, kind + "#", text + k)
         seen.add(k)
         route = route or ROUTE_OF_KIND.get(kind, "need")
+        if route == "gemini" and R_NO_MRN.search(text):
+            route = "note"
         h = hold_id(scope, kind, hold if hold is not None else text) if route == "gemini" else None
         # a dispute by Gemini's side only: the run's reply ("; Claude: Gemini partly right") never makes one
         dispute = route == "gemini" and (kind == "review" or (kind == "run_item" and R_DISPUTE.search(without_reply(text))))
@@ -840,7 +851,7 @@ def main():
             if len(r) < 2:
                 continue
             pid, drug = r[0], (r[1] or "").split(" #")[0]
-            if pid not in active or pid not in blocks or not drug:
+            if pid not in active or pid not in blocks or not drug or "OFF" in r[5:6]:   # never started: no register course
                 continue
             txt = " ".join((x[22] if len(x) > 22 else "") + " " + (x[18] if len(x) > 18 else "") for x in blocks[pid]).lower()
             pat = ALIAS.get(drug.lower(), re.escape(drug.lower()[:4]))
@@ -1011,6 +1022,9 @@ def main():
             vit = {"checked": False, "why": "vital cultures check failed (%s: %s)" % (e.__class__.__name__, str(e)[:120]),
                    "lines": [], "seen": 0, "on_record": 0}
             print("WARN " + vit["why"])
+    for x in need:
+        if R_NO_MRN.search(x["text"]):
+            print("WARN NEEDS YOU item %d mentions a missing MRN: reword it in out/run_items.txt" % x["n"])
     d = dt.date.fromisoformat(today).strftime("%d.%m.%Y")
     lines = ["ID Reconciliation %s" % d, "", "NEEDS YOU (%d)" % len(need)]
     lines += ["%d. %s [%s]" % (x["n"], x["text"], x["key"]) for x in need] or ["none"]

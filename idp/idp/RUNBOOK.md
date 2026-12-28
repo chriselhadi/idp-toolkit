@@ -1413,3 +1413,25 @@ its Status, so the AMS app and Gemini link a patient's earlier stays and merged 
 - `SCHEMA_VERSION` 9 (Feed and Register Schema text, Meta); Feed Schema has its own row, the Meta `tabs` note names it.
 - Tests: `tests/test_earlier_pids.py` (in run_e2e.sh), the differential against `pinned_tree.BEFORE_EARLIER_PIDS`
   (`pinned_tree.without_earlier_pids`).
+
+## Preliminary cultures, drugs that are off, missing MRNs (Chris 28.12.2026)
+
+- **Preliminary cultures.** `'Finalised results'` also holds results with no sign-off. `cultures.read_archive` reads column
+  R `Stage`: `PRELIM` is preliminary, `FINAL` final. A read that ends before R has no Stage: then a Sign-off that starts
+  "No sign-off" is preliminary, anything else final. Read `'Finalised results'!A1:U5000`. The packets say `OPEN ... prelim`,
+  Feed Cultures says `Not final, latest dd/mm/yy`; post compares every cell, so rows written Final before are rewritten on
+  the next run, each with its Feed Changes row. In Feed Micro, the register rows and the AMS rows a micro line tagged
+  `(not signed off ...)`, `(unchanged since ...)`, `(unsigned)` or `prelim` is Preliminary. The coverage gate stops build
+  (`prelim culture as final`) on a micro, micro_recap or WA line that gives such a culture without one of these words.
+- **Mixed results.** The Feed Cultures summary of a partly positive result gives its positive parts first, never "negative".
+  The cards print micro_recap, updates and WA lines as written: a positive and a negative result in one comma list there
+  is a validate_synth WARN (`mixed result`).
+- **Drugs that are off.** `?-22/12` = stopped 22/12, start not known. `OFF` alone in place of the segments = never started,
+  or off with no date: `Valac PO BID OFF (never started)`; the cards print `Valac PO OFF`, the Feed End `OFF`, Running N. An
+  open `?-` whose note says never started, not given, stopped, withheld or on hold is a validate_synth ERROR, unless the
+  drug is standing on today's AS list.
+- **checks_R.** A bracketed date or room number is no dose (`is_room`); a round number, or a drug or dose word before the
+  bracket, still fails.
+- **Missing MRNs.** Never mentioned in the reconciliation email: "(MRN ?)" and the like are taken out of an item, an item
+  about a missing MRN goes to the run log. MRNs that differ stay a question.
+- Tests: `tests/test_prelim_off_mrn.py` (in run_e2e.sh).

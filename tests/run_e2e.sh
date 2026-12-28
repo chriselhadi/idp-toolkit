@@ -451,4 +451,7 @@ python3 "$T/tests/test_recipient_headers.py" "$I" "$W/recipient_headers" || fail
 # ---------------- run.py sendcheck enforces the recipient rule on the sent-message readback (07.12.2026) ----------------
 python3 "$T/tests/test_sendcheck_recipient.py" "$I" "$W/sendcheck_recipient" || fail sendcheck_recipient "tests/test_sendcheck_recipient.py failed"
 
+# ---------------- Preliminary cultures, mixed results, bracketed rooms, drugs that are off, missing MRNs (28.12.2026) ----------------
+python3 "$T/tests/test_prelim_off_mrn.py" "$I" "$W/prelim_off_mrn" || fail prelim_off_mrn "tests/test_prelim_off_mrn.py failed"
+
 echo "E2E OK: $W"

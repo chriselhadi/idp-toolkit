@@ -12,6 +12,8 @@ im_detail, steroids, devices, logs, WA lines) or carry a waiver:
   - each dated fragment (text from a dd/mm date to the next date) dated today or in the last --days days in the
     ward-doc lines of out/day_updates.txt (today and the --days days before) and in the patient's app write-up (service list `handoff`);
   - each final culture row of a census patient in out/cultures.json (screens and negatives included).
+A culture row the archive holds with no sign-off (not final) is checked the other way (28.12.2026): a micro, micro_recap
+or WA line that gives it with no "not signed off", "unsigned", "prelim" or pending word is a MISS (WAIVED works too).
 Matching is tolerant: a fragment is covered when one rendered item carries its date (any dd/mm form) and one of its
 key nouns (specimen, organism, drug, imaging, procedure, event; abbreviations folded: blood=BCx, urine=UCx ...), or
 when one item carries half or more of its key nouns. A fragment without any key noun is not clinical and is skipped.
@@ -26,6 +28,8 @@ or with --warn-only "COVERAGE WARN: m missed (...)" (exit 0).
 import argparse, datetime as dt, importlib.util, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from cultures import family  # noqa: E402
+from datamodel import UNSIGNED  # noqa: E402
 
 DATE = re.compile(r"(?<![\d/.])(\d{1,2})[/.](\d{1,2})(?:[/.](?:\d{4}|\d{2}))?(?![\d])|(?<!\d)(20\d\d)-(\d\d)-(\d\d)(?!\d)")
 # key nouns -> canonical token (several spellings fold to one)
@@ -132,6 +136,17 @@ def entry_items(e, wa=None):
             items += [s for s in flatten(e[f]) if s and s.strip()]
     items += [s for s in flatten(wa or []) if s.strip()]
     return [(s, {x[2] for x in dates_in(s)}, keys_in(s)) for s in items]
+
+
+def as_final(e, wa, day, fam):
+    """[(field, line)] of the micro, micro_recap and WA lines that give a result of this day and specimen family with no
+    word that it is unfinished ("prelim", "(not signed off ...)", "(unsigned)", pending, "not out")."""
+    open_ = lambda t: UNSIGNED.search(t) or re.search(r"\bpend|\bnot out\b|\bso far\b", t, re.I)
+    lines = [("micro", x) for x in e.get("micro") or []] + [("micro_recap", e.get("micro_recap") or "")] + \
+            [("WA", x) for x in wa or [] if isinstance(x, str)]
+    # a micro line is one culture, its tag closes the line; on a card line each result carries its own ("all unsigned": every one)
+    return [(f, x) for f, x in lines if not re.search(r"\ball (?:unsigned|prelim)", x, re.I) and not (f == "micro" and open_(x))
+            and any(day in c and family(c) == fam and not open_(c) for c in re.split(r"[;|]", x))]
 
 
 def near(d, year=2026):
@@ -261,8 +276,11 @@ def run(a):
     if a.cultures and os.path.exists(a.cultures):
         cx = json.load(open(a.cultures, encoding="utf-8"))
         seen = set()
+        fam_day = lambda sp: (str(sp.get("mrn") or ""), sp.get("collected"), sp.get("specimen_short"))
+        signed = {fam_day(sp) for sp in cx.get("specimens") or [] if sp.get("final")}
         for sp in cx.get("specimens") or []:
-            if not sp.get("final"):
+            if not sp.get("final") and (sp.get("source") != "Daily Cultures Archive" or not sp.get("collected")
+                                         or sp.get("specimen_short") in (None, "", "other") or fam_day(sp) in signed):
                 continue
             pid = next((p["pid"] for p in pats if (sp.get("mrn") and str(p.get("mrn")) == str(sp["mrn"]))
                         or same_person(p.get("name"), sp.get("patient"))), None)
@@ -275,6 +293,19 @@ def run(a):
                 if col < (dt.date.fromisoformat(adm) - dt.timedelta(days=3)).isoformat():
                     continue          # an earlier admission: carried by the BM rule, not checked here
             elif re.match(r"\d{4}-\d\d-\d\d", col) and col < (t0 - dt.timedelta(days=45)).isoformat():
+                continue
+            if not sp.get("final"):   # no sign-off in the archive: never written as final (28.12.2026)
+                for f, x in as_final(S.get(pid) or {}, WA.get(pid), ddmm(col[8:10], col[5:7]), sp.get("specimen_short")):
+                    if (pid, f, x) in seen:   # the line named once
+                        continue
+                    seen.add((pid, f, x))
+                    n["checked"] += 1
+                    why = waived(pid, x, WV)
+                    n["waived" if why else "missed"] += 1
+                    if not why:
+                        kinds["prelim culture as final"] = kinds.get("prelim culture as final", 0) + 1
+                    rows.append({"pid": pid, "kind": "prelim culture as final", "src": f, "text": x, "waived": why,
+                                 "date": ddmm(col[8:10], col[5:7]), "keys": ["not signed off", "unsigned", "prelim"]})
                 continue
             orgw = set()
             for o in sp.get("organisms") or []:

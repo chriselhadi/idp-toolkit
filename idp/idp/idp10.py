@@ -467,7 +467,7 @@ def cmd_evolve(a):
 
 
 # ------------------------------------------------------------------ discharge register
-ABX_SPLIT = re.compile(r"^(?P<drug>\S+)(?P<rest>.*?)(?P<segs>(?:,? ?(?:x1 )?~?\d\d/\d\d-?(?:~?\d\d/\d\d)?|,? ?\?-)+)(?: \((?P<note>.*)\))?$")
+ABX_SPLIT = re.compile(r"^(?P<drug>\S+)(?P<rest>.*?)(?P<segs>(?:,? ?(?:x1 )?~?\d\d/\d\d-?(?:~?\d\d/\d\d)?|,? ?\?-(?:~?\d\d/\d\d)?)+| OFF)(?: \((?P<note>.*)\))?$")
 
 
 def abx_row(line):
@@ -479,14 +479,16 @@ def abx_row(line):
     m = ABX_SPLIT.match(line)
     if not m:
         return line, "", "", ""
-    segs = re.findall(r"(x1 )?(~?\d\d/\d\d)(-?)(~?\d\d/\d\d)?|\?-", m.group("segs"))
+    if m.group("segs").strip() == _dm.OFF:
+        return (m.group("drug") + m.group("rest")).strip(), "", _dm.OFF, m.group("note") or ""
+    segs = re.findall(r"(x1 )?(~?\d\d/\d\d)(-?)(~?\d\d/\d\d)?|\?-(~?\d\d/\d\d)?", m.group("segs"))
     first = segs[0] if segs else None
     last = segs[-1] if segs else None
     start = (first[1] if first and first[1] else "?")
     if last and last[0]:
         end = last[1]
-    elif last and last[3]:
-        end = last[3]
+    elif last and (last[3] or last[4]):
+        end = last[3] or last[4]
     elif last and last[2] == "-":
         end = "Ongoing at discharge"
     else:
@@ -528,7 +530,7 @@ def rows_from_state(pid, rec, today):
     for k, (kind, line) in enumerate(cultures):
         if kind == "micro":
             d, spec, res = micro_row(line)
-            rows[k][28] = (d + " " + spec).strip(); rows[k][29] = "Preliminary" if "prelim" in res else "Final"; rows[k][30] = res; rows[k][31] = "-"
+            rows[k][28] = (d + " " + spec).strip(); rows[k][29] = "Preliminary" if _dm.UNSIGNED.search(res) else "Final"; rows[k][30] = res; rows[k][31] = "-"
         else:
             rows[k][28] = line; rows[k][29] = "Pending at discharge"
     return rows
