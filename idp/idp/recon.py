@@ -172,12 +172,37 @@ R_MEMBER = re.compile(r"(possibly gone|discharged|passed away|deceased|\bdied\b|
                       r"new by standing|off the census|off.list|left the AS list|no ID consult|still listed|room unresolved|"
                       r"\bfollowed\b|\bremove\b|(conflicting|different|two|wrong|duplicate) MRNs?|MRNs? (differ|conflict|mismatch)|"
                       r"duplicate (pid|patient|record|admission)|same (person|patient)|still on (the )?(ID )?list)", re.I)
-# a missing MRN is never asked for nor mentioned in the email (Chris 28.12.2026): the aside is taken out of an item, and
-# an item that is about it goes to the run log; two MRNs that differ stay a question (R_MEMBER)
+# a missing MRN is never asked for nor mentioned in the email (Chris 28.12.2026): the mention is taken out and the item
+# stays; an item with nothing else in it goes to the run log. Two MRNs that differ stay a question (R_MEMBER)
 _NO_MRN = (r"(?:MRNs?:? ?(?:\?|(?:is |are |was |were )?(?:missing|unknown|blank|empty|not (?:known|given|stated|recorded|on file|found|available)))"
-           r"|(?:no|missing|unknown|blank|without (?:an? )?)\s?MRNs?(?! (?:conflict|match|clash|change)))")
-R_NO_MRN = re.compile(r"(?<!\w)" + _NO_MRN + r"(?!\w)|\basks? (?:for )?(?:the|an?|his|her|their) MRNs?\b", re.I)
-MRN_ASIDE = re.compile(r"\s*\(" + _NO_MRN + r"\)|(?:(?:,| but| and| with| has)+ " + _NO_MRN + r"| without an? MRN)(?=[,:;.)]|$)", re.I)
+           r"|(?:no|missing|unknown|blank|without (?:an? )?)\s?MRNs?(?! (?:conflict|match|clash|change))"
+           r"|asks? (?:for )?(?:the|an?|his|her|their) MRNs?)")
+R_NO_MRN = re.compile(r"(?<!\w)" + _NO_MRN + r"(?!\w)", re.I)
+MRN_ASIDE = re.compile(r"\s*\(" + _NO_MRN + r"\)|(?:,?\s*\b(?:but|and|with|has|have|the|his|her|their|its|an?)\b(?=\s)|,)*\s*(?<!\w)" + _NO_MRN
+                       + r"(?!\w)(?:\s+(?:for|of|and|but|so)\b)?", re.I)
+# words that say nothing beyond "the MRN is missing": names, rooms and pids are left out by their form
+MRN_FILLER = set("""a an and are as at be been both but by can could did do does for from had has have he her his how i in is it its me need
+needs needed no not of on one or our please she that the their there these they this those to two was we were what where which who will
+with yet you your ask asks asked confirm check add give given send tell fill find found know known look missing unknown blank empty
+written stated recorded register registers record records row rows block blocks cell cells column field file sheet list feed log entry
+patient patients earlier older verification gemini review run date finding findings still also only so""".split())
+
+
+def strip_mrn(t):
+    """t without any mention of a missing MRN."""
+    if not R_NO_MRN.search(t or ""):
+        return t
+    t = MRN_ASIDE.sub(lambda m: "" if m.group(0).lstrip().startswith("(") or m.end() == len(t) or t[m.end()] in ",:;.?!)" else " ", t)
+    return re.sub(r"\s+([,:;.?!])", r"\1", re.sub(r"([:;.?!]) ?[,;:]", r"\1", re.sub(r"\s{2,}", " ", t))).strip(" ,;")
+
+
+def mrn_only(t):
+    """True when t mentions a missing MRN and says nothing else (the run's own reply is not read)."""
+    b = re.sub(r"^\[\w+\]\s*", "", without_reply(t))
+    return bool(R_NO_MRN.search(b)) and not [w for w in re.findall(r"[A-Za-z][\w'/-]*", strip_mrn(b))
+                                             if w.lower() not in MRN_FILLER and not re.search(r"\d", w) and not w[0].isupper()]
+
+
 R_ORPHAN = re.compile(r"\borphan\b", re.I)
 R_CLINICAL = re.compile(r"(conflict|\bvs\.?\b|not applied|refused|disagree|dispute|to verify|we don't agree)", re.I)
 ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout)"),
@@ -194,17 +219,18 @@ def run_item_route(t):
     when technical words are there too: the card check decides), technical, orphan (technical); else NEEDS YOU. A cards route is only kept when the item is on a card (recon main)."""
     if re.match(r"\(late \d{1,2}/\d{1,2}\)\s*\[note\]", t, re.I):
         return "note", t   # history, whatever words it holds; text left as written, so its key is unchanged
-    t = MRN_ASIDE.sub("", t)
+    raw, only, t = t, mrn_only(t), strip_mrn(t)
     m = re.match(r"^\[(\w+)\]\s*", t)
     tag = m.group(1).lower() if m and m.group(1).lower() in TAGS else None
     if tag:
         t = t[m.end():].strip()
     if R_CHAIN.search(t) or R_ANSWER.search(t) or R_MEMBER.search(t):
         return "need", t
-    if R_NO_MRN.search(t):
-        return "note", t
+    log = re.sub(r"^\[\w+\]\s*", "", raw) if tag else raw   # the run log keeps the text as written
+    if only:
+        return "note", log
     if tag:
-        return TAGS[tag], t
+        return TAGS[tag], log if TAGS[tag] == "note" else t
     for rx, route in ((R_CULTURE, "cards_culture"), (R_GEMINI, "gemini"), (R_CLINICAL, "cards_clinical"),
                       (R_TECH, "note"), (R_ORPHAN, "note")):
         if rx.search(t):
@@ -615,8 +641,10 @@ def main():
             k = item_key(scope, kind + "#", text + k)
         seen.add(k)
         route = route or ROUTE_OF_KIND.get(kind, "need")
-        if route == "gemini" and R_NO_MRN.search(text):
+        if route == "gemini" and mrn_only(text if statement is None else statement):
             route = "note"
+        elif route in ("need", "gemini"):
+            show = strip_mrn(show or text)
         h = hold_id(scope, kind, hold if hold is not None else text) if route == "gemini" else None
         # a dispute by Gemini's side only: the run's reply ("; Claude: Gemini partly right") never makes one
         dispute = route == "gemini" and (kind == "review" or (kind == "run_item" and R_DISPUTE.search(without_reply(text))))
@@ -1022,9 +1050,6 @@ def main():
             vit = {"checked": False, "why": "vital cultures check failed (%s: %s)" % (e.__class__.__name__, str(e)[:120]),
                    "lines": [], "seen": 0, "on_record": 0}
             print("WARN " + vit["why"])
-    for x in need:
-        if R_NO_MRN.search(x["text"]):
-            print("WARN NEEDS YOU item %d mentions a missing MRN: reword it in out/run_items.txt" % x["n"])
     d = dt.date.fromisoformat(today).strftime("%d.%m.%Y")
     lines = ["ID Reconciliation %s" % d, "", "NEEDS YOU (%d)" % len(need)]
     lines += ["%d. %s [%s]" % (x["n"], x["text"], x["key"]) for x in need] or ["none"]

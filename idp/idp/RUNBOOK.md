@@ -1421,8 +1421,11 @@ its Status, so the AMS app and Gemini link a patient's earlier stays and merged 
   "No sign-off" is preliminary, anything else final. Read `'Finalised results'!A1:U5000`. The packets say `OPEN ... prelim`,
   Feed Cultures says `Not final, latest dd/mm/yy`; post compares every cell, so rows written Final before are rewritten on
   the next run, each with its Feed Changes row. In Feed Micro, the register rows and the AMS rows a micro line tagged
-  `(not signed off ...)`, `(unchanged since ...)`, `(unsigned)` or `prelim` is Preliminary. The coverage gate stops build
-  (`prelim culture as final`) on a micro, micro_recap or WA line that gives such a culture without one of these words.
+  `(not signed off ...)`, `(unchanged since ...)`, `(unsigned)` or `prelim` is Preliminary. The coverage gate asks for each
+  such culture (`preliminary culture`: a micro line with one of these words or "no ID", or a pending) and stops build
+  (`prelim culture as final`) on a micro, micro_recap or WA line that gives it without one: on a card line each part
+  between `|` or `;` carries its own word, or the line closes with one `(unsigned)`. The collection date counts, never the
+  date in `(final dd/mm)`. Beside a signed off culture of the same day and site, only a line naming its own organism counts.
 - **Mixed results.** The Feed Cultures summary of a partly positive result gives its positive parts first, never "negative".
   The cards print micro_recap, updates and WA lines as written: a positive and a negative result in one comma list there
   is a validate_synth WARN (`mixed result`).
@@ -1430,8 +1433,9 @@ its Status, so the AMS app and Gemini link a patient's earlier stays and merged 
   or off with no date: `Valac PO BID OFF (never started)`; the cards print `Valac PO OFF`, the Feed End `OFF`, Running N. An
   open `?-` whose note says never started, not given, stopped, withheld or on hold is a validate_synth ERROR, unless the
   drug is standing on today's AS list.
-- **checks_R.** A bracketed date or room number is no dose (`is_room`); a round number, or a drug or dose word before the
-  bracket, still fails.
-- **Missing MRNs.** Never mentioned in the reconciliation email: "(MRN ?)" and the like are taken out of an item, an item
-  about a missing MRN goes to the run log. MRNs that differ stay a question.
+- **checks_R.** A bracketed date or room number is no dose (`is_room`): a census room
+  (`census.json` beside the file) that is no round number, a room word before it, a lettered room beside it, or a census
+  name after it. A drug or dose word before the bracket still fails.
+- **Missing MRNs.** Never mentioned in the reconciliation email: the mention is taken out of an item and the item
+  stays; an item with nothing else in it goes to the run log. A Gemini item is judged without the run's own reply. MRNs that differ stay a question.
 - Tests: `tests/test_prelim_off_mrn.py` (in run_e2e.sh).

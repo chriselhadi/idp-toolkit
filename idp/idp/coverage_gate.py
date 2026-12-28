@@ -12,8 +12,9 @@ im_detail, steroids, devices, logs, WA lines) or carry a waiver:
   - each dated fragment (text from a dd/mm date to the next date) dated today or in the last --days days in the
     ward-doc lines of out/day_updates.txt (today and the --days days before) and in the patient's app write-up (service list `handoff`);
   - each final culture row of a census patient in out/cultures.json (screens and negatives included).
-A culture row the archive holds with no sign-off (not final) is checked the other way (28.12.2026): a micro, micro_recap
-or WA line that gives it with no "not signed off", "unsigned", "prelim" or pending word is a MISS (WAIVED works too).
+A culture row the archive holds with no sign-off (28.12.2026) must appear too, as a micro line with a word that it is
+unfinished ("not signed off", "prelim", "no ID" ...) or a pending; a micro, micro_recap or WA line that gives it without
+one is a MISS of its own (as_final; WAIVED works too).
 Matching is tolerant: a fragment is covered when one rendered item carries its date (any dd/mm form) and one of its
 key nouns (specimen, organism, drug, imaging, procedure, event; abbreviations folded: blood=BCx, urine=UCx ...), or
 when one item carries half or more of its key nouns. A fragment without any key noun is not clinical and is skipped.
@@ -28,8 +29,7 @@ or with --warn-only "COVERAGE WARN: m missed (...)" (exit 0).
 import argparse, datetime as dt, importlib.util, json, os, re, sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from cultures import family  # noqa: E402
-from datamodel import UNSIGNED  # noqa: E402
+from datamodel import GREW, UNSIGNED  # noqa: E402
 
 DATE = re.compile(r"(?<![\d/.])(\d{1,2})[/.](\d{1,2})(?:[/.](?:\d{4}|\d{2}))?(?![\d])|(?<!\d)(20\d\d)-(\d\d)-(\d\d)(?!\d)")
 # key nouns -> canonical token (several spellings fold to one)
@@ -138,15 +138,62 @@ def entry_items(e, wa=None):
     return [(s, {x[2] for x in dates_in(s)}, keys_in(s)) for s in items]
 
 
-def as_final(e, wa, day, fam):
-    """[(field, line)] of the micro, micro_recap and WA lines that give a result of this day and specimen family with no
-    word that it is unfinished ("prelim", "(not signed off ...)", "(unsigned)", pending, "not out")."""
-    open_ = lambda t: UNSIGNED.search(t) or re.search(r"\bpend|\bnot out\b|\bso far\b", t, re.I)
-    lines = [("micro", x) for x in e.get("micro") or []] + [("micro_recap", e.get("micro_recap") or "")] + \
-            [("WA", x) for x in wa or [] if isinstance(x, str)]
-    # a micro line is one culture, its tag closes the line; on a card line each result carries its own ("all unsigned": every one)
-    return [(f, x) for f, x in lines if not re.search(r"\ball (?:unsigned|prelim)", x, re.I) and not (f == "micro" and open_(x))
-            and any(day in c and family(c) == fam and not open_(c) for c in re.split(r"[;|]", x))]
+# the words that name a specimen on a card, by cultures.family (a screen by its site)
+SPEC_WORDS = {"blood": r"BCx|blood (?:cx|cultures?)", "urine": r"UCx|urine(?: cx| cultures?)?", "csf": r"CSF(?: cx)?", "stool": r"stool(?: cx)?|SS",
+              "respiratory": r"Sp(?:Cx|x)|DTA|BAL|ETA|sputum(?: cx)?|tracheal(?: aspirate)?|bronch\w*",
+              "catheter": r"(?:art(?:erial)? )?(?:line )?(?:cath(?:eter)?|midline)(?: tip)?(?: cx)?|(?:line )?tip(?: cx)?|KT",
+              "wound": r"wound(?: swab| cx)?|(?:pus )?swab|pus|abscess|tissue|bone|biopsy", "fluid": r"PF|pleural|ascit\w+|drain|(?:\w+ )?fluid|synovial|perit\w+",
+              "rectal": r"RS|rectal|screens?", "nasal": r"NS|nasal|nose|nares|screens?", "axilla": r"AxS|axilla\w*|screens?", "screen": r"screens?|throat|MDRO"}
+OPEN_WORD = re.compile(UNSIGNED.pattern + r"|\bpend|\bnot out\b|\bso far\b|\bno (?:Gram or )?organism written\b|\bnothing written\b", re.I)
+RESULT = re.compile(r"(?i:\b(?:neg\w*|no growth|no organisms?|normal flora|pos|positive|grew|col)\b)")
+TAG_DATE = re.compile(r"\((?:final|not signed off|unchanged|latest)[^()]*\)|\b(?:final|latest|since|until|grew|flagged(?: pos)?|updated)(?: on)? \d{2}/\d{2}", re.I)
+
+
+def spec_site(sp):
+    """cultures.family of a culture row, a screen by its site; "" when no card word names it."""
+    f, s = sp.get("specimen_short") or "", (sp.get("specimen") or "").lower()
+    if f == "screen":
+        f = "rectal" if "rectal" in s else "nasal" if re.search("nas|nose|nares", s) else "axilla" if re.search(r"axil|\bing", s) else f
+    return f if f in SPEC_WORDS else ""
+
+
+def growth(sp):
+    """What a culture row grew: organism words, else its Gram or yeast keys."""
+    org = " ".join(o if isinstance(o, str) else o.get("name", "") for o in sp.get("organisms") or [])
+    words = {w for w in re.findall(r"[a-z]{4,}", org.lower()) if w not in ORG_GENERIC}
+    return words or keys_in(sp.get("result") or "") & {"gnb", "gpc", "yeast"}
+
+
+def gives(text, grown):
+    return bool(grown) and (org_hit(grown, text) or bool(grown & keys_in(text)))
+
+
+def as_final(e, wa, day, site, only=None):
+    """[(field, line)] of the micro, micro_recap and WA lines that give the result of the culture collected on `day` (dd/mm)
+    at `site` with no word that it is unfinished (OPEN_WORD). A micro line is one culture: its leading date, its tag anywhere.
+    On a card line the specimen and the day stand together ("BCx 03/09", "BCx 02/09 + 03/09", "03/09 BCx") and each part
+    between ";" and "|" carries its own tag, unless the line closes with "(unsigned)" or says "all prelim" (spec 6.2).
+    only: with a signed off culture of the same day and site, just the lines that give one of these organisms."""
+    word, out = SPEC_WORDS[site], []
+    at = re.compile(r"(?<!\w)(?i:%s)(?!\w)(?:[\w .()+/-]|(?<=\d), ?(?=\d)){0,40}?(?<![\d/])%s(?![\d/])|(?<![\d/])%s (?:[\w-]+(?: \+)? ){0,2}?(?i:%s)(?!\w)"
+                    % (word, day, day, word))
+    for x in e.get("micro") or []:
+        m = re.match(r"(?:prior(?: adm)? )?(\d{2}/\d{2}) (.*)", x)
+        if m and m.group(1) == day and not OPEN_WORD.search(x) and (only is None or gives(x, only)):
+            # the specimen words come before the result: "Pus swab GNB, also in the BCx bottle" is no blood culture
+            heads = [re.split(r"[,(]|\b(?:few|rare|num\w*|under|no|lactose\S*|MRSA|MSSA|[A-Z]\. ?[a-z]{3,})\b", c, maxsplit=1)[0] if site not in
+                     ("rectal", "nasal", "axilla") else re.split(r"\b(?:neg|pos|no)\b", c, maxsplit=1)[0] for c in m.group(2).split("; ")]
+            if any(re.search(r"(?<!\w)(?i:%s)(?!\w)|^(?i:%s)\b" % (word, site), h) for h in heads):
+                out.append(("micro", x))
+    for f, x in [("micro_recap", e.get("micro_recap") or "")] + [("WA", x) for x in wa or [] if isinstance(x, str)]:
+        if re.search(r"\(unsigned\)\W*$|\ball (?:unsigned|prelim)", x, re.I):
+            continue
+        for c in re.split(r"[;|]", x):
+            m = at.search(TAG_DATE.sub(" ", c))
+            if m and not OPEN_WORD.search(c) and (RESULT.search(c) or GREW.search(c)) and (only is None or gives(c, only)):
+                out.append((f, x))
+                break
+    return out
 
 
 def near(d, year=2026):
@@ -276,11 +323,13 @@ def run(a):
     if a.cultures and os.path.exists(a.cultures):
         cx = json.load(open(a.cultures, encoding="utf-8"))
         seen = set()
-        fam_day = lambda sp: (str(sp.get("mrn") or ""), sp.get("collected"), sp.get("specimen_short"))
-        signed = {fam_day(sp) for sp in cx.get("specimens") or [] if sp.get("final")}
+        fam_day = lambda sp: (str(sp.get("mrn") or ""), sp.get("collected"), spec_site(sp))
+        signed = {}   # what the signed off cultures of a patient, day and site grew
         for sp in cx.get("specimens") or []:
-            if not sp.get("final") and (sp.get("source") != "Daily Cultures Archive" or not sp.get("collected")
-                                         or sp.get("specimen_short") in (None, "", "other") or fam_day(sp) in signed):
+            if sp.get("final"):
+                signed.setdefault(fam_day(sp), set()).update(growth(sp))
+        for sp in cx.get("specimens") or []:
+            if not sp.get("final") and (sp.get("source") != "Daily Cultures Archive" or not sp.get("collected")):
                 continue
             pid = next((p["pid"] for p in pats if (sp.get("mrn") and str(p.get("mrn")) == str(sp["mrn"]))
                         or same_person(p.get("name"), sp.get("patient"))), None)
@@ -294,8 +343,10 @@ def run(a):
                     continue          # an earlier admission: carried by the BM rule, not checked here
             elif re.match(r"\d{4}-\d\d-\d\d", col) and col < (t0 - dt.timedelta(days=45)).isoformat():
                 continue
-            if not sp.get("final"):   # no sign-off in the archive: never written as final (28.12.2026)
-                for f, x in as_final(S.get(pid) or {}, WA.get(pid), ddmm(col[8:10], col[5:7]), sp.get("specimen_short")):
+            prelim, beside = not sp.get("final"), signed.get(fam_day(sp))
+            only = None if beside is None else growth(sp) - beside
+            if prelim and spec_site(sp):   # no sign-off in the archive: never written as final (28.12.2026)
+                for f, x in as_final(S.get(pid) or {}, WA.get(pid), ddmm(col[8:10], col[5:7]), spec_site(sp), only):
                     if (pid, f, x) in seen:   # the line named once
                         continue
                     seen.add((pid, f, x))
@@ -306,7 +357,7 @@ def run(a):
                         kinds["prelim culture as final"] = kinds.get("prelim culture as final", 0) + 1
                     rows.append({"pid": pid, "kind": "prelim culture as final", "src": f, "text": x, "waived": why,
                                  "date": ddmm(col[8:10], col[5:7]), "keys": ["not signed off", "unsigned", "prelim"]})
-                continue
+            kind = "preliminary culture" if prelim else "final culture"
             orgw = set()
             for o in sp.get("organisms") or []:
                 orgw |= {w for w in re.findall(r"[a-z]{4,}", o.lower()) if w not in ORG_GENERIC}
@@ -315,7 +366,7 @@ def run(a):
                 if not last or last < (t0 - dt.timedelta(days=3)).isoformat():
                     continue
             spec = keys_in(sp.get("specimen_short") or "") | keys_in(sp.get("specimen") or "")
-            k = (pid, col, tuple(sorted(spec)), tuple(sorted(orgw)))
+            k = (pid, col, prelim, tuple(sorted(spec)), tuple(sorted(orgw)))
             if k in seen:
                 continue
             seen.add(k)
@@ -327,20 +378,24 @@ def run(a):
             text = "%s %s %s: %s" % (col, sp.get("specimen") or "", sp.get("sid") or "", ", ".join(sp.get("organisms") or []) or (sp.get("result") or "")[:80])
             n["checked"] += 1
             items = ITEMS.get(pid) or []
+            if prelim and (beside is None or only):   # it must appear, and as unfinished
+                e_ = S.get(pid) or {}
+                items = [(s, {x[2] for x in dates_in(s)}, keys_in(s)) for s in
+                         [x for x in e_.get("micro") or [] if OPEN_WORD.search(x)] + list(e_.get("pendings") or [])]
             if orgw:
                 ok = any(ds & dates and org_hit(orgw, s) for s, ds, ks in items) or any(
                     len(orgw) >= 2 and org_hit(orgw, s, need_all=True) and spec & ks for s, ds, ks in items)
             else:
-                ok = any(ds & dates and ks & (spec | {"neg", "growth"}) for s, ds, ks in items)
+                ok = any(ds & dates and ks & (spec if prelim and spec else spec | {"neg", "growth"}) for s, ds, ks in items)
             if ok:
                 n["covered"] += 1; continue
             need = sorted(orgw) if orgw else sorted(spec | {"neg", "growth"})
             why = waived(pid, text, WV)
             if why:
-                n["waived"] += 1; rows.append({"pid": pid, "kind": "final culture", "src": sp.get("source"), "text": text, "waived": why})
+                n["waived"] += 1; rows.append({"pid": pid, "kind": kind, "src": sp.get("source"), "text": text, "waived": why})
                 continue
-            n["missed"] += 1; kinds["final culture"] = kinds.get("final culture", 0) + 1
-            rows.append({"pid": pid, "kind": "final culture", "src": sp.get("source"), "text": text, "date": sorted(dates), "keys": need})
+            n["missed"] += 1; kinds[kind] = kinds.get(kind, 0) + 1
+            rows.append({"pid": pid, "kind": kind, "src": sp.get("source"), "text": text, "date": sorted(dates), "keys": need})
     detail = ", ".join("%s %d" % kv for kv in sorted(kinds.items())) or "none"
     if n["missed"] == 0:
         summary = "COVERAGE OK: %d checked, %d covered, %d waived, 0 missed" % (n["checked"], n["covered"], n["waived"])

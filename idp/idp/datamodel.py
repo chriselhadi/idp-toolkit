@@ -247,8 +247,21 @@ def parse_issue(text, ref):
 
 
 # the tags of an unfinished result: "prelim", "(not signed off, latest dd/mm)", "(unchanged since dd/mm)", "(unsigned)"
-UNSIGNED = re.compile(r"\bprelim|\bnot signed off\b|\bunchanged since\b|\bunsigned\b", re.I)
-MIXED = re.compile(r"(?<!false )\bpos(?:itive)?\b|\bgrew\b|\d/\d+ neg\b", re.I)   # a "neg" beside one of these is not the whole result
+UNSIGNED = re.compile(r"\bprelim|\bnot signed off\b|\bunchanged since\b|\bunsigned\b|\bno ID\b|"
+                      r"\bno (?:species|organism) yet\b|\bspecies not out\b", re.I)
+MIXED = re.compile(r"(?<!false )\bpos(?:itive)?\b|\bgrew\b|(?<![\d/])(?:1/[2-6]|2/[3-6]|3/[4-6]) neg\b", re.I)   # a "neg" beside one of these is not the whole result
+GREW = re.compile(r"\b(?:[A-Z]\. ?(?!diff)[a-z]{4,}|(?i:ESBL|AmpC|CRE|CRPA|CRAB|MRSA|MSSA|VRE|CoNS|GNB|GNR|GPC|GPB|yeast|candida|klebsiella|"
+                  r"staph\w*|strep\w*|entero\w+|pseudomonas|acinetobacter|serratia|proteus))\b|\w\+(?!\w)")
+
+
+def partly_positive(text):
+    """True when a result text with a "neg" in it also gives a positive result: "RS ESBL+, CRE neg", "K. pneumo, AFB smear
+    neg", "CoNS 1/2, 1/2 neg"; not "neg x2", "2/2 neg", "MRSA screen neg" or "lactose-negative GNB"."""
+    from vital import DESCRIPTOR
+    t = DESCRIPTOR.sub(" ", text)
+    return bool(MIXED.search(t)) or any(GREW.search(p) and not re.search(r"\bneg|\bno growth\b", p, re.I) for p in re.split(r"[,;|]", t))
+
+
 MICRO_STATUS = [
     ("pending", re.compile(r"\bpend", re.I)),
     ("prelim", re.compile(UNSIGNED.pattern + r"|\bGram\b|\bflagged\b|\bID pending|\bAST pending", re.I)),
@@ -278,7 +291,7 @@ def parse_micro(text, ref):
     for status, rx in MICRO_STATUS:
         if status == "negative":
             from vital import DESCRIPTOR   # "lactose-negative GNB" is no negative result
-            if MIXED.search(rec["result"]) or not rx.search(DESCRIPTOR.sub(" ", rec["result"])):
+            if partly_positive(rec["result"]) or not rx.search(DESCRIPTOR.sub(" ", rec["result"])):
                 continue
         if rx.search(rec["result"]):
             rec["status"] = status

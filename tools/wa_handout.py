@@ -199,7 +199,9 @@ def on_line(e, today_iso, warn=None, lines=None):
             if warn is not None:
                 warn.append("course end date not readable, shown plain (check the dates): " + ab)
             end = None
-        rows.append((start.isoformat() if start else "9999", k, "~%s~" % txt if end and end < ref else txt))
+        # closed the day it starts, today, and no single dose: never started (28.12.2026)
+        never = start == end == ref and not re.search(r"\bx1 ", m.group("segs"))
+        rows.append((start.isoformat() if start else "9999", k, "~%s~" % txt if end and (end < ref or never) else txt))
     rows.sort()
     return "On: " + ("; ".join(t for _a, _k, t in rows) if rows else "none")
 

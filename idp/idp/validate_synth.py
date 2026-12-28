@@ -224,17 +224,16 @@ def mixed_result_warnings(mod):
     """Chris 28.12.2026: 'BCx GNB, UCx yeast, both lactose neg' or 'RS ESBL, NS neg' reads as all negative on the cards,
     which print these texts as written. Advisory WARN: a positive and a negative result in one comma list of a
     micro_recap, update or WA line (parts between ';' and '|' are read apart)."""
-    from coverage_gate import keys_in
+    from datamodel import partly_positive
     from vital import DESCRIPTOR
-    neg = re.compile(r"\bneg(ative)?\b", re.I)
     out = []
     for pid, e in (getattr(mod, "SYNTH", {}) or {}).items():
         e = e if isinstance(e, dict) else {}
         for x in [e.get("micro_recap"), *(e.get("updates") or []), *((getattr(mod, "WA", {}) or {}).get(pid) or [])]:
             for cl in re.split(r"[;|]", x) if isinstance(x, str) else []:
-                parts = DESCRIPTOR.sub(lambda m: m.group(0) if " " in m.group(0) else " ", cl).split(",")
-                pos = [p for p in parts if not neg.search(p) and (re.search(r"\b(pos|grew)\b", p) or any(k.startswith("org:") or k in ("gnb", "gpc", "yeast") for k in keys_in(p)))]
-                if pos and any(neg.search(p) for p in parts):
+                # "lactose neg" (two words) reads as a result, "lactose-negative" as a name
+                bare = DESCRIPTOR.sub(lambda m: "neg" if " " in m.group(0) else " ", cl)
+                if re.search(r"\bneg(ative)?\b", bare, re.I) and partly_positive(bare):
                     out.append("[note] mixed result: %s: a positive and a negative result in one comma list can read as all negative; "
                                "separate them with ' | ' or ';', the positive first: %s" % (pid, cl.strip()))
     return out
