@@ -69,6 +69,9 @@ old = cultures.read_archive(dump({"values": [r[:17] for r in [HEAD] + ROWS]}, "c
 ok("a_no_stage_column_reads_sign_off", [s["final"] for s in old] == [s["final"] for s in A], old)
 ok("a_blank_sign_off_stays_final", cultures.read_archive(dump({"values": [HEAD[:17], row("9", "Urine", "02/09/2026", "NEG", "No growth", "", "", "")[:17]]},
                                                               "cx_blank.json"), REF)[0]["final"])
+st = lambda sign, stage: cultures.read_archive(dump({"values": [HEAD, row("9", "Urine", "02/09/2026", "", "GNB", "", sign, stage)]}, "cx_stage.json"), REF)[0]["final"]
+ok("a_other_stage_reads_sign_off", not st("No sign-off", "PRELIMINARY") and not st("No sign-off", "PENDING") and st("Final 04/09/2026", "DONE")
+   and st("No sign-off", "FINAL") and not st("Final 04/09/2026", "PRELIM"))
 open(P("cultures.txt"), "w").write("### Cultures 2026-09-04 (x)\n*Micro Digest 04/09/2026*\n*Alpha Tester* (DOB _01/01/1950_ | MRN _100001_ | _X_)\n"
                                    "- [POS] *Sputum* (SID _3_, coll. _01/09_): *_K. pneumoniae_*. Final 04/09\n"
                                    "- [SCREEN +] *Rectal* (SID _7_, coll. _01/09_): ESBL POS; CRE, yeast negative. No sign-off\n")
@@ -157,6 +160,49 @@ def mixed(recap):
 
 ok("b_mixed_line_warned", all(len(mixed(x)) == 1 for x in ("BCx 03/09 GNB, UCx 03/09 GNB, both lactose neg", "RS 03/09 ESBL pos, NS neg", "RS ESBL+, CRE neg", "RS ESBL, CRE neg", "SpCx K. pneumo, AFB smear neg")))
 ok("b_all_neg_quiet", not mixed("BCx 2/2 neg | BCx neg, rpt 26/12 neg"), mixed("BCx 2/2 neg | BCx neg, rpt 26/12 neg"))
+
+def gate1(specimen, short, coll, recap="", wa=(), micro=(), org=(), result=""):
+    """The gate's output with ONE culture on file: a row of the archive with no sign-off."""
+    dump({"specimens": [{**by["1"], "sid": "50", "specimen": specimen, "specimen_short": short, "collected": coll, "organisms": list(org), "result": result}]},
+         "out", "cultures.json")
+    o = gate(list(micro), recap, wa)[1]
+    dump(CX, "out", "cultures.json")
+    ok("a_gate1_ran", "COVERAGE" in o and "Traceback" not in o, o)
+    return "prelim culture as final" in o
+
+
+for nm, a in (("oral_mycosis", ("Mycology, oral", "other", "2026-09-03", "Oral mycosis 03/09 C. albicans S Fluco")),
+              ("mycosis_cx_wa", ("Mycosis (oral)", "other", "2026-09-03", "", ["70M", "Micro: mycosis cx 03/09 S Fluco; BCx neg"])),
+              ("bile", ("Bile", "other", "2026-09-03", "Bile 03/09 E. faecium | BCx 03/09 neg")),
+              ("bile_micro_line", ("Bile", "other", "2026-09-03", "", (), ["03/09 bile E. faecium S Vanco"])),
+              ("minibal", ("BAL", "respiratory", "2026-09-03", "MiniBAL 03/09 P. aeru S Cefe")),
+              ("msu", ("Urine", "urine", "2026-09-03", "MSU 03/09 E. coli")),
+              ("central_line", ("Catheter (central line)", "catheter", "2026-09-03", "Central line 03/09 CoNS")),
+              ("ulcer", ("Pus swab (wound, sacrum)", "wound", "2026-09-03", "Sacral ulcer 03/09 GNB + GPC")),
+              ("other_cultures_open_word", ("Urine", "urine", "2026-09-01", "UCx 01/09 no organisms, 05/09 not out")),
+              ("other_cultures_tag", ("Urine", "urine", "2026-09-01", "UCx 01/09 E. coli, BCx 03/09 GNB prelim")),
+              ("undated", ("Sputum", "respiratory", "2026-09-03", "", ["70M", "Micro: pus 02/09 MSSA, prelim; Spx rare yeast; UCx 05/09 not out"], (), (), "rare yeast")),
+              ("organism_not_listed", ("Blood", "blood", "2026-09-03", "BCx 03/09 Citrobacter S Mero")),
+              ("ng", ("Blood", "blood", "2026-09-03", "BCx 03/09 NG | UCx 02/09 E. coli")),
+              ("gpr", ("Blood", "blood", "2026-09-03", "", ["70M", "Micro: BCx 03/09 GPR; UCx neg"])),
+              ("sterile", ("CSF", "csf", "2026-09-03", "CSF 03/09 sterile")),
+              ("date_list", ("Blood", "blood", "2026-09-03", "BCx 02/09 + 03/09 S. epidermidis | UCx 05/09 not out")),
+              ("joined_specimens", ("Pus", "wound", "2026-09-03", "Pus 03/09 + wound 02/09 GNB | UCx 05/09 not out")),
+              ("final_tag", ("Blood", "blood", "2026-09-03", "BCx 03/09 (final 05/09)"))):
+    ok("a_gate_stops_" + nm, gate1(*a), a)
+for nm, a in (("prose_bleed", ("Blood", "blood", "2026-09-03", "", ["70M", "Hb drop 03/09, blood transfusion", "1. Bleed, blood cx 03/09 before the transfusion"])),
+              ("prose_urine", ("Urine", "urine", "2026-09-03", "", ["70M", "blood in the urine 03/09, wound clean", "Plan: f/u UCx 03/09 with the ward"])),
+              ("part_tag", ("Pus", "wound", "2026-09-03", "Pus 03/09 + wound 02/09 GNB, UCx 02/09 GNB over 100,000 (unsigned) | BCx 01/09 neg")),
+              ("own_open_word", ("Urine", "urine", "2026-09-05", "UCx 01/09 no organisms, 05/09 not out")),
+              ("list_not_out", ("Blood", "blood", "2026-09-03", "", ["70M", "Micro: BCx 03/09 + 04/09, pan cx 05/09, screens not out"])),
+              ("range_so_far", ("Blood", "blood", "2026-09-01", "BCx 01/09-03/09 neg so far, 04/09 + 05/09 not out")),
+              ("sent", ("Blood", "blood", "2026-09-03", "BCx 03/09 sent | UCx 02/09 E. coli")),
+              ("no_result", ("Blood", "blood", "2026-09-03", "UCx 02/09 E. coli | BCx 03/09")),
+              ("undated_other_growth", ("Sputum", "respiratory", "2026-09-03", "Spx normal flora | UCx 02/09 E. coli", (), (), (), "rare yeast")),
+              ("undated_prior", ("Sputum", "respiratory", "2026-09-03", "UCx 02/09 E. coli | prior Spx yeast", (), (), (), "rare yeast")),
+              ("other_specimen_same_day", ("Bile", "other", "2026-09-03", "Oral mycosis 03/09 C. albicans"))):
+    ok("a_gate_no_false_stop_" + nm, not gate1(*a), a)
+
 ok("b_separate_results_quiet", not mixed("BCx 03/09 GNB | UCx 03/09 neg, screens neg; lactose-negative GNB, 100,000 col/ml"), mixed("BCx 03/09 GNB | UCx 03/09 neg, screens neg; lactose-negative GNB, 100,000 col/ml"))
 
 # ------------------------------------------------------------------ C
@@ -164,10 +210,11 @@ checks_R.load_census(W)   # census.json: one patient, Alpha Tester in 706
 for t in ("(750 Twice Daily)", "(300 Every Morning)", "Zinnat (500 Twice Daily)", "Unasyn (750 Twice Daily)", "Zinnat (735)", "(735 Twice Daily)", "(735)",
           "(500 With Food)", "(250 Beta Other)"):
     ok("c_dose_words_" + "".join(c for c in t if c.isalnum()), checks_R.text_fails(t, "x"), t)
-for t in ("rows (712 and CSU2A today)", "seen in (706)", "(706 Alpha Tester)", "on file (2026-12-26)", "in room (500)", "(250 Alpha Tester)", "(411, 251B)"):
+for t in ("rows (712 and CSU2A today)", "seen in (706)", "(706 Alpha Tester)", "on file (2026-12-26)", "in room (500)", "(250 Alpha Tester)", "(411, 251B)", "Alpha Tester (706)", "Alpha Tester: (706)",
+          "seen in (706) today"):
     ok("c_no_dose_" + "".join(c for c in t if c.isalnum()), checks_R.text_fails(t, "x") == [], checks_R.text_fails(t, "x"))
 for t in ("(500 mg)", "(1000 mg", "(1000 units)", "Vanco (1000)", "Amik (735)", "Amik IV OD (735)", "dose (735)", "(500)", "(500 today)", "(1250)", "(500, 250)",
-          "(706 mg)", "(706 BID)", "(706 proph)", "(706 from 03/09)", "(706 then 500)", "(706 load)", "500 proph", "500 from", "500 then", "500 load"):
+          "Zyvox (706)", "Zyvox: (706)", "Zyvox. (706)", "seen in (706) Zyvox", "Vanco. Seen in (706)", "Mero: in (706)", "(706 mg)", "(706 BID)", "(706 proph)", "(706 from 03/09)", "(706 then 500)", "(706 load)", "500 proph", "500 from", "500 then", "500 load"):
     ok("c_dose_" + "".join(c for c in t if c.isalnum()), checks_R.text_fails(t, "x"), t)
 
 # ------------------------------------------------------------------ D
@@ -177,6 +224,10 @@ for line in (OFF, STOP):
     ok("d_not_running_" + line.split()[0], validate_synth.ABX_RE.match(line) and r["parse_ok"] and not r["running"] and "Ongoing" not in idp10.abx_row(line)[2], r)
 ok("d_rows", idp10.abx_row(OFF) == ("Valac PO BID", "", "OFF", "never started") and idp10.abx_row(STOP) == ("Fluco PO OD", "?", "05/09", "home"), idp10.abx_row(STOP))
 ok("d_ams_never_ongoing", ams_rows.parse_abx(OFF) is None and ams_rows.parse_abx(STOP)["end"] == "05/09" and not ams_rows.parse_abx(STOP)["start"])
+r = ams_rows.parse_abx("Vanco IV q12h ?-05/09, 06/09- (restarted)")
+ok("d_ams_restarted_after_unknown_start", r["start"] == "06/09" and r["open"] and not r["end"], r)
+r = ams_rows.parse_abx("Vanco IV q12h ?-03/09, 04/09-06/09")
+ok("d_ams_restarted_and_closed", (r["start"], r["end"]) == ("04/09", "06/09"), r)
 ok("d_recap", render_wa.rx_short([OFF, STOP, "Mero IV q8h 01/09-"], "2026-09-07") == "Mero 01/09-; Fluco PO ?-05/09; Valac PO OFF")
 fa = [r for r in FD["Feed Antimicrobials"] if r[1] == "Valac"]
 ok("d_feed", fa and fa[0][5:7] == ["OFF", "N"], fa)
@@ -223,17 +274,40 @@ ok("e_aside_taken_out", R("[membership] 706 Alpha Tester (MRN ?): re-add?") == (
    and R("[membership] 706 Alpha Tester, no MRN, discharged?") == ("need", "706 Alpha Tester, discharged?"))
 ok("e_decision_kept_without_the_mention", R("[decision] CSU2A Alpha Tester: a row has the same name but no MRN, so it is not linked: same patient?")
    == ("need", "CSU2A Alpha Tester: a row has the same name, so it is not linked: same patient?"))
-ok("e_missing_goes_to_the_log", [R(x)[0] for x in ("[decision] MRN missing for Alpha Tester: which one?", "[gemini] Verification asks the MRN of two blocks")] == ["note"] * 2)
-for a, b in (("[decision] The MRN is missing and the course of Mero is wrong, stop?", "need"), ("[gemini] Review: MRN blank, the UCx organism is wrong too", "gemini"),
-             ("[gemini] Review: the UCx organism is wrong; Claude: agreed, MRN missing too", "gemini"), ("[membership] MRN unknown for Alpha Tester: discharged?", "need")):
-    r = R(a)
-    ok("e_question_kept_" + a[1:14].replace("] ", "_"), r[0] == b and not recon.R_NO_MRN.search(r[1]) and any(w in r[1] for w in ("Mero", "UCx organism", "discharged?")), r)
+WHO = recon.patient_words(json.load(open(CEN)), {"patients": {"P0002": {"name": "Beta Other", "room": "CSU2A"}}})
+ok("e_patient_words", {"p0001", "alpha", "tester", "706"} in WHO and {"p0002", "beta", "other", "csu2a"} in WHO, WHO)
+# to the run log: nothing but the mention, filler words and the patient's own name, room or pid
+for x in ("[decision] MRN missing for Alpha Tester", "[gemini] Verification asks the MRN of two blocks", "[decision] 706 Alpha Tester P0001: no MRN",
+          "MRN unknown for Beta Other", "The MRN is missing in the register"):
+    ok("e_log_" + "".join(c for c in x if c.isalnum())[:24], R(x, WHO)[0] == "note" and "MRN" in R(x, WHO)[1], R(x, WHO))
+# never to the log: a question mark, a drug, an organism, a bed, a word that is no name of the census, two patients
+KEPT = (("MRN missing: Vanco or Teico for this patient?", "need", "Vanco or Teico for this patient?"),
+        ("MRN blank. Colistin missing from Feed Antimicrobials.", "need", "Colistin missing from Feed Antimicrobials."),
+        ("[gemini] MRN is blank; Klebsiella CRE not in Feed Micro", "gemini", "Klebsiella CRE not in Feed Micro"),
+        ("Alpha Tester has no MRN: add to list?", "need", "Alpha Tester has no MRN: add to list?"),
+        ("Alpha Tester: MRN missing. Bed 712 or 615?", "need", "Alpha Tester: Bed 712 or 615?"),
+        ("Alpha Tester: MRN missing. Bed 712", "need", "Alpha Tester: Bed 712"),
+        ("[decision] MRN missing for Alpha Tester: which one?", "need", "MRN missing for Alpha Tester: which one?"),
+        ("[decision] MRN missing for Gamma Nobody", "need", "MRN missing for Gamma Nobody"),
+        ("[decision] MRN missing for Alpha Other", "need", "MRN missing for Alpha Other"),
+        ("[decision] no MRN, Zavi", "need", "Zavi"),
+        # a mention inside a sentence is left as written, never garbled
+        ("[decision] the census has no MRN for P0001, so the rows were matched by name", "need", "the census has no MRN for P0001, so the rows were matched by name"),
+        ("[membership] MRN unknown for Alpha Tester: discharged?", "need", "MRN unknown for Alpha Tester: discharged?"),
+        ("[decision] The MRN is missing and the course of Mero is wrong, stop?", "need", "the course of Mero is wrong, stop?"),
+        ("[gemini] Review: MRN blank, the UCx organism is wrong too", "gemini", "Review: the UCx organism is wrong too"),
+        ("[gemini] Review: the UCx organism is wrong; Claude: agreed, MRN missing too", "gemini", "Review: the UCx organism is wrong; Claude: agreed"))
+for i, (x, route, text) in enumerate(KEPT):
+    ok("e_kept_%d" % i, R(x, WHO) == (route, text) and R(x)[0] == route, (R(x, WHO), R(x)))
+ok("e_no_census_no_name_to_the_log", R("[decision] MRN missing for Alpha Tester")[0] == "need")
 ok("e_differing_stays", [R(x)[0] for x in ("Two MRNs for Alpha Tester: 1 and 2", "MRNs differ (12 and 13): same patient?", "Alpha Tester (MRN 100001): possibly gone")] == ["need"] * 3)
 rv = [["Date", "pid", "", "", "", "Statement", "", "", "", "", "Escalated"], ["06/09/26", "P0001", "a", "b", "c", "The MRN is missing in the register", "", "", "", "", "Y"]]
 dump({"recon": {"runs": ["2026-09-05", "2026-09-06"], "read": {"review": ["2026-09-05", "2026-09-06"]}, "held": {}}, "patients": {}}, "rs.json")
-open(P("items.txt"), "w").write("[membership] 706 Alpha Tester (MRN ?): re-add?\n[decision] MRN unknown for Alpha Tester\n")
-rc, o = py(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", P("recon.txt"), "--state", P("rs.json"), "--items", P("items.txt"), "--review", dump({"values": rv}, "review.json"))
-t = open(P("recon.txt")).read()
-ok("e_email_has_no_missing_mrn", rc == 0 and "706 Alpha Tester: re-add?" in t and "MRN" not in t and "MRN is missing" in open(P("run_log.txt")).read(), t + o)
+open(P("items.txt"), "w").write("[membership] 706 Alpha Tester (MRN ?): re-add?\n[decision] MRN unknown for Alpha Tester\nMRN blank. Colistin missing from Feed Antimicrobials.\n")
+rc, o = py(os.path.join(I, "recon.py"), "--date", "2026-09-07", "--out", P("recon.txt"), "--state", P("rs.json"), "--census", CEN, "--items", P("items.txt"),
+           "--review", dump({"values": rv}, "review.json"))
+t, lg = open(P("recon.txt")).read(), open(P("run_log.txt")).read()
+ok("e_email_has_no_missing_mrn", rc == 0 and "706 Alpha Tester: re-add?" in t and "MRN" not in t and "MRN is missing" in lg and "MRN unknown for Alpha Tester" in lg, t + o)
+ok("e_email_keeps_the_other_finding", "Colistin missing from Feed Antimicrobials." in t and "Colistin" not in lg, t + lg)
 
 print("PRELIM OFF MRN TESTS OK")

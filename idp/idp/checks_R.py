@@ -39,8 +39,14 @@ def is_room(m):
     or a census room that is no round number (a multiple of 25 or 10, a likely dose). Anything else stays a dose."""
     g = re.fullmatch(r"\(\s*(\d{3})", m.group(0))
     a = ROOM_AFTER.match(m.string, m.end()) if g else None
-    before = re.split(r"[.;:\n]", m.string[max(0, m.start() - 60):m.start()])[-1]
+    before = re.split(r"[;\n]", m.string[max(0, m.start() - 60):m.start()])[-1]   # a drug word counts across "." and ":"
     if not a or DRUG_BEFORE.search(before) or DRUG_BEFORE.search(a.group(0)):
+        return False
+    # a capitalised word that is no census name right before the bracket or right after it ("Zyvox (457)", "(457) Zyvox"),
+    # or a drug word after it: a dose. shortcut: a lower case brand name DRUG_BEFORE lacks still passes, add it there
+    near = re.findall(r"([A-Za-z][\w'-]*)[.:]?\s*$", before) + re.findall(r"^\)\s*([A-Za-z][\w'-]*)", m.string[a.end() - 1:a.end() + 40])
+    if any((w[0].isupper() and not re.fullmatch(r"(?i)rooms?|beds?", w) and not any(w.lower() in n for n in CENSUS["names"])) or DRUG_BEFORE.match(w)
+           for w in near):
         return False
     if a.group("name"):
         return any(set(a.group("name").lower().split()) <= n for n in CENSUS["names"])

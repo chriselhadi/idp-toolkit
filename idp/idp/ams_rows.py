@@ -275,7 +275,7 @@ def parse_abx(line):
         return None
     if re.match(r"\S+(?: \S+){0,2} \?-~?\d", head):   # '?-22/12': stopped, start not known; the date is the end
         ranges[0] = ("", ranges[0][0])
-    start = ranges[0][0]
+    start = next((r[0] for r in ranges if r[0]), "")   # '?-20/12, 24/12-' (restarted): the start that is known
     dash_open = bool(re.search(r"\d{1,2}/\d{1,2}\s*-\s*$", head.strip())) or bool(re.search(r"\d/\d{1,2}-\s*(\(|$)", line))
     end = ranges[-1][1] or ("" if dash_open else (ranges[-1][0] if re.search(r"x1|once", head, re.I) else ""))
     if _dm.dates_only_line(line) != line:

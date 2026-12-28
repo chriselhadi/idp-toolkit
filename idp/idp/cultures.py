@@ -244,7 +244,8 @@ def read_archive(path, ref):
             continue
         coll = day(rec.get("Collected", ""), ref)
         stage = rec.get("Stage", "").upper()
-        final = stage != "PRELIM" if stage else not rec.get("Sign-off", "").lower().startswith("no sign-off")
+        # Stage decides when it reads FINAL or PRELIM; any other value (blank, a typo) leaves it to the Sign-off cell
+        final = stage != "PRELIM" and (stage == "FINAL" or not rec.get("Sign-off", "").lower().startswith("no sign-off"))
         latest = day(rec.get("Last updated", ""), ref)
         out.append({"sid": rec["SID"], "patient": rec.get("Patient", ""), "dob": rec.get("DOB", ""),
                     "mrn": re.sub(r"\D", "", rec.get("MRN", "")), "unit": rec.get("Unit", ""),
