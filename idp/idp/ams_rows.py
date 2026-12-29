@@ -273,7 +273,9 @@ def parse_abx(line):
     ranges = re.findall(r"~?(\d{1,2}/\d{1,2})(?:\s*-\s*(\d{1,2}/\d{1,2})?|\b)", head)
     if not ranges:
         return None
-    start = ranges[0][0]
+    if re.match(r"\S+(?: \S+){0,2} \?-~?\d", head):   # '?-22/12': stopped, start not known; the date is the end
+        ranges[0] = ("", ranges[0][0])
+    start = next((r[0] for r in ranges if r[0]), "")   # '?-20/12, 24/12-' (restarted): the start that is known
     dash_open = bool(re.search(r"\d{1,2}/\d{1,2}\s*-\s*$", head.strip())) or bool(re.search(r"\d/\d{1,2}-\s*(\(|$)", line))
     end = ranges[-1][1] or ("" if dash_open else (ranges[-1][0] if re.search(r"x1|once", head, re.I) else ""))
     if _dm.dates_only_line(line) != line:
@@ -336,7 +338,7 @@ def split_micro(m, today):
     rest = toks[2] if len(toks) > 2 else ""
     spec = next((name for rx, name in SPECIMEN if re.search(rx, spec_tok.lower())), spec_tok)
     low = rest.lower()
-    status = "Pending" if re.search(r"\bpend", low) else "Preliminary" if re.search(r"prelim|gram|flagged", low) else "Final"
+    status = "Pending" if re.search(r"\bpend", low) else "Preliminary" if _dm.UNSIGNED.search(low) or re.search(r"gram|flagged", low) else "Final"
     result = re.sub(r"\b(pending|pend|prelim(inary)?|final)\b[:,]?", "", rest, flags=re.I).strip(" ,;:") or \
         ("Pending" if status == "Pending" else "-")
     result = re.sub(r"\bneg\b", "No growth", result, flags=re.I)
@@ -461,6 +463,8 @@ def refresh(block, p, today, new_entry):
                 if hst is None and a["start"] and not block.cells[i][C_START - 1].strip():
                     block.set(i, C_START, full_date(a["start"], today))
                 continue
+            if not a["start"]:
+                continue  # start not known: closes a row the sheet has, never adds one
             label = " ".join(x for x in (DISPLAY.get(k, a["drug"]), a["route"], a["freq"]) if x)
             new_rows.append((indication(iss.get("dx")), label, full_date(a["start"], today),
                              full_date(a["end"], today) if a["end"] else "Ongoing"))
@@ -766,7 +770,7 @@ def build_items(state, entries, today, fellow, opt):
             sub += "; no change since the sheet"
         elif hit:
             n_changed += 1
-        title = "%s  |  %s  |  MRN %s" % ((p.get("synth") or {}).get("_room") or "?", p.get("name"), p.get("mrn") or "?")
+        title = "%s  |  %s%s" % ((p.get("synth") or {}).get("_room") or "?", p.get("name"), "  |  MRN %s" % p["mrn"] if p.get("mrn") else "")
         if off:
             title += "  |  OFF LIST since %s, AMS block not finalised" % str(p.get("archived"))[:10]
         items.append((title, sub, b))

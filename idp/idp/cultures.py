@@ -14,7 +14,8 @@ The run's in/cultures.txt (amendment L1b) holds every file under a "### <title> 
 a folder of the files themselves works too.
 
 Precedence for one specimen (SID): a row in the archive sheet's "Finalised results" tab > the newest digest that
-carries the SID > older digests (amendment L1c). A reading marked (?) stays flagged "to verify".
+carries the SID > older digests (amendment L1c). The tab also holds results with no sign-off: a row whose Stage is
+PRELIM (without a Stage column, whose Sign-off reads "No sign-off") is preliminary, never final (28.12.2026). A reading marked (?) stays flagged "to verify".
 
 Writes out/cultures.json (every specimen with patient, MRN, specimen, collection date, status, final or not,
 organisms, S and R drugs, result text, source) and out/cultures_packets.txt (per census patient, matched by MRN, the
@@ -43,7 +44,8 @@ S_RE = re.compile(r"\*S:\*\s*_([^_]+)_")
 R_RE = re.compile(r"\*R:\*\s*_([^_]+)_")
 I_RE = re.compile(r"\*I:\*\s*_([^_]+)_")
 STATUS = {"POS": "POS", "PRELIM": "PRELIM", "SCREEN +": "SCREEN+", "SCREEN -": "SCREEN-", "NEG": "NEG"}
-FAMILIES = (("blood", r"blood|bcx|bactec|\bbl\b"), ("urine", r"urine|ucx"), ("respiratory", r"sput|dta|\bbal\b|trache|bronch|resp"),
+OPEN_RE = re.compile(r"pending|ongoing|no sign-?off", re.I)
+FAMILIES = (("blood", r"blood|bcx|bactec|\bbl\b"), ("urine", r"urine|ucx"), ("respiratory", r"sput|\bspx\b|dta|\bbal\b|trache|bronch|resp"),
             ("screen", r"rectal|nasal|nose|axill|\bax\b|ing|screen|mdro|throat"), ("stool", r"stool|c\.? ?diff|feces"),
             ("csf", r"csf"), ("catheter", r"tip|catheter|\bkt\b"), ("wound", r"wound|pus|swab|abscess|tissue|bone"),
             ("fluid", r"pleural|ascit|fluid|drain|synov|perito"))
@@ -164,7 +166,7 @@ def parse_digest(title, text):
                         "sid": field(ins_, "SID"), "dr": field(ins_, "DR"), **patient,
                         "specimen": plain(m2.group("spec")), "specimen_short": family(m2.group("spec")),
                         "collected": coll.isoformat() if coll else None, "status": tag,
-                        "final": tag in ("NEG", "SCREEN-", "SCREEN+") and not re.search(r"pending|ongoing", rest, re.I),
+                        "final": tag in ("NEG", "SCREEN-", "SCREEN+") and not OPEN_RE.search(rest),
                         "final_date": None, "updated": None, "unchanged_since": None, "result": plain(rest),
                         "organisms": [plain(o + (ph or "")) for o, ph in ORG_RE.findall(rest)], "ast_s": "", "ast_r": "", "ast_i": "",
                         "verify": "(?)" in rest, "source": title, "file_date": ref.isoformat() if ref else None,
@@ -182,7 +184,7 @@ def parse_digest(title, text):
                 "sid": field(ins, "SID"), "dr": field(ins, "DR"), **patient,
                 "specimen": plain(m.group("spec")), "specimen_short": family(m.group("spec")),
                 "collected": coll.isoformat() if coll else None, "status": tag,
-                "final": bool(fin) or tag in ("NEG", "SCREEN-", "SCREEN+") and not re.search(r"pending|ongoing", rest, re.I),
+                "final": bool(fin) or tag in ("NEG", "SCREEN-", "SCREEN+") and not OPEN_RE.search(rest),
                 "final_date": day(fin.group(1), ref_).isoformat() if fin and day(fin.group(1), ref_) else None,
                 "updated": day(upd.group(1), ref_).isoformat() if upd and day(upd.group(1), ref_) else None,
                 "unchanged_since": day(unch.group(1), ref_).isoformat() if unch and day(unch.group(1), ref_) else None,
@@ -218,7 +220,7 @@ def parse_digest(title, text):
 
 
 ARCHIVE_COLS = ["SID", "Patient", "DOB", "MRN", "Unit", "Specimen", "Collected", "Status", "Result", "Organism",
-                "AST S", "AST R", "AST notes", "Sign-off", "Daily Report no.", "First reported", "Last updated"]
+                "AST S", "AST R", "AST notes", "Sign-off", "Daily Report no.", "First reported", "Last updated", "Stage"]
 
 
 def read_archive(path, ref):
@@ -241,16 +243,20 @@ def read_archive(path, ref):
         if not rec.get("SID"):
             continue
         coll = day(rec.get("Collected", ""), ref)
+        stage = rec.get("Stage", "").upper()
+        # Stage decides when it reads FINAL or PRELIM; any other value (blank, a typo) leaves it to the Sign-off cell
+        final = stage != "PRELIM" and (stage == "FINAL" or not rec.get("Sign-off", "").lower().startswith("no sign-off"))
+        latest = day(rec.get("Last updated", ""), ref)
         out.append({"sid": rec["SID"], "patient": rec.get("Patient", ""), "dob": rec.get("DOB", ""),
                     "mrn": re.sub(r"\D", "", rec.get("MRN", "")), "unit": rec.get("Unit", ""),
                     "specimen": rec.get("Specimen", ""), "specimen_short": family(rec.get("Specimen", "")),
                     "collected": coll.isoformat() if coll else None,
-                    "status": rec.get("Status", "").replace(" ", "").upper() or "POS", "final": True,
-                    "final_date": (day(rec.get("Sign-off", ""), ref) or day(rec.get("Last updated", ""), ref) or ref).isoformat(),
+                    "status": rec.get("Status", "").replace(" ", "").upper() or ("POS" if final else "PRELIM"), "final": final,
+                    "final_date": (day(rec.get("Sign-off", ""), ref) or latest or ref).isoformat() if final else None,
                     "result": rec.get("Result", ""), "organisms": [o.strip() for o in rec.get("Organism", "").split("|") if o.strip()],
                     "ast_s": rec.get("AST S", ""), "ast_r": rec.get("AST R", ""), "ast_i": "", "dr": rec.get("Daily Report no.", ""),
                     "verify": "(?)" in " ".join(rec.values()), "source": "Daily Cultures Archive",
-                    "file_date": None, "updated": None, "unchanged_since": None})
+                    "file_date": None, "updated": latest.isoformat() if latest and not final else None, "unchanged_since": None})
     return out
 
 
@@ -261,7 +267,7 @@ def micro_line(s):
     what = "; ".join(s["organisms"]) if s["organisms"] else s["result"][:120]
     if s["ast_r"] or s["ast_s"]:
         what += " (%s)" % "; ".join(x for x in ("R " + s["ast_r"] if s["ast_r"] else "", "S " + s["ast_s"] if s["ast_s"] else "") if x)
-    state = "" if s["final"] else (" prelim" if s["status"] == "PRELIM" else " pending")
+    state = "" if s["final"] else (" prelim" if s["status"] == "PRELIM" or s.get("source") == "Daily Cultures Archive" else " pending")
     return "%s %s%s %s%s" % (when, s["specimen"], state, what, " (to verify)" if s["verify"] else "")
 
 
@@ -285,10 +291,12 @@ def run(a):
         verify += [{"file": title, "line": v} for v in ver]
         unparsed += [{"file": title, "line": u} for u in unp]
     archived = read_archive(a.archive, ref)
-    for s in archived:  # the archive sheet's finalised row wins
+    for s in sorted(archived, key=lambda s: s["final"]):  # the archive sheet's row wins, a signed off one over a prelim one
         prev = by_sid.get(s["sid"])
         # an archive row with no organism or result keeps those fields (empty), so every specimen has every field
         by_sid[s["sid"]] = {**s, **(prev or {}), **{k: v for k, v in s.items() if v not in ("", None, [])}}
+        if not s["final"]:
+            by_sid[s["sid"]]["final_date"] = None  # nor a digest's
     specimens = sorted(by_sid.values(), key=lambda s: (s.get("mrn") or "", s.get("collected") or ""), reverse=True)
     mrns = {str(c.get("mrn") or "").strip(): c for c in census.get("patients") or [] if c.get("mrn")}
     on = [s for s in specimens if s.get("mrn") in mrns]

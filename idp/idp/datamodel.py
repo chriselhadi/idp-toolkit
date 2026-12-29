@@ -28,6 +28,7 @@ def route_code(t):
     u = (t or "").upper()
     return _ROUTE_ALIAS.get(u, u) if u in ROUTES else ""
 DM_RE = re.compile(r"(~?)(\d{1,2})/(\d{1,2})")
+OFF = "OFF"   # the segment list of a drug never started, or off with no known date: 'Valac PO BID OFF (never started)'
 SEG_RE = re.compile(r"^(x1\s+)?(~?\d{1,2}/\d{1,2}|\?)(-)?(~?\d{1,2}/\d{1,2})?$")
 DOSE_RE = re.compile(r"\b\d+(\.\d+)?\s?(mg|g|mcg|µg|units?|IU|mL/h|mg/kg)\b", re.I)
 
@@ -154,6 +155,9 @@ def parse_abx(line, ref, issue=None):
     if i < len(toks) and FREQ_RE.match(toks[i]):
         rec["freq"] = toks[i]; i += 1
     rest = " ".join(toks[i:])
+    if rest == OFF:
+        phase_of(rec)
+        return rec                                # no segment, not running
     base = (rec["route"], rec["freq"])            # the regimen a bare segment inherits (the last non-single segment's)
     for k, seg in enumerate([s.strip() for s in rest.split(",") if s.strip()]):
         sm = SEG_RE.match(seg)
@@ -242,9 +246,25 @@ def parse_issue(text, ref):
             "status": parts[2] if len(parts) > 2 else "", "text": text}
 
 
+# the tags of an unfinished result: "prelim", "(not signed off, latest dd/mm)", "(unchanged since dd/mm)", "(unsigned)"
+UNSIGNED = re.compile(r"\bprelim|\bnot signed off\b|\bunchanged since\b|\bunsigned\b|\bno ID\b|"
+                      r"\bno (?:species|organism) yet\b|\bspecies not out\b", re.I)
+MIXED = re.compile(r"(?<!false )\bpos(?:itive)?\b|\bgrew\b|(?<![\d/])(?:1/[2-6]|2/[3-6]|3/[4-6]) neg\b", re.I)   # a "neg" beside one of these is not the whole result
+GREW = re.compile(r"\b(?:[A-Z]\. ?(?!diff)[a-z]{4,}|(?i:ESBL|AmpC|CRE|CRPA|CRAB|MRSA|MSSA|VRE|CoNS|GNB|GNR|GPC|GPB|yeast|candida|klebsiella|"
+                  r"staph\w*|strep\w*|entero\w+|pseudomonas|acinetobacter|serratia|proteus))\b|\w\+(?!\w)")
+
+
+def partly_positive(text):
+    """True when a result text with a "neg" in it also gives a positive result: "RS ESBL+, CRE neg", "K. pneumo, AFB smear
+    neg", "CoNS 1/2, 1/2 neg"; not "neg x2", "2/2 neg", "MRSA screen neg" or "lactose-negative GNB"."""
+    from vital import DESCRIPTOR
+    t = DESCRIPTOR.sub(" ", text)
+    return bool(MIXED.search(t)) or any(GREW.search(p) and not re.search(r"\bneg|\bno growth\b", p, re.I) for p in re.split(r"[,;|]", t))
+
+
 MICRO_STATUS = [
     ("pending", re.compile(r"\bpend", re.I)),
-    ("prelim", re.compile(r"\bprelim|\bGram\b|\bflagged\b|\bID pending|\bAST pending", re.I)),
+    ("prelim", re.compile(UNSIGNED.pattern + r"|\bGram\b|\bflagged\b|\bID pending|\bAST pending", re.I)),
     ("negative", re.compile(r"\bneg\b|\bnegative\b|no growth|\bNG\b|sterile|normal flora|commensal", re.I)),
 ]
 
@@ -269,6 +289,10 @@ def parse_micro(text, ref):
         rec["specimen"] = rec["specimen"] + " " + head
         rec["result"] = rest.strip()
     for status, rx in MICRO_STATUS:
+        if status == "negative":
+            from vital import DESCRIPTOR   # "lactose-negative GNB" is no negative result
+            if partly_positive(rec["result"]) or not rx.search(DESCRIPTOR.sub(" ", rec["result"])):
+                continue
         if rx.search(rec["result"]):
             rec["status"] = status
             break

@@ -411,22 +411,27 @@ def membership_item(x):
     return " ".join(_membership_item(x).split())
 
 
+def _mrn(x):
+    """' (MRN n)', or nothing when the MRN is not known: a missing MRN is never mentioned to Chris (28.12.2026)."""
+    return " (MRN %s)" % x["mrn"] if x.get("mrn") else ""
+
+
 def _membership_item(x):
     """An app-removed patient named again today (kept off, re-add?) or a [note] for removal entries read as absent."""
     if x.get("kind") == "note":
         return "[note] " + str(x.get("text") or "")
     if x.get("kind") == "dropped":   # settled, a membership fact only (its "removed:" flag line goes to out/fixed.txt)
-        return "[note] Dropped from the ID list (settled): %s %s (MRN %s): absent %d runs from every patient source since %s" % (
-            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("runs") or 2, _dm(x.get("since")))
+        return "[note] Dropped from the ID list (settled): %s %s%s: absent %d runs from every patient source since %s" % (
+            x.get("room") or "?", x.get("name") or "?", _mrn(x), x.get("runs") or 2, _dm(x.get("since")))
     if x.get("kind") == "gone":   # Chris 16.12.2026: a signed-off patient gone from every source, settled (its flag goes to out/fixed.txt)
-        return "[note] Signed off, absent from every patient source (settled): %s %s (MRN %s): %d runs since %s, signed off %s" % (
-            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("runs") or 2, _dm(x.get("since")), _dm(x.get("signed_off")))
+        return "[note] Signed off, absent from every patient source (settled): %s %s%s: %d runs since %s, signed off %s" % (
+            x.get("room") or "?", x.get("name") or "?", _mrn(x), x.get("runs") or 2, _dm(x.get("since")), _dm(x.get("signed_off")))
     if x.get("kind") == "plan_note":
-        return "[membership] %s %s (MRN %s): %s: discharged or signed off? remove from the list?" % (
-            x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", x.get("detail") or "?")
+        return "[membership] %s %s%s: %s: discharged or signed off? remove from the list?" % (
+            x.get("room") or "?", x.get("name") or "?", _mrn(x), x.get("detail") or "?")
     also = ("; also %s" % "; ".join(x["also"])) if x.get("also") else ""
-    return ("[membership] %s %s (MRN %s): removed in the app %s; %s%s: kept off the list; re-add?"
-            % (x.get("room") or "?", x.get("name") or "?", x.get("mrn") or "?", _dm(x.get("removed_on")), x.get("detail") or "?", also))
+    return ("[membership] %s %s%s: removed in the app %s; %s%s: kept off the list; re-add?"
+            % (x.get("room") or "?", x.get("name") or "?", _mrn(x), _dm(x.get("removed_on")), x.get("detail") or "?", also))
 
 
 WARD_SLOTS = [("floors", "floors"), ("icu", "ICU"), ("cardio", "cardiology"), ("neuro", "neurology"), ("peds", "Pediatrics Handoff")]

@@ -1413,3 +1413,37 @@ its Status, so the AMS app and Gemini link a patient's earlier stays and merged 
 - `SCHEMA_VERSION` 9 (Feed and Register Schema text, Meta); Feed Schema has its own row, the Meta `tabs` note names it.
 - Tests: `tests/test_earlier_pids.py` (in run_e2e.sh), the differential against `pinned_tree.BEFORE_EARLIER_PIDS`
   (`pinned_tree.without_earlier_pids`).
+
+## Preliminary cultures, drugs that are off, missing MRNs (Chris 28.12.2026)
+
+- **Preliminary cultures.** `'Finalised results'` also holds results with no sign-off. `cultures.read_archive` reads column
+  R `Stage`: `PRELIM` is preliminary, `FINAL` final. Any other Stage (blank, a typo, a read that ends before R): a Sign-off
+  that starts "No sign-off" is preliminary, anything else final. Read `'Finalised results'!A1:U5000`. The packets say `OPEN ... prelim`,
+  Feed Cultures says `Not final, latest dd/mm/yy`; post compares every cell, so rows written Final before are rewritten on
+  the next run, each with its Feed Changes row. In Feed Micro, the register rows and the AMS rows a micro line tagged
+  `(not signed off ...)`, `(unchanged since ...)`, `(unsigned)` or `prelim` is Preliminary. The coverage gate asks for each
+  such culture (`preliminary culture`: a micro line with one of these words or "no ID", or a pending) and stops build
+  (`prelim culture as final`) on a micro, micro_recap or WA line that gives it without one: on a card line (micro_recap; a WA line
+  labelled Micro or naming a culture, never an issue, On, Support or Plan line) each part between `|` or `;` is read by
+  culture: any text after the specimen and its date, up to the next culture's date, is a result, and it needs its own open
+  word, a bracketed tag closing the part, or the line closing with one `(unsigned)` or saying "all prelim". Dates listed
+  together share the text after them. A part naming the specimen with no date counts when it gives what the row grew. A
+  specimen of no family (oral, bile ...) is found by its own words. The collection date counts, never the date in
+  `(final dd/mm)`. Beside a signed off culture of the same day and site, only a line naming its own organism counts.
+- **Mixed results.** The Feed Cultures summary of a partly positive result gives its positive parts first, never "negative".
+  The cards print micro_recap, updates and WA lines as written: a positive and a negative result in one comma list there
+  is a validate_synth WARN (`mixed result`).
+- **Drugs that are off.** `?-22/12` = stopped 22/12, start not known (`?-20/12, 24/12-`: restarted, the AMS row starts 24/12). `OFF` alone in place of the segments = never started,
+  or off with no date: `Valac PO BID OFF (never started)`; the cards print `Valac PO OFF`, the Feed End `OFF`, Running N. An
+  open `?-` whose note says never started, not given, stopped, withheld or on hold is a validate_synth ERROR, unless the
+  drug is standing on today's AS list.
+- **checks_R.** A bracketed date or room number is no dose (`is_room`): a census room
+  (`census.json` beside the file) that is no round number, a room word before it, a lettered room beside it, or a census
+  name after it. A drug or dose word before the bracket (across "." and ":" too) still fails, and so does a capitalised
+  word that is no census name right before or right after the bracket (`Zyvox (457)`).
+- **Missing MRNs.** Never mentioned in the reconciliation email: the mention is taken out of an item where it stands on
+  its own (in brackets, opening a sentence, closing a clause) and the item stays; inside a sentence it is left as written.
+  Only an item with no "?" and no word beyond the mention, filler words and one census or state patient's own name, room
+  or pid goes to the run log (`recon.mrn_only`; recon needs `--census` or `--state` to know a name). A Gemini item is
+  judged without the run's own reply. MRNs that differ stay a question.
+- Tests: `tests/test_prelim_off_mrn.py` (in run_e2e.sh).

@@ -172,6 +172,51 @@ R_MEMBER = re.compile(r"(possibly gone|discharged|passed away|deceased|\bdied\b|
                       r"new by standing|off the census|off.list|left the AS list|no ID consult|still listed|room unresolved|"
                       r"\bfollowed\b|\bremove\b|(conflicting|different|two|wrong|duplicate) MRNs?|MRNs? (differ|conflict|mismatch)|"
                       r"duplicate (pid|patient|record|admission)|same (person|patient)|still on (the )?(ID )?list)", re.I)
+# a missing MRN is never asked for nor mentioned in the email (Chris 28.12.2026). The mention is taken out only where it
+# stands on its own (strip_mrn); an item that says nothing else goes to the run log (mrn_only). Two MRNs that differ
+# stay a question (R_MEMBER)
+_NO_MRN = (r"(?:MRNs?:? ?(?:\?|(?:is |are |was |were )?(?:missing|unknown|blank|empty|not (?:known|given|stated|recorded|on file|found|available)))"
+           r"|(?:no|missing|unknown|blank|without (?:an? )?)\s?MRNs?(?! (?:conflict|match|clash|change))"
+           r"|asks? (?:for )?(?:the|an?|his|her|their) MRNs?)")
+_MRN = r"(?:(?:and|but|also|the)\s+)*(?<!\w)" + _NO_MRN + r"(?!\w)"
+R_NO_MRN = re.compile(r"(?<!\w)" + _NO_MRN + r"(?!\w)", re.I)
+# the mention on its own: in brackets; opening a sentence ("MRN blank. X", "MRN missing: X", "The MRN is missing and X");
+# closing a clause ("X, no MRN, Y", "X but no MRN, Y", "X, MRN missing too")
+MRN_ASIDE = re.compile(r"\s*\(" + _NO_MRN + r"\)"
+                       r"|(?:^|(?<=[.;:!?\]]\s))" + _MRN + r"(?:\s*[.,;:]\s*|\s+(?:and|but)\s+|\s*$)"
+                       r"|(?:,\s*|\s+(?=(?:and|but)\s))" + _MRN + r"(?:\s+(?:too|also))?(?=\s*(?:[.,;:?!)]|$))", re.I)
+# words that say nothing beyond "the MRN is missing"; any other word keeps the item, unless it names the patient
+MRN_FILLER = set("""a an and are as at be both but by for from has have in is it its no not of on the their there this to two was were with
+missing unknown blank empty patient patients register row rows block blocks cell sheet feed record records verification review""".split())
+
+
+def strip_mrn(t):
+    """t without the mentions of a missing MRN that stand on their own (MRN_ASIDE). A mention inside a sentence
+    ("the census has no MRN for P0001, so ...") is left as written: taking it out would garble the item."""
+    return MRN_ASIDE.sub("", t).strip() if R_NO_MRN.search(t or "") else t
+
+
+def patient_words(*sources):
+    """Per patient of a census or a state: the words that name them (name words, room, pid), lower case."""
+    out = []
+    for src in sources:
+        ps = (src or {}).get("patients") if isinstance(src, dict) else None
+        for pid, p in (ps.items() if isinstance(ps, dict) else [(q.get("pid"), q) for q in ps or [] if isinstance(q, dict)]):
+            if isinstance(p, dict):
+                out.append(set(re.findall(r"[\w'/-]+", " ".join(str(x or "") for x in (pid, p.get("name"), p.get("room"))).lower())))
+    return out
+
+
+def mrn_only(t, who=()):
+    """True when t mentions a missing MRN and says nothing else (the run's own reply is not read): no "?", and every
+    other word is filler or names one patient of `who` (patient_words). A drug, an organism, a bed, a name `who` does
+    not hold: the item stays."""
+    b = re.sub(r"^\[\w+\]\s*", "", without_reply(t))
+    rest = R_NO_MRN.sub(" ", b)
+    left = {w.lower() for w in re.findall(r"[\w'/-]+", rest)} - MRN_FILLER
+    return bool(R_NO_MRN.search(b)) and "?" not in rest and (not left or any(left <= p for p in who))
+
+
 R_ORPHAN = re.compile(r"\borphan\b", re.I)
 R_CLINICAL = re.compile(r"(conflict|\bvs\.?\b|not applied|refused|disagree|dispute|to verify|we don't agree)", re.I)
 ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" lines of the Recap and WhatsApp Handout)"),
@@ -181,21 +226,26 @@ ROUTE_TITLES = [("cards_clinical", "ON THE ROUND CARDS ONLY, CLINICAL (\"!!\" li
                 ("note", "RUN NOTES (technical, no decision needed)")]
 
 
-def run_item_route(t):
+def run_item_route(t, who=()):
     """(route, text) of one run item line. A "(late dd/mm) [note]" line is a run note. Then, whatever the tag: a
     state chain item (a lost patch can lose membership changes), an item about Chris's answers or rules, or any membership word stays under NEEDS YOU. Then a
     leading [tag] gives the route; else the first rule that matches, in this order: culture, Gemini, clinical (also
     when technical words are there too: the card check decides), technical, orphan (technical); else NEEDS YOU. A cards route is only kept when the item is on a card (recon main)."""
     if re.match(r"\(late \d{1,2}/\d{1,2}\)\s*\[note\]", t, re.I):
         return "note", t   # history, whatever words it holds; text left as written, so its key is unchanged
+    raw, only = t, mrn_only(t, who)
     m = re.match(r"^\[(\w+)\]\s*", t)
     tag = m.group(1).lower() if m and m.group(1).lower() in TAGS else None
     if tag:
         t = t[m.end():].strip()
+    t = strip_mrn(t)
     if R_CHAIN.search(t) or R_ANSWER.search(t) or R_MEMBER.search(t):
         return "need", t
+    log = re.sub(r"^\[\w+\]\s*", "", raw) if tag else raw   # the run log keeps the text as written
+    if only:
+        return "note", log
     if tag:
-        return TAGS[tag], t
+        return TAGS[tag], log if TAGS[tag] == "note" else t
     for rx, route in ((R_CULTURE, "cards_culture"), (R_GEMINI, "gemini"), (R_CLINICAL, "cards_clinical"),
                       (R_TECH, "note"), (R_ORPHAN, "note")):
         if rx.search(t):
@@ -593,6 +643,8 @@ def main():
             return h in resolved and h not in autoclosed, 0 if h in autoclosed else len((prev_held.get(h) or {}).get("dates") or [])
         return max([pid] + others(pid), key=rank)
 
+    who = patient_words(cen, stt)
+
     def add(kind, scope, text, route=None, hold=None, pid=None, statement=None, show=None, tagged=False):
         if kind == "run_item" and (route == "gemini" or tagged):   # tagged [gemini]: a membership word sends it to NEEDS YOU
             show, text = text, as_known(scope, kind, text)
@@ -606,6 +658,10 @@ def main():
             k = item_key(scope, kind + "#", text + k)
         seen.add(k)
         route = route or ROUTE_OF_KIND.get(kind, "need")
+        if route == "gemini" and mrn_only(text if statement is None else statement, who):
+            route = "note"
+        elif route in ("need", "gemini"):
+            show = strip_mrn(show or text)
         h = hold_id(scope, kind, hold if hold is not None else text) if route == "gemini" else None
         # a dispute by Gemini's side only: the run's reply ("; Claude: Gemini partly right") never makes one
         dispute = route == "gemini" and (kind == "review" or (kind == "run_item" and R_DISPUTE.search(without_reply(text))))
@@ -840,7 +896,7 @@ def main():
             if len(r) < 2:
                 continue
             pid, drug = r[0], (r[1] or "").split(" #")[0]
-            if pid not in active or pid not in blocks or not drug:
+            if pid not in active or pid not in blocks or not drug or "OFF" in r[5:6]:   # never started: no register course
                 continue
             txt = " ".join((x[22] if len(x) > 22 else "") + " " + (x[18] if len(x) > 18 else "") for x in blocks[pid]).lower()
             pat = ALIAS.get(drug.lower(), re.escape(drug.lower()[:4]))
@@ -906,7 +962,7 @@ def main():
                 if t:
                     nit += 1
                     tagged = t.lower().startswith("[gemini]")
-                    route, t = run_item_route(t)
+                    route, t = run_item_route(t, who)
                     if route == "cards_clinical" and not on_card(t, "clinical"):
                         route = "need"   # not on any card: Chris must still see it (culture items: run log, 07.12.2026)
                     add("run_item", "Run", "Run: " + t, route=route, hold=t, tagged=tagged)

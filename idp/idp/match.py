@@ -1892,7 +1892,7 @@ def main():
     for q in extra.get("undated_q") or []:
         ids = ", ".join("%s %s" % (k, v) for k, v in (("pid", _pid(q.get("pid"))), ("MRN", mrn_norm(q.get("mrn"))), ("name", (q.get("name") or "").strip()
                                                                                                                        if isinstance(q.get("name"), str) else "")) if v)
-        notes.add("a service list removal with no usable time (%s): not applied" % (ids or "no pid, MRN or name"))
+        notes.add("a service list removal with no usable time (%s): not applied" % (ids or "nothing to identify it"))
     for pid in extra.get("undated") or []:
         notes.add("an app final note with no usable time (%s): not applied" % pid)
     # each note once: the run that first reads it (a same-day re-run repeats it); it stays in the state while it lasts

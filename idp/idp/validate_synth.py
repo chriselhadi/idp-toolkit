@@ -23,11 +23,14 @@ def _strings(x):
             yield from _strings(v)
 
 from freq import VALIDATOR_FREQ as FREQ, validator_warning, freq_class  # noqa: E402  (07.12.2026: old tokens plus TIW and BIW; freq.py)
-from datamodel import parse_abx, segment_prefixes, dates_only  # noqa: E402  (stage 2, 10.12.2026: segments with a regimen change)
+from datamodel import OFF, drug_canon, parse_abx, segment_prefixes, dates_only  # noqa: E402  (stage 2, 10.12.2026: segments with a regimen change)
 from datamodel import WRITTEN_ROUTES  # noqa: E402  the one route set (stage 2 review, 10.12.2026), shared with datamodel
 ROUTE = "(" + "|".join(WRITTEN_ROUTES) + ")"
 DATE = r"~?\d{2}/\d{2}"
-SEG = r"(%s-(%s)?|x1 %s|\?-)" % (DATE, DATE, DATE)
+SEG = r"(%s-(%s)?|x1 %s|\?-(%s)?)" % (DATE, DATE, DATE, DATE)
+# Chris 28.12.2026: a drug that is off never prints as running. '?-22/12' = stopped 22/12, start not known; 'OFF' alone in
+# place of the segments = never started, or off with no known date. An open '?-' whose note says so is an ERROR.
+OFF_NOTE = re.compile(r"\b(never|not) (started|given)\b|\bstopped\b|\b(withheld|on hold)\b", re.I)
 # Stage 2 of the dose and frequency design (Chris 10.12.2026): a segment after the first may record a regimen change,
 # '[route ]<freq> <dates>' ('Bactrim PO TIW 01/10-15/11, TID 15/11-', 'Cipro IV q12h 01/12-04/12, PO BID 04/12-'). A
 # change restates the frequency (a route-only prefix is refused, CHANGE_NO_FREQ names it); a bare segment inherits the
@@ -35,8 +38,8 @@ SEG = r"(%s-(%s)?|x1 %s|\?-)" % (DATE, DATE, DATE)
 # a change: '[route ]<freq> <range>' or '[route ]x1 <date>' (a single dose: x1 is its frequency, no other prefix)
 CSEG = r"(?:(?:%s )?%s (%s-(%s)?|\?-)|%s x1 %s)" % (ROUTE, FREQ, DATE, DATE, ROUTE, DATE)
 X1_WITH_FREQ = re.compile(r", (?:%s )?%s x1 %s" % (ROUTE, FREQ, DATE))
-ABX_RE = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( (?P<route>%s))? (?P<freq>%s) (?P<segs>%s(, (%s|%s))*)( \((?P<note>[^()]*)\))?$"
-                    % (ROUTE, FREQ, SEG, SEG, CSEG))
+ABX_RE = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( (?P<route>%s))? (?P<freq>%s) (?P<segs>%s|%s(, (%s|%s))*)( \((?P<note>[^()]*)\))?$"
+                    % (ROUTE, FREQ, OFF, SEG, SEG, CSEG))
 CHANGE_NO_FREQ = re.compile(r"^(?P<drug>[A-Z][A-Za-z0-9/]*)( %s)? %s %s(, (%s )?(%s )?%s)*( \([^()]*\))?$" % (ROUTE, FREQ, SEG, ROUTE, FREQ, SEG))
 DX_RE = re.compile(r"^(?P<dx>.+?) \((?P<date>\d{2}/\d{2}|prior|chronic|undated)\) \| (?P<facts>.+?) \| (?P<status>.+)$")
 MICRO_RE = re.compile(r"^(\d{2}/\d{2}|prior)\b.+")
@@ -217,6 +220,25 @@ def short_course_warnings(mod, cens, today, list_date):
     return out
 
 
+def mixed_result_warnings(mod):
+    """Chris 28.12.2026: 'BCx GNB, UCx yeast, both lactose neg' or 'RS ESBL, NS neg' reads as all negative on the cards,
+    which print these texts as written. Advisory WARN: a positive and a negative result in one comma list of a
+    micro_recap, update or WA line (parts between ';' and '|' are read apart)."""
+    from datamodel import partly_positive
+    from vital import DESCRIPTOR
+    out = []
+    for pid, e in (getattr(mod, "SYNTH", {}) or {}).items():
+        e = e if isinstance(e, dict) else {}
+        for x in [e.get("micro_recap"), *(e.get("updates") or []), *((getattr(mod, "WA", {}) or {}).get(pid) or [])]:
+            for cl in re.split(r"[;|]", x) if isinstance(x, str) else []:
+                # "lactose neg" (two words) reads as a result, "lactose-negative" as a name
+                bare = DESCRIPTOR.sub(lambda m: "neg" if " " in m.group(0) else " ", cl)
+                if re.search(r"\bneg(ative)?\b", bare, re.I) and partly_positive(bare):
+                    out.append("[note] mixed result: %s: a positive and a negative result in one comma list can read as all negative; "
+                               "separate them with ' | ' or ';', the positive first: %s" % (pid, cl.strip()))
+    return out
+
+
 def wa_issue_order_warnings(mod):
     """PR 68, third review (Chris 14.12.2026): the WhatsApp Handout maps each numbered issue line to a synth issue by
     the writer's {iK} tag only (wa_align.plan). Advisory WARN lines, never an error, never a change to the render:
@@ -329,9 +351,15 @@ def validate(mod, census, today):
             if "?" in m.group("segs") or m.group("freq") == "?": warns.append("%s: undocumented freq/start: %s" % (w, ab))
             fw = validator_warning(m.group("freq"))   # stage 1: accepted, but not the canonical spelling
             if fw: warns.append("%s: %s: %s" % (w, fw, ab))
+            if m.group("segs") == "?-" and OFF_NOTE.search(m.group("note") or "") and drug_canon(d) not in {
+                    drug_canon(x) for x in (cens.get(pid) or {}).get("as_standing") or []}:
+                errors.append("%s: the note says the drug is off but '?-' prints as running: write '?-dd/mm' (stopped, start "
+                              "not known) or 'OFF' (never started, or no date): %s" % (w, ab))
+            if m.group("segs") == OFF and drug_canon(d) in {drug_canon(x) for x in (cens.get(pid) or {}).get("as_standing") or []}:
+                errors.append("%s: OFF, but %s is standing on today's AS list, so it runs: %s" % (w, d, ab))
             segment_checks(ab, m.group("segs"), today, w, errors, warns)
             for seg in dates_only(m.group("segs")).split(", "):
-                mm = re.match(r"^(?:x1 )?~?(\d{2}/\d{2})(?:-~?(\d{2}/\d{2})?)?$", seg)
+                mm = re.match(r"^(?:x1 |\?-)?~?(\d{2}/\d{2})(?:-~?(\d{2}/\d{2})?)?$", seg)
                 # year boundary (08.12.2026): the end is read against its own start, so 20/12-03/01 crosses the new
                 # year; only an end that cannot be a new year crossing (10/12-05/12) is an error. Review 10.12.2026:
                 # a date the renders cannot read (29/02 in a year without it, 31/04) is an error too, never a course
@@ -440,6 +468,7 @@ def validate(mod, census, today):
     for o in getattr(mod, "OBSERVATIONS", []):
         if not isinstance(o, dict) or set(o) < {"date", "text", "mine"}: errors.append("OBSERVATIONS entries need date, text, mine")
     warns += short_course_warnings(mod, cens, today, __import__("datamodel").as_list_date(census))   # 10.12.2026: advisory, never an error
+    warns += mixed_result_warnings(mod)   # 28.12.2026: advisory, never an error
     warns += wa_issue_order_warnings(mod)   # PR 68 review (14.12.2026): advisory, never an error
     return errors, warns
 
