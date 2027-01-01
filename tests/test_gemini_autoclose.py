@@ -26,6 +26,8 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "GEMINI AUTOCLO
       closed dispute stays closed when its pid is merged into a listed one; the code before that change left the Watch row open; mutants
   G7  differential: with no dispute to close, recon (the routing inputs over several days) and run.py build and post
       on the stage give the same files as the code before this change
+  G9  as shipped (Chris 01.01.2027): a dispute stays open after its patient left and surfaces on run 3; a row with Resolved
+      filled is never raised, a rejected one included; a dispute closed before stays closed, its patient back on the list too
 """
 import json, os, re, shutil, subprocess, sys
 
@@ -297,10 +299,16 @@ def rk(c):   # hold id of review row c
     return recon.hold_id("Gemini review", "review", "%s|%s|%s" % (r[0], r[1], r[5][:160]))
 
 
+SHIPPED, I = I, P("tk_gone", "idp", "idp")   # patient gone closures ship switched off (Chris 01.01.2027): the scenarios below run with the switch on
+shutil.copytree(SHIPPED, I)
+os.symlink(os.path.join(SHIPPED, "..", "..", "tools"), P("tk_gone", "tools"))   # build reads <toolkit>/tools
+_off = open(os.path.join(I, "recon.py"), encoding="utf-8").read()
+assert _off.count("AUTOCLOSE_OFF_ON = False") == 1
+open(os.path.join(I, "recon.py"), "w", encoding="utf-8").write(_off.replace("AUTOCLOSE_OFF_ON = False", "AUTOCLOSE_OFF_ON = True"))
 rows = [ROWS[c] for c in ORDER]
 its = [ITEM_OFF, ITEM_OTHER, ITEM_TWO]
 # rule closures ship switched off (fourth review): the toolkit as shipped closes no dispute by a rule, the off service,
-# discharged and removed closures stay on; the rule scenarios below run on a copy with the switch on
+# discharged and removed closures have their own switch (G9); the rule scenarios below run on a copy with the switch on
 ok("g0_rules_off_by_default", recon.AUTOCLOSE_RULES_ON is False)
 J(P("st_off.json"), {"date": "2026-12-09", "patients": {}})
 for i, dd in enumerate(("2026-12-10", "2026-12-11", "2026-12-12"), 1):
@@ -743,5 +751,18 @@ if OLD:
            (dif[:10], [(k, mo.get(k, b"")[:300], bo.get(k, b"")[:300]) for k in dif[:2]]))
 else:
     print(pinned_tree.skip_note(ref, "g7"))
+
+# ======================================================================= G9 as shipped: nothing closes because a patient left
+J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as", "Until"],
+                   [rk("B"), "09/12/26", "x", "", "auto-closed: patient removed after 2 runs", ""]]})
+J(P("st_g9.json"), {"date": "2026-12-09", "patients": {}})
+J(P("census_g9.json"), {"patients": [{"pid": ROWS["B"][1], "name": "Back Example"}]})
+closed9 = [ROWS["A"][:5] + ["Point %s" % h, "note", h, "why", "'09/12/26", k] for h, k in (("partly", ""), ("rejected", ""), ("rejected", "Y"))]
+for i, dd in enumerate(("2026-12-10", "2026-12-11", "2026-12-12"), 1):
+    t9, j9, _, ac9, _, _ = day(dd, [ROWS["A"], ROWS["B"]] + closed9, [ITEM_OFF], "g9%d" % i, state="st_g9.json",
+                               census=P("census_g9.json"), tk=SHIPPED)
+    ok("g9_run%d_nothing_closes" % i, ac9 is None and "auto_closed" not in j9 and rk("B") not in json.dumps([j9["need"], j9["routed"]])
+       and "Point " not in json.dumps([j9["need"], j9["routed"]]), (t9, ac9))
+ok("g9_surfaces_after_the_patient_left", {x["key"] for x in j9["need"]} == {rk("A"), recon.hold_id("Run", "run_item", ITEM_OFF[len("[gemini] "):])}, j9["need"])
 
 print("GEMINI AUTOCLOSE TESTS OK")

@@ -179,6 +179,11 @@ def checks(tk, w):
     }
 
 
+SHIPPED, I = I, os.path.join(W, "tk_gone", "idp", "idp")   # patient gone closures ship switched off (Chris 01.01.2027): the scenarios below run with the switch on
+shutil.copytree(SHIPPED, I)
+_off = open(os.path.join(I, "recon.py"), encoding="utf-8").read()
+assert _off.count("AUTOCLOSE_OFF_ON = False") == 1
+open(os.path.join(I, "recon.py"), "w", encoding="utf-8").write(_off.replace("AUTOCLOSE_OFF_ON = False", "AUTOCLOSE_OFF_ON = True"))
 for k, (c, d) in checks(I, os.path.join(W, "r")).items():
     ok("r_" + k, c, d)
 r = scenario(I, os.path.join(W, "r_old"), rename=False)   # the agent still writes the old pid

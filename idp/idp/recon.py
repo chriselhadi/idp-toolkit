@@ -71,7 +71,8 @@ re-run of an older date keeps later dates. A surfaced item carries its hold id a
 suppresses it on later days whatever its text. "recon" also keeps "log", today's routed and NEEDS YOU items, for
 audit; post runs recon before the state patch so the block travels with tomorrow's state.
 Auto-close of Gemini disputes (Chris 17.12.2026, go 18.12.2026): a Gemini dispute (a Gemini Review row, or a run item
-left with Gemini that reads as a disputed point, R_DISPUTE) is closed by the run instead of surfacing when (1) its
+left with Gemini that reads as a disputed point, R_DISPUTE) is closed by the run instead of surfacing when (1) (only with
+AUTOCLOSE_OFF_ON, which ships False since 01.01.2027: Chris, a clinical dispute stays open after the patient leaves) its
 patient is off the list, whenever they left (gone_state(), Chris 23.12.2026: not on today's --census, neither the pid, nor
 the record it was merged into, nor a newer record of the patient, nor one with its MRN; signed off patients still followed,
 cs_id_offlist, are off the list; a Watch row, or a row still Active in the feed written before the removal, keeps nothing
@@ -87,7 +88,7 @@ out/answered_rows.json), "Applied as" "auto-closed: patient off service|discharg
 "auto-closed: rule <name> after N runs (<cite>)", keyed by the dispute's fact (a review row's hold id: Gemini's date,
 pid and statement; a run item's text without the run's reply, "row N" masked, pids and dates kept), so the same point is skipped from then on (counted under
 CHECKED, never as one of Chris's answers) and a new fact from Gemini is a new key that counts from 1 (the held entry
-keeps "closed_key"; a dispute closed because its patient was gone comes back while its own pid is on the
+keeps "closed_key"; with AUTOCLOSE_OFF_ON a dispute closed because its patient was gone comes back while its own pid is on the
 census, the feed and the census both read; closed again, it writes no
 new row and counts under CHECKED, its first reason standing). The closed item text in the rows, the run log and the
 JSON summary carries no dose and no dash. Today's closures are one counted line under SETTLED BY THE RUN, a run log section and
@@ -258,9 +259,11 @@ SRC_OF_KIND = {"coverage": "coverage", "register_gap": "register", "queue_held":
 
 # Auto-close of Gemini disputes (Chris 17.12.2026, go 18.12.2026): see the module docstring.
 AUTOCLOSE_OFF_RUNS = 2
+# Chris 01.01.2027: a dispute stays open after its patient leaves the list, and one closed that way before never comes back
+AUTOCLOSE_OFF_ON = False
 AUTOCLOSE_RULE_RUNS = 3
 # Rule closures (updates_nonid, abx_line_grammar, as_list_wins) ship switched off (fourth review, 18.12.2026): free text
-# keyword matching cannot yet tell whether Gemini or the run is right. Off service, discharged and removed closures stay on.
+# keyword matching cannot yet tell whether Gemini or the run is right.
 AUTOCLOSE_RULES_ON = False
 # the class labels of the SETTLED BY THE RUN line, as the spec writes them (a rule class: "rule <name>")
 AUTOCLOSE_LABELS = {"off service": "patient off service (signed off patients still followed included)",
@@ -675,7 +678,7 @@ def main():
         # the census check before the resolved check: a dispute closed because its patient was gone comes back while
         # the patient is back on today's census (the pid as written: a merge or a new record moves no closed dispute)
         back = False
-        if ck and dpid and (autoclosed.get(ck) or "").startswith(AUTOCLOSE_APPLIED + "patient "):   # disputes only: after step 7
+        if AUTOCLOSE_OFF_ON and ck and dpid and (autoclosed.get(ck) or "").startswith(AUTOCLOSE_APPLIED + "patient "):   # disputes only: after step 7
             fpr = (fd or {}).get("Feed Patients")   # the feed and the census both read, else it stays closed
             back = bool(fpr and isinstance(cen, dict) and cen.get("patients") and dpid in {p.get("pid") for p in cen["patients"]})
         if not back and (k in resolved or (h and h in resolved) or (ck and ck in resolved)):   # an answer holds by its hold id too
@@ -938,7 +941,7 @@ def main():
                 continue
             npts += 1
             esc, rej = r[10].strip().upper() == "Y", r[7].strip().lower() == "rejected"
-            if esc or rej:
+            if (esc or rej) and not r[9].strip():   # Resolved filled: closed in the tab (Chris 01.01.2027)
                 nesc += esc; nrej += rej
                 line = lambda p: "Gemini review row %d (%s %s, %s, %s): %s%s%s" % (
                     n, p, r[2], r[3], r[4], r[5][:160], " ; Claude %s: %s" % (r[7], r[8][:160]) if r[7] else " ; no reply yet",
@@ -1008,7 +1011,7 @@ def main():
         h["runs"] = n
         new_held[h["hold"]] = {"dates": dates, "key": h["key"], "text": h["text"][:300], "src": h["src"]}
         gs = gone(dsp["pid"]) if dsp else None
-        if gs and n >= AUTOCLOSE_OFF_RUNS:
+        if AUTOCLOSE_OFF_ON and gs and n >= AUTOCLOSE_OFF_RUNS:
             why = ("patient %s after %d runs" % (gs, n), gs)
         elif AUTOCLOSE_RULES_ON and dsp and n >= AUTOCLOSE_RULE_RUNS and autoclose_rule(dsp["statement"], h["text"]):
             rn = autoclose_rule(dsp["statement"], h["text"])
