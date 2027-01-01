@@ -1098,7 +1098,7 @@ def cmd_review(a):
     for n, r in opn:
         lines.append("row %d | %s | %s %s | %s | %s | %s | evidence: %s%s" % (n, r[0], r[1], r[2], r[3], r[4], r[5], r[6],
                      " | OPEN MORE THAN ONE ROUND (will be escalated)" if review_age(r, a.date) > 1 else ""))
-    unresolved = [(n, r) for n, r in rows if r[7].strip() and not r[9].strip()]
+    unresolved = [(n, r) for n, r in rows if r[7].strip() and (not r[9].strip() or r[10].strip())]   # Escalated left: a half written close
     if unresolved:
         lines += ["", "Answered but not resolved:"] + ["row %d | %s | %s | %s: %s" % (n, r[1], r[3], r[7], r[8]) for n, r in unresolved]
     os.makedirs(a.outdir, exist_ok=True)

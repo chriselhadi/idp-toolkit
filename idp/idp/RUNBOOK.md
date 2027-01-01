@@ -111,8 +111,8 @@ then edited, or `in/chain.txt` holds an older `CHAIN OK` line first), or when `i
 `CHAIN OK` line with a sha256. Test: `tests/test_patch_base.py`.
 
 **Gemini disputes of a patient who left.** Since 01.01.2027 (Chris) a dispute no longer closes because its patient left the list
-(`recon.AUTOCLOSE_OFF_ON = False`; one closed that way before stays closed), and a Gemini Review row with Resolved filled is
-never raised. Where this file says such a dispute closes, it describes the switch turned on.
+(`recon.AUTOCLOSE_OFF_ON = False`; one closed that way before stays closed), and a Gemini Review row with Resolved filled and
+Escalated empty is never raised. Where this file says such a dispute closes, it describes the switch turned on.
 
 **Gemini disputes after a merge (Chris 23.12.2026).** When an old record is merged into a newer one, its open Gemini
 disputes follow it. prep's `out/review_open.txt`, the reconciliation email, the run log and the Short Points gate read

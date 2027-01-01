@@ -941,7 +941,7 @@ def main():
                 continue
             npts += 1
             esc, rej = r[10].strip().upper() == "Y", r[7].strip().lower() == "rejected"
-            if (esc or rej) and not r[9].strip():   # Resolved filled: closed in the tab (Chris 01.01.2027)
+            if esc or (rej and not r[9].strip()):   # closed in the tab: Resolved filled and Escalated empty (Chris 01.01.2027)
                 nesc += esc; nrej += rej
                 line = lambda p: "Gemini review row %d (%s %s, %s, %s): %s%s%s" % (
                     n, p, r[2], r[3], r[4], r[5][:160], " ; Claude %s: %s" % (r[7], r[8][:160]) if r[7] else " ; no reply yet",

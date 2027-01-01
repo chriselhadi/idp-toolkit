@@ -27,7 +27,7 @@ Prints "CHECK <name> OK" per check; exit 1 on the first failure; "GEMINI AUTOCLO
   G7  differential: with no dispute to close, recon (the routing inputs over several days) and run.py build and post
       on the stage give the same files as the code before this change
   G9  as shipped (Chris 01.01.2027): a dispute stays open after its patient left and surfaces on run 3; a row with Resolved
-      filled is never raised, a rejected one included; a dispute closed before stays closed, its patient back on the list too
+      filled and Escalated empty is never raised, a rejected one included; with Escalated left it is still raised and listed; a dispute closed before stays closed, its patient back on the list too
 """
 import json, os, re, shutil, subprocess, sys
 
@@ -757,12 +757,17 @@ J(ANS, {"values": [["Key", "Date answered", "Item", "Chris answer", "Applied as"
                    [rk("B"), "09/12/26", "x", "", "auto-closed: patient removed after 2 runs", ""]]})
 J(P("st_g9.json"), {"date": "2026-12-09", "patients": {}})
 J(P("census_g9.json"), {"patients": [{"pid": ROWS["B"][1], "name": "Back Example"}]})
-closed9 = [ROWS["A"][:5] + ["Point %s" % h, "note", h, "why", "'09/12/26", k] for h, k in (("partly", ""), ("rejected", ""), ("rejected", "Y"))]
+closed9 = [ROWS["A"][:5] + ["Point %s" % h, "note", h, "why", "'09/12/26", k] for h, k in (("partly", ""), ("rejected", ""))]
+half9 = ROWS["A"][:5] + ["Half written close", "note", "rejected", "why", "'09/12/26", "Y"]   # Resolved filled, Escalated left: still raised
 for i, dd in enumerate(("2026-12-10", "2026-12-11", "2026-12-12"), 1):
-    t9, j9, _, ac9, _, _ = day(dd, [ROWS["A"], ROWS["B"]] + closed9, [ITEM_OFF], "g9%d" % i, state="st_g9.json",
+    t9, j9, _, ac9, _, _ = day(dd, [ROWS["A"], ROWS["B"]] + closed9 + [half9], [ITEM_OFF], "g9%d" % i, state="st_g9.json",
                                census=P("census_g9.json"), tk=SHIPPED)
     ok("g9_run%d_nothing_closes" % i, ac9 is None and "auto_closed" not in j9 and rk("B") not in json.dumps([j9["need"], j9["routed"]])
        and "Point " not in json.dumps([j9["need"], j9["routed"]]), (t9, ac9))
-ok("g9_surfaces_after_the_patient_left", {x["key"] for x in j9["need"]} == {rk("A"), recon.hold_id("Run", "run_item", ITEM_OFF[len("[gemini] "):])}, j9["need"])
+ok("g9_surfaces_after_the_patient_left", {x["key"] for x in j9["need"]} == {rk("A"), recon.hold_id("Gemini review", "review", "%s|%s|%s" % (half9[0], half9[1], half9[5])),
+                                                                          recon.hold_id("Run", "run_item", ITEM_OFF[len("[gemini] "):])}, j9["need"])
+r9 = subprocess.run([PY, os.path.join(SHIPPED, "idp11.py"), "review", P("d_g93", "review.json"), P("d_g93"), "--date", "2026-12-12"], capture_output=True, text=True)
+txt9 = open(P("d_g93", "review_open.txt"), encoding="utf-8").read().partition("Answered but not resolved:")[2] if r9.returncode == 0 else ""
+ok("g9_half_written_close_is_listed", "\nrow 6 |" in txt9 and "\nrow 4 |" not in txt9 and "\nrow 5 |" not in txt9, r9.stdout + r9.stderr + txt9)
 
 print("GEMINI AUTOCLOSE TESTS OK")
